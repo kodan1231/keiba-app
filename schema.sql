@@ -521,7 +521,7 @@ CREATE TABLE IF NOT EXISTS pace_jobs (
 );
 
 -- 馬券購入画面のレース一覧の目印「複」「ワ」(2026-11-01追加。@STEP: race_signals)。_lib/race-signals.js。
--- signals: '' | '複' | 'ワ' | '複ワ'。fp: 計算したときの出走馬表・コース等の指紋。computed_on: 計算した日(日本時間)。
+-- signals: '' | '高' | '低'(2026-12-01〜 自信度。以前は '' | '複' | 'ワ' | '複ワ')。fp: 計算したときの出走馬表・コース等の指紋。computed_on: 計算した日(日本時間)。
 -- 画面で日付を選んだときに、まだ無い・古いレースだけ計算して保存する(1行1レース)。
 CREATE TABLE IF NOT EXISTS race_signals (
   race_id INTEGER PRIMARY KEY,

@@ -40,15 +40,18 @@ let myKeyRaceIds = new Set();
 // レース一覧の目印「複」「ワ」(2026-11-01。docs/design/screens.md「レース一覧の目印(複・ワ)」)。全ユーザー共通の計算結果。
 // 日付を選んだら保存済みの分(GET /api/data-search/race-signals)を出し、計算し直しが要るレース(pending)を
 // 表示中の競馬場の上から2件ずつ GET /api/data-search/race-signal で計算して、その行の目印だけ書き換える
-const raceSignals = new Map(); // レースID -> "複" | "ワ" | "複ワ"
+const raceSignals = new Map(); // レースID -> "高" | "低"(古い保存の "複" "ワ" は出さない)
 const signalLoadedDates = new Set();
 let signalPending = []; // 計算待ちのレースID
 let signalWorkers = 0;
 const SIGNAL_WORKERS_MAX = 2;
+// 2026-12-01〜 「複」「ワ」をやめ、自信度「高」「低」(◎の複勝の見込みの上位・下位20%。_lib/race-confidence.js)。
+// 過去のレースに残っている「複」「ワ」の保存は出さない
 const SIGNAL_TITLES = {
-  複: "複: 合計1位が2位より8点以上上(複勝◎向き)",
-  ワ: "ワ: 合計2位が3位より6点以上上(ワイド 合計1位-2位向き)",
+  高: "自信度 高: ◎が3着内に入る見込みが高いレース(直近1年の上位20%)",
+  低: "自信度 低: ◎が3着内に入る見込みが低いレース(直近1年の下位20%)",
 };
+const SIGNAL_CLASSES = { 高: "high", 低: "low" };
 
 function normalizeHorseNameForMemoCheck(v) {
   return String(v ?? "").replace(/[\u3000\s]+/g, " ").trim();
@@ -287,7 +290,8 @@ async function computeRaceSignal(id) {
 
 function raceSignalHtml(id) {
   return [...(raceSignals.get(Number(id)) || "")]
-    .map((c) => `<span class="race-signal-badge race-signal-${c === "複" ? "fuku" : "wide"}" title="${escapeAttr(SIGNAL_TITLES[c] || "")}">${escapeHtml(c)}</span>`)
+    .filter((c) => SIGNAL_CLASSES[c])
+    .map((c) => `<span class="race-signal-badge race-signal-${SIGNAL_CLASSES[c]}" title="${escapeAttr(SIGNAL_TITLES[c] || "")}">${escapeHtml(c)}</span>`)
     .join("");
 }
 

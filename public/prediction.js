@@ -1061,6 +1061,16 @@ function paceTopListHtml(items, emptyText) {
     <li><span class="pace-top-rank">${x.rank}</span>${x.labelHtml}<span class="pace-top-value">${x.valueHtml}</span></li>`).join("")}</ol>`;
 }
 
+// 自信度(2026-12-01。サーバーの race-factors の confidence。_lib/race-confidence.js)。
+// 高・低は ◎ の複勝の見込みが直近1年の上位・下位20%のレース。%は同じ組の過去のレースで実際に◎が3着内に入った割合
+function paceConfidenceHtml(c) {
+  if (!c) return "";
+  const label = c.level === "高" ? "高" : c.level === "低" ? "低" : "—";
+  const rate = c.rate != null ? `(◎の複勝 似た過去のレースで ${(c.rate * 100).toFixed(0)}%)` : "";
+  const cls = c.level === "高" ? "pace-confidence-high" : c.level === "低" ? "pace-confidence-low" : "";
+  return `<p class="pace-confidence ${cls}" title="◎が3着内に入る見込み。点数の差・頭数などから過去のレースで作った式で、直近1年の上位20%を高、下位20%を低にしています。%は同じ組の過去のレースの実際の割合(今の比率で採点し直したレースを含むため、少し高めに出ます)">自信度 ${label}${rate}</p>`;
+}
+
 let raceFactors = null; // { raceId, status: "loading"|"done"|"error"|"paused", data }
 
 function ensureRaceFactors() {
@@ -1227,6 +1237,7 @@ function paceTotalSectionHtml(entries) {
         ${marks.size ? [...marks].map(([x, m]) => `<span class="pace-chip"><b class="pace-pick-mark">${m}</b> ${paceHorseLabelHtml(x.e)}</span>`).join("") : `<span class="pace-none">—</span>`}
         ${marks.size && !GUEST_VIEW ? `<button type="button" class="ghost-btn pace-apply-marks-btn">予想を反映</button><span class="pace-apply-marks-msg ticket-sub"></span>` : ""}</div>
       ${rf.data_shortage?.flagged ? `<p class="pace-data-shortage" title="初競馬場かつ初距離の馬・補正タイムのデータが無い馬が出走馬の2割以上。補正タイムが当てになりにくいレースです">データ不足(初競馬場・初距離 ${rf.data_shortage.count}頭/${rf.data_shortage.total}頭)</p>` : ""}
+      ${paceConfidenceHtml(rf.confidence)}
     </div>`;
   // データ不足の注記(2026-11-04。地方だけ。サーバーの race-factors の data_shortage。印・複・ワは変えない)
   const sortKey = ["axis", "partner"].includes(paceTotalSort) ? paceTotalSort : "total";

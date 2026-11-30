@@ -12,6 +12,7 @@ import { getPaceScoreSettings } from "./pace-settings.js";
 import { getPaceWeights, gradedPastOf, indexedHorse, pickRecommended } from "./pace-score.js";
 import { loadGradedRaceMapCached, gradedRaceOf } from "./race-classification.js";
 import { memoizedKeyed, textFingerprint } from "./memo-cache.js";
+import { confidenceTotals, raceConfidenceOf, loadRaceConfidence } from "./race-confidence.js";
 
 // 呼び出し側が読む races の列(race-factors・race-signal・race-signals で同じ)
 export const RACE_FACTOR_COLUMNS = "id, race_date, track, course_type, distance, race_name, class_flags, entries";
@@ -176,14 +177,16 @@ function dataShortageOf(race, rf, runners) {
 //   (以前〈〜2026-11-07〉: 複 = ◎の合計125以上で合計2位と10点以上の差、ワ = ◎〇の合計がどちらも120以上でほかの馬は全部10点以上下)
 //   両方を満たせば両方。出走が SIGNAL_MIN_RUNNERS 頭未満のレースは出さない(試算の対象外)
 // 2026-11-07〜(ユーザー要望・仕様確認済み): 合計の数値の条件(◎125以上・◎〇120以上)をやめ、差だけにした
-//   複: 合計1位 − 合計2位 ≥ SIGNAL_FUKU_GAP、ワ: 合計2位 − 合計3位 ≥ SIGNAL_WIDE_GAP(以前は ◎〇 で見ていた。合計の1位・2位にした)
-export const SIGNAL_FUKU_GAP = 8;
-export const SIGNAL_WIDE_GAP = 6;
+//   複: 合計1位 − 合計2位 ≥ 8、ワ: 合計2位 − 合計3位 ≥ 6(以前は ◎〇 で見ていた。合計の1位・2位にした)
+// 2026-12-01〜(ユーザー要望・仕様確認済み): 「複」「ワ」をやめ、自信度「高」「低」にした(_lib/race-confidence.js)。
+//   ◎の複勝の見込みを過去のレースから作った式で出し、中央・地方それぞれ直近1年の上位20%を「高」、下位20%を「低」。
+//   式は夜間の計算が作る。まだ無ければ目印は出さない。予想登録画面には「同じ組の実際の◎複勝率」も出す
 export const SIGNAL_MIN_RUNNERS = 5;
 // 規則を変えたら上げる(保存済みの目印の指紋が変わり、全部計算し直しになる)。
 // 3(2026-11-10): 推奨馬の印(列 marks)も保存するようにしたので、保存済みの行に印を入れるため計算し直す
 // 4(2026-11-23): ▲の選び方を「残りの補正タイムの点+軸指数の1位」に変えたので、保存済みの印を計算し直す
-const SIGNAL_RULE_VERSION = 4;
+// 5(2026-12-01): 目印を「複」「ワ」から自信度「高」「低」に変えたので計算し直す
+const SIGNAL_RULE_VERSION = 5;
 
 // 総合推奨馬の表と同じ軸指数・相手指数(body: getRaceFactorsBody の戻り値、weights: getPaceWeights の戻り値)
 function indexedHorses(body, weights) {
@@ -203,20 +206,19 @@ export function racePicksOf(body, weights) {
   return pickRecommended(indexedHorses(body, weights)).map((p) => [p.mark, p.x.horse_number ?? null, p.x.horse_name || ""]);
 }
 
-// body: getRaceFactorsBody の戻り値、weights: getPaceWeights の戻り値 → "" | "複" | "ワ" | "複ワ"
-export function raceSignalsOf(body, weights) {
-  if (!body.pace_type || body.horses.length < SIGNAL_MIN_RUNNERS) return "";
-  const horses = indexedHorses(body, weights);
-  const total = (x) => x.axis + x.partner;
-  // 合計の高い順(1位は ◎ と同じ。pickRecommended の byTotal と同じ並び)
-  const num = (h) => (h.horse_number == null ? 999 : Number(h.horse_number));
-  const sorted = [...horses].sort((a, b) => total(b) - total(a) || b.axis - a.axis || num(a) - num(b));
-  if (sorted.length < 3) return "";
-  const [t1, t2, t3] = sorted.slice(0, 3).map(total);
-  let out = "";
-  if (t1 - t2 >= SIGNAL_FUKU_GAP) out += "複";
-  if (t2 - t3 >= SIGNAL_WIDE_GAP) out += "ワ";
-  return out;
+// 自信度(2026-12-01)。body: getRaceFactorsBody の戻り値、weights: getPaceWeights の戻り値、model: loadRaceConfidence の戻り値、
+// race: レース(競馬場・芝ダ)→ { level: "高"|"低"|"", rate, n } | null(出せない・式が無い)
+export function raceConfidenceOfBody(body, weights, model, race) {
+  if (!model || !body.pace_type || body.horses.length < SIGNAL_MIN_RUNNERS) return null;
+  const totals = confidenceTotals(indexedHorses(body, weights));
+  if (!totals) return null;
+  const [t1, t2, t3] = totals;
+  return raceConfidenceOf(model, { t1, t2, t3, field: body.horses.length, local: isLocalRace(race), turf: String(race.course_type || "").trim() === "芝" });
+}
+
+// レース一覧の目印 → "" | "高" | "低"
+export function raceSignalsOf(body, weights, model, race) {
+  return raceConfidenceOfBody(body, weights, model, race)?.level || "";
 }
 
 export const todayJst = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
@@ -234,19 +236,25 @@ export function raceSignalStale(race, saved, today = todayJst()) {
 }
 
 // body(getRaceFactorsBody の戻り値)から目印と推奨馬の印を出す。比率は主キーで最大3行。
-// 戻り値: { signals: "" | "複" | …, marks: JSON 文字列(racePicksOf。点数を出せなければ "") }
-async function signalsOfBody(db, race, body) {
-  if (!body.pace_type) return { signals: "", marks: "" };
+// 戻り値: { signals: "" | "高" | "低", marks: JSON 文字列(racePicksOf。点数を出せなければ ""), confidence: raceConfidenceOfBody の戻り値 }
+// 読み取りは比率(主キーで最大3行)と自信度の式(主キーで1行。2分使い回し)
+export async function signalsOfBody(db, race, body) {
+  if (!body.pace_type) return { signals: "", marks: "", confidence: null };
   const gradedMap = await loadGradedRaceMapCached(db);
   const graded = gradedRaceOf(gradedMap, race);
-  const weights = await getPaceWeights(db, graded ? graded.id : 0, race);
+  const [weights, model] = await Promise.all([
+    getPaceWeights(db, graded ? graded.id : 0, race),
+    loadRaceConfidence(db).catch(() => null),
+  ]);
   const picks = racePicksOf(body, weights);
-  return { signals: raceSignalsOf(body, weights), marks: picks.length ? JSON.stringify(picks) : "" };
+  const confidence = raceConfidenceOfBody(body, weights, model, race);
+  // noModel: 自信度の式がまだ無い(夜間の計算の前)。保存の計算日を空にして、次に一覧を開いたときに計算し直させる
+  return { signals: confidence?.level || "", marks: picks.length ? JSON.stringify(picks) : "", confidence, noModel: !model };
 }
 
 // 推奨馬の印(列 marks。2026-11-10 @STEP: race_pick_records)も保存する。列がまだ無ければ(マイグレーション前)以前の形で保存する
-async function saveRaceSignal(db, race, { signals, marks }) {
-  const args = [Number(race.id), race.race_date, raceSignalFingerprint(race), signals, todayJst()];
+async function saveRaceSignal(db, race, { signals, marks, noModel = false }) {
+  const args = [Number(race.id), race.race_date, raceSignalFingerprint(race), signals, noModel ? "" : todayJst()];
   try {
     await db
       .prepare(
@@ -319,11 +327,12 @@ export async function markRaceSignalsStale(db, scope) {
 // 展開・時計タブ(race-factors)を開いたとき、そのレースの目印を今の点数で確かめ、保存した目印・指紋と違えば保存し直す(2026-11-04)。
 // 騎手エイリアスの一括補正・比率の変更等で表の合計が変わっても、一覧の目印が当日中は古いまま残っていたため。
 // 読み取り: 保存済みの目印1行(主キー)+ 比率(主キーで最大3行)。書き込みは違ったときだけ1行。失敗は無視(表が無い等)
-export async function syncRaceSignal(db, race, body) {
+// computed(省略可。2026-12-01): 呼び出し側が先に計算した signalsOfBody の戻り値(予想登録画面の応答に自信度を入れるため)
+export async function syncRaceSignal(db, race, body, computed = null) {
   try {
     // 推奨馬の印(marks。2026-11-10)も比べる。列がまだ無ければ(マイグレーション前)saved.marks は undefined で、目印だけ比べる
     const [out, saved] = await Promise.all([
-      signalsOfBody(db, race, body),
+      computed || signalsOfBody(db, race, body),
       db.prepare("SELECT * FROM race_signals WHERE race_id = ?").bind(Number(race.id)).first(),
     ]);
     const sameMarks = !saved || !("marks" in saved) || (saved.marks || "") === out.marks;

@@ -7,7 +7,8 @@
 // 夜間の計算(scripts/pace-nightly.mjs の 2a)が、すでに読んでいる結果の表(約19.5万行)と races(約1.5万行)をメモリに持ったまま数え、
 // POST /api/cron/pick-stats で app_settings の1行(key = pick_stats)に保存する。画面(GET /api/data-search/pick-stats)はその1行を読むだけ。
 // 1行の大きさ: 組(今は約190。記録が増えると最大その2倍)× 21個の数。今は約15KB で、1年で数KB増えるだけ(D1 の1行の上限 200万バイトに届かない)。
-import { computeRaceFactors, FACTOR_KEYS, GLOBAL_ADJUST_KEYS } from "./race-factors.js";
+import { computeRaceFactors, FACTOR_KEYS, GLOBAL_ADJUST_KEYS, isLocalRace } from "./race-factors.js";
+import { confidenceTotals } from "./race-confidence.js";
 import { indexedHorse, pickRecommended, RECOMMEND_MARKS } from "./pace-score.js";
 import { gradedRaceOf } from "./race-classification.js";
 import { horseAliasKeyOf } from "./horse-alias.js";
@@ -155,8 +156,11 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
       return { horse_number: h.horse_number, ...indexedHorse(factors, rf.totalAdjust.get(h.key)?.value, wa, wp) };
     });
     const picked = pickRecommended(horses);
-    return RECOMMEND_MARKS.map((mark) => picked.find((p) => p.mark === mark)?.x.horse_number ?? null);
+    // totals(2026-12-01): 自信度の式の材料(合計の1〜3位。_lib/race-confidence.js)
+    return { numbers: RECOMMEND_MARKS.map((mark) => picked.find((p) => p.mark === mark)?.x.horse_number ?? null), totals: confidenceTotals(horses) };
   };
+  // 自信度の式を作る材料(2026-12-01): 今の印で採点した全レース(記録した印のレースも、今の採点で数える。目印は今の採点で付けるため)
+  const confidenceRows = [];
 
   const cells = {};
   const comboCells = {};
@@ -176,7 +180,15 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
     const rec = records.get(race.id);
     const recPicks = rec ? recordedPicks(rec, runnersAll) : null;
     const src = recPicks ? "r" : "c";
-    const numbers = recPicks || currentPicks(race, runnersAll);
+    const cur = currentPicks(race, runnersAll);
+    if (cur?.totals && cur.numbers[0] != null) {
+      const [t1, t2, t3] = cur.totals;
+      confidenceRows.push({
+        date: String(race.race_date), t1, t2, t3, field: runnersAll.length, local: isLocalRace(race), turf: ct === "芝",
+        fuku: rateOf(pay, "fuku", cur.numbers[0]) > 0 ? 1 : 0,
+      });
+    }
+    const numbers = recPicks || cur?.numbers || null;
     if (!numbers) continue;
     if (onRace) onRace(race, src, numbers);
     const key = `${String(race.race_date).slice(0, 4)}|${track}|${ct}|${src}`;
@@ -197,7 +209,8 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
     counted++;
     if (src === "r") recorded++;
   }
-  return { v: PICK_STATS_VERSION, races: counted, recorded, cells, combo_cells: comboCells };
+  // confidence_rows は保存しない(夜間の計算が buildRaceConfidence に渡して式を作る)
+  return { v: PICK_STATS_VERSION, races: counted, recorded, cells, combo_cells: comboCells, confidence_rows: confidenceRows };
 }
 
 // 保存(POST /api/cron/pick-stats から)。app_settings の1行

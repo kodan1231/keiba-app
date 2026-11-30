@@ -3167,6 +3167,9 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 }
 .race-signal-fuku { background: #2f6fb3; }
 .race-signal-wide { background: #c46a12; }
+/* 自信度(2026-12-01。複・ワの代わり): 高 = 当たりやすい、低 = 当たりにくい */
+.race-signal-high { background: #2e7d4f; }
+.race-signal-low { background: #8a8f98; }
 
 /* 勝負レース(自分の個人設定)の★/☆トグル。購入画面のレース一覧の行の右端に重ねる
    (2026-09-25。以前は勝負レースのレース名の後ろに表示のみの「★」を出していた)。 */
@@ -3509,6 +3512,9 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 .pace-w-item-body { padding: 4px 4px 12px; }
 /* 総合推奨馬のデータ不足の注記(2026-11-04。地方だけ) */
 .pace-data-shortage { margin: 6px 0 0; font-size: 13px; color: var(--ink-soft); }
+.pace-confidence { margin: 6px 0 0; font-size: 13px; color: var(--ink-soft); }
+.pace-confidence-high { color: #2e7d4f; font-weight: 700; }
+.pace-confidence-low { color: #8a8f98; font-weight: 700; }
 /* コースの比率: 競馬場ごとの開閉(2026-11-04) */
 .course-w-track { border-bottom: 2px solid var(--rule); }
 .course-w-track > summary { cursor: pointer; padding: 10px 4px; font-weight: 700; font-size: 15px; }

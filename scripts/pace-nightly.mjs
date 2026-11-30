@@ -182,7 +182,10 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     const { computePickStats, loadPickStats, loadPickRecords, PICK_STATS_VERSION } = await import("../functions/api/_lib/pick-stats.js");
     // 印の組み合わせ(combo_cells。2026-12-01)がまだ無い形も作り直す
     const savedPickStats = await loadPickStats(d1).catch(() => null);
-    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells;
+    // 自信度の式(race_confidence。2026-12-01)がまだ無い晩も作り直す
+    const { loadRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
+    const confidenceMissing = !(await loadRaceConfidence(d1).catch(() => null));
+    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing;
     const doConversion = !st.running && (st.stale || process.env.FORCE_CONVERSION === "1");
     if (st.running) {
       console.log("換算の比と偏り: Cloudflare 側の距離の比の計算の途中なので、今夜はそちらに任せる");
@@ -253,8 +256,17 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
           races, results, records, ctx: createFactorContext(lineups, raceTimes, aliasMap), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
           gradedPastOf: ps.gradedPastResolver([...races.values()], masters),
         });
-        const saved = await api("/api/cron/pick-stats", { method: "POST", body: JSON.stringify({ marker, stats }) });
+        // 自信度の式(2026-12-01)も同じ採点から作り、一緒に送る(_lib/race-confidence.js)。作れなければ送らない(前の式のまま)
+        const { buildRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
+        const confidence = buildRaceConfidence(stats.confidence_rows);
+        const confidenceRows = stats.confidence_rows?.length || 0;
+        delete stats.confidence_rows;
+        const saved = await api("/api/cron/pick-stats", { method: "POST", body: JSON.stringify({ marker, stats, confidence }) });
         console.log(`推奨馬比較: ${stats.races}レース(うち記録した印 ${stats.recorded})・${Object.keys(stats.cells).length}組を保存 ${saved.computed_at}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
+        if (confidence) {
+          const r = (g, lv) => { const x = confidence.groups[g]?.rates?.[lv]; return x?.n ? `${(x.hit / x.n * 100).toFixed(1)}%(${x.n})` : "-"; };
+          console.log(`自信度: ${confidenceRows}レースで式を作った。◎複勝 中央 高 ${r("jra", "高")}・低 ${r("jra", "低")} / 地方 高 ${r("nar", "高")}・低 ${r("nar", "低")}`);
+        } else console.log(`自信度: 式を作れなかった(${confidenceRows}レース)`);
       } catch (e) {
         pickStatsFailed = `失敗(次の晩にやり直す) ${e.message}`;
         console.error(`推奨馬比較: ${pickStatsFailed}`);
