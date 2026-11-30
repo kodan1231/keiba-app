@@ -20,6 +20,66 @@ export const PICK_MIN_RUNNERS = 5; // 馬券購入画面の目印(SIGNAL_MIN_RUN
 // 1組の数の並び: [レース数, 印ごとに(買えた数, 単勝的中, 複勝的中, 単勝払戻, 複勝払戻)]
 export const PICK_CELL_LEN = 1 + RECOMMEND_MARKS.length * 5;
 
+// 印の組み合わせ(2026-12-01。ユーザー要望・仕様確認済み): ◎から〇▲☆へ流す4券種。1点100円。
+//   馬連・ワイド ◎-〇▲☆(3点)、3連複 ◎軸1頭ながし 相手〇▲☆(3点)、3連単 ◎軸1頭マルチ 相手〇▲☆(18点)。
+//   印が欠ける(4頭未満・相手が取消/除外)ときは残りで組める分だけ。◎が出走しなければ数えない。
+// 保存は cells とは別の combo_cells(同じ「年|競馬場|芝ダ|r or c」のキー)。cells の形(v 2)は変えない
+// 1組の数の並び: 券種ごとに(買ったレース数, 点数, 的中レース数, 払戻〈100円あたりの合計〉)
+export const PICK_COMBO_BETS = ["umaren", "wide", "sanrenpuku", "sanrentan"];
+export const PICK_COMBO_CELL_LEN = PICK_COMBO_BETS.length * 4;
+const ORDERED_COMBO_BETS = new Set(["sanrentan"]);
+
+// 印ごとの馬番 [◎, 〇, ▲, ☆](出走しなかった・印が無いものは null)→ 券種ごとの買い目 { umaren: [[a,b], ...], ... }
+export function pickComboTickets(numbers) {
+  const [axis, ...rest] = numbers || [];
+  const out = Object.fromEntries(PICK_COMBO_BETS.map((b) => [b, []]));
+  if (axis == null) return out;
+  const partners = rest.filter((n) => n != null && n !== axis);
+  for (const p of partners) {
+    out.umaren.push([axis, p]);
+    out.wide.push([axis, p]);
+  }
+  for (let i = 0; i < partners.length; i++) {
+    for (let j = i + 1; j < partners.length; j++) {
+      const [p, q] = [partners[i], partners[j]];
+      out.sanrenpuku.push([axis, p, q]);
+      out.sanrentan.push([axis, p, q], [axis, q, p], [p, axis, q], [q, axis, p], [p, q, axis], [q, p, axis]);
+    }
+  }
+  return out;
+}
+
+// 払戻の組(馬連・ワイド・3連複は並びを問わない)→ 100円あたりの払戻
+function comboRateMap(pay, bet) {
+  const map = new Map();
+  for (const p of pay?.[bet] || []) {
+    const c = (p?.combo || []).map(Number);
+    const key = ORDERED_COMBO_BETS.has(bet) ? c.join("-") : c.slice().sort((a, b) => a - b).join("-");
+    map.set(key, (map.get(key) || 0) + (Number(p.rate) || 0));
+  }
+  return map;
+}
+
+// 1レース分を combo_cells の1組へ足す
+export function addComboCell(cell, pay, numbers) {
+  const tickets = pickComboTickets(numbers);
+  PICK_COMBO_BETS.forEach((bet, i) => {
+    const list = tickets[bet];
+    if (!list.length || !pay?.[bet]?.length) return; // 組めない・その券種の払戻が無い(発売なし等)
+    const rates = comboRateMap(pay, bet);
+    let ret = 0;
+    for (const c of list) {
+      const key = ORDERED_COMBO_BETS.has(bet) ? c.join("-") : c.slice().sort((a, b) => a - b).join("-");
+      ret += rates.get(key) || 0;
+    }
+    const o = i * 4;
+    cell[o]++;
+    cell[o + 1] += list.length;
+    if (ret > 0) cell[o + 2]++;
+    cell[o + 3] += ret;
+  });
+}
+
 // 1レースの払戻(races.payouts の JSON)から、その馬番の単勝・複勝の払戻(100円あたり。無ければ0)
 function rateOf(pay, type, horseNumber) {
   let sum = 0;
@@ -53,7 +113,7 @@ function recordedPicks(marksJson, runners) {
 //   horse_number, jockey, sex_age, weight_carried, body_weight)
 // records: Map(race_id -> marks の JSON)(race_pick_records)
 // ctx: createFactorContext の戻り値、weightsOf: loadPaceWeightsResolver の戻り値、gradedPastOf: gradedPastResolver の戻り値
-// 戻り値: { v: 2, races, recorded, cells: { "年|競馬場|芝ダ|r or c": [PICK_CELL_LEN 個の数] } }
+// 戻り値: { v: 2, races, recorded, cells: { "年|競馬場|芝ダ|r or c": [PICK_CELL_LEN 個の数] }, combo_cells: { 同じキー: [PICK_COMBO_CELL_LEN 個の数] } }
 // onRace(省略可。手元の確かめ用): (race, src, 印ごとの馬番) を数えたレースごとに呼ぶ
 export function computePickStats({ races, results, records = new Map(), ctx, scoreSettings, distanceRatios = null, courseHistory = null, weightsOf, gradedMap, gradedPastOf, onProgress = null, onRace = null }) {
   // 各馬の全戦績(採点の材料。採点はそのレースより前の走だけを使う)と、レースごとの出走馬
@@ -99,6 +159,7 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
   };
 
   const cells = {};
+  const comboCells = {};
   let counted = 0, recorded = 0, seen = 0;
   for (const race of races.values()) {
     seen++;
@@ -132,10 +193,11 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
       cell[o + 3] += tan;
       cell[o + 4] += fuku;
     });
+    addComboCell(comboCells[key] || (comboCells[key] = new Array(PICK_COMBO_CELL_LEN).fill(0)), pay, numbers);
     counted++;
     if (src === "r") recorded++;
   }
-  return { v: PICK_STATS_VERSION, races: counted, recorded, cells };
+  return { v: PICK_STATS_VERSION, races: counted, recorded, cells, combo_cells: comboCells };
 }
 
 // 保存(POST /api/cron/pick-stats から)。app_settings の1行

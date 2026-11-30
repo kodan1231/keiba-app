@@ -180,7 +180,9 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     const historyMissing = !(await getCourseHistory(d1, { fresh: true }).catch(() => null));
     // 推奨馬比較タブの印ごとの的中・回収(2026-11-10)も同じ読み取りのついでに数える(同じ条件)
     const { computePickStats, loadPickStats, loadPickRecords, PICK_STATS_VERSION } = await import("../functions/api/_lib/pick-stats.js");
-    const pickStatsMissing = (await loadPickStats(d1).catch(() => null))?.v !== PICK_STATS_VERSION;
+    // 印の組み合わせ(combo_cells。2026-12-01)がまだ無い形も作り直す
+    const savedPickStats = await loadPickStats(d1).catch(() => null);
+    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells;
     const doConversion = !st.running && (st.stale || process.env.FORCE_CONVERSION === "1");
     if (st.running) {
       console.log("換算の比と偏り: Cloudflare 側の距離の比の計算の途中なので、今夜はそちらに任せる");

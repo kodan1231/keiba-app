@@ -242,6 +242,11 @@
         <div class="horse-index-rows" id="pk-bet-filter">
           <button type="button" class="horse-row-btn active" data-value="tan">単勝</button>
           <button type="button" class="horse-row-btn" data-value="fuku">複勝</button>
+          <!-- 2026-12-01: 印の組み合わせ(◎-〇▲☆。1点100円) -->
+          <button type="button" class="horse-row-btn" data-value="umaren">馬連</button>
+          <button type="button" class="horse-row-btn" data-value="wide">ワイド</button>
+          <button type="button" class="horse-row-btn" data-value="sanrenpuku">3連複</button>
+          <button type="button" class="horse-row-btn" data-value="sanrentan">3連単マルチ</button>
         </div>
         <div class="horse-index-rows" id="pk-source-filter">
           <button type="button" class="horse-row-btn active" data-value="">すべて</button>
@@ -251,7 +256,9 @@
       <p class="stats-note" id="pk-note">予想登録画面の総合推奨馬の印(◎〇▲☆)で数えています。結果を登録する直前の印を記録したレースはその印
         (購入時に参考にできた印)、記録の無い過去のレースは、そのレースより前のデータだけ・今の比率で採点し直した印です
         (比率を選ぶのに使ったレースでは実際より良く出やすくなります)。回収率は印の馬を毎レース100円ずつ買ったときの値で、
-        印の馬が取消・除外になったレースはその印だけ数えません(返還)。レース数が30未満の行は薄く表示します。</p>
+        印の馬が取消・除外になったレースはその印だけ数えません(返還)。馬連・ワイド・3連複・3連単マルチは ◎ から 〇▲☆ へ流した買い目
+        (馬連・ワイド・3連複は3点、3連単マルチは18点。1点100円)で、印が欠けるレースは残りで組める分だけ、◎ が出走しなかったレースは数えません。
+        的中率は1点でも当たったレースの割合、回収率は払戻の合計÷買った額の合計です。レース数が30未満の行は薄く表示します。</p>
       <p class="ds-status" id="pk-status" hidden></p>
       <div class="table-wrap"><table class="stats-table pk-table" id="pk-table"></table></div>
     </section>
