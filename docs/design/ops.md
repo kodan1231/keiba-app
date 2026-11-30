@@ -166,7 +166,7 @@ D1 の使用量(読み取り・書き込みそれぞれの割合。アカウン�
 
 ## 自動テストと push 時の自動チェック(2026-11-27〜。ユーザー要望)
 
-- `tests/*.test.mjs`(払戻の計算・買い目の生成・推奨馬の印)と、全部の JS の構文チェック(`scripts/check-syntax.mjs`)を、
+- `tests/*.test.mjs`(払戻の計算・買い目の生成・推奨馬の印・CSV取り込みの買い目の展開〈2026-11-30〉)と、全部の JS の構文チェック(`scripts/check-syntax.mjs`)を、
   push のたびに GitHub Actions(`.github/workflows/ci.yml`)が流す。D1 も秘密情報も使わない。失敗すると GitHub からメール。
   Cloudflare Pages の公開はこれと別に進む(止めはしない)。詳しくは `docs/TESTING.md`「自動テスト」。
 - **公開の確認**(同じワークフローの deploy-check。main への push だけ): Cloudflare が commit に付ける「Cloudflare Pages: <プロジェクト>」を

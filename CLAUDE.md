@@ -40,7 +40,7 @@ Cloudflare Pages + Pages Functions + D1 で動く、疑似馬券購入・収支�
 | レース結果の取り込みAPI(画面のPDF一括登録は2026-10-16削除。ブックマークレット・ユーザースクリプトが使う) | `functions/api/races/results-import.js` |
 | JRAユーザースクリプト取込み(HTML。結果〈accessS〉と、2026-10-17〜出走馬一覧〈accessD〉) | `public/jra-result-importer.user.js`(公開URLから直接インストール), `public/jra-result-html.js`, `public/jra-entries-html.js`(出走馬一覧。ブックマークレットと共用), `functions/api/races/results-import.js`・`functions/api/races/entries-import.js`(共用), `functions/api/admin/api-token.js` |
 | PDF解析の共通処理(今は重賞一覧PDFだけ) | `public/jra-pdf-common.js`, `public/jra-graded-races-pdf.js` |
-| CSVインポート | `functions/api/ticket-imports/index.js` |
+| CSVインポート | `functions/api/ticket-imports/index.js`, `functions/api/_lib/ticket-csv.js`(解析の関数。DB不使用。2026-11-30 切り出し・`tests/ticket-csv.test.mjs`) |
 | 払戻計算ロジック | `public/payout.js`, `functions/api/_lib/ticket-payout.js` |
 | 認証・ユーザー管理 | `functions/api/auth/*`, `functions/api/_lib/auth.js`, `public/auth.js` |
 | ゲスト閲覧(ログイン不要。次の開催週末の中央のレース+データ検索だけ。2026-10-14) | `public/guest.html`, `public/guest.js`, `public/prediction.js`(`GUEST_VIEW`), `functions/api/_lib/guest.js`(使えるAPI・期間・ブロック・ニックネーム), `functions/api/guest/nickname.js`(ニックネーム登録。2026-10-16), `functions/_middleware.js`, `functions/api/admin/guest/index.js` |

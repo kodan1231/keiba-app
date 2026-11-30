@@ -13,6 +13,8 @@
 - `tests/payout.test.mjs` … 払戻の計算。画面(`public/payout.js`)とサーバー(`_lib/ticket-payout.js`)が同じ答えになるか、同着・返還・レースの取りやめ
 - `tests/combos.test.mjs` … 馬券購入画面の買い目の生成(ボックス・フォーメーション・流し・マルチの点数)
 - `tests/recommend-marks.test.mjs` … 総合推奨馬の指数と ◎〇▲☆ の選び方
+- `tests/ticket-csv.test.mjs` … CSV取り込み(購入履歴)の「馬／組番」の展開(BOX・フォーメーション・ながし・マルチ・着順指定のながし)、
+  的中と払戻単価の分解、返還、着順・払戻のマージ(本体 `functions/api/_lib/ticket-csv.js`。2026-11-30)
 
 手元では `node --test "tests/*.test.mjs"`、全ファイルの構文チェックは `node scripts/check-syntax.mjs`。
 push のたびに GitHub Actions(`.github/workflows/ci.yml`)が両方を流し、失敗するとメールが届く(公開は止めない)。
