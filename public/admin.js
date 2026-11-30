@@ -215,13 +215,29 @@ function setupNetkeibaBookmarklet() {
   const link = document.getElementById("netkeiba-bookmarklet-link");
   if (!link) return;
   const origin = window.location.origin;
-  const code = `(()=>{const o=${JSON.stringify(origin)};` +
-    `const ok=(["race.netkeiba.com","nar.netkeiba.com"].includes(location.hostname)&&["/race/shutuba_past.html","/race/result.html"].includes(location.pathname))||(location.hostname==="db.netkeiba.com"&&/^\\/race\\/\\d{12}\\/?$/.test(location.pathname))||(location.hostname==="www.jra.go.jp"&&location.pathname.startsWith("/JRADB/"));` +
-    `if(!ok){alert("netkeibaの馬柱(5走)・結果・過去レース(db.netkeiba.com)のページ、またはJRAの出走馬一覧・レース結果のページで押してください");return;}` +
-    `const d={type:"nk-page",url:location.href,html:document.documentElement.outerHTML};` +
-    `try{navigator.clipboard.writeText(JSON.stringify(d)).catch(()=>{});}catch(e){}` +
-    `const w=window.open(o+"/races.html?nk=1","_blank");` +
-    `const h=e=>{if(e.origin===o&&e.data==="nk-ready"&&w){w.postMessage(d,o);removeEventListener("message",h);}};` +
+  // 2026-11-30: 地方(nar.netkeiba.com)の馬柱・結果以外のページ(レース一覧など)では、ページの中の race_id を集めて送り("nk-list")、
+  // 馬券帳のタブから頼まれたレースのページ(同じホストの shutuba_past / result だけ)を1.5秒おきに読んで返す("nk-fetch" → "nk-fetched")。
+  // docs/design/netkeiba-bookmarklet.md「地方の一括取り込み」
+  const code = `(()=>{const o=${JSON.stringify(origin)};const H=location.hostname,P=location.pathname;` +
+    `const one=(["race.netkeiba.com","nar.netkeiba.com"].includes(H)&&["/race/shutuba_past.html","/race/result.html"].includes(P))||(H==="db.netkeiba.com"&&/^\\/race\\/\\d{12}\\/?$/.test(P))||(H==="www.jra.go.jp"&&P.startsWith("/JRADB/"));` +
+    `const list=!one&&H==="nar.netkeiba.com";` +
+    `if(!one&&!list){alert("netkeibaの馬柱(5走)・結果・過去レース(db.netkeiba.com)のページ、netkeiba地方のレース一覧、またはJRAの出走馬一覧・レース結果のページで押してください");return;}` +
+    `let d;if(one){d={type:"nk-page",url:location.href,html:document.documentElement.outerHTML};try{navigator.clipboard.writeText(JSON.stringify(d)).catch(()=>{});}catch(e){}}` +
+    `else{const ids=[...new Set([...document.querySelectorAll('a[href*="race_id="]')].map(a=>(a.href.match(/race_id=(\\d{12})/)||[])[1]).filter(Boolean))];` +
+    `if(!ids.length){alert("このページにレースが見つかりません。netkeiba地方のレース一覧のページで押してください");return;}d={type:"nk-list",url:location.href,race_ids:ids};}` +
+    `const w=window.open(o+"/races.html?nk=1","_blank");let busy=false,stop=false;` +
+    `const dec=async r=>{const b=await r.arrayBuffer();let c=((r.headers.get("content-type")||"").match(/charset=([\\w-]+)/i)||[])[1];` +
+    `if(!c)c=(new TextDecoder("windows-1252").decode(b.slice(0,4096)).match(/charset=["']?([\\w-]+)/i)||[])[1];try{return new TextDecoder(c||"utf-8").decode(b);}catch(e){return new TextDecoder().decode(b);}};` +
+    `const h=async e=>{if(e.origin!==o||!w||e.source!==w)return;` +
+    `if(e.data==="nk-ready"){w.postMessage(d,o);if(one)removeEventListener("message",h);return;}` +
+    `const m=e.data;if(list&&m&&m.type==="nk-fetch-cancel"){stop=true;return;}` +
+    `if(!list||busy||!m||m.type!=="nk-fetch"||!Array.isArray(m.urls))return;busy=true;stop=false;` +
+    `for(const u of m.urls){if(stop)break;let x=null;try{x=new URL(u);}catch(err){}` +
+    `if(!x||x.origin!==location.origin||!/^\\/race\\/(shutuba_past|result)\\.html$/.test(x.pathname)||!/^\\?race_id=\\d{12}$/.test(x.search)){w.postMessage({type:"nk-fetched",url:String(u),error:"対象外のURL"},o);continue;}` +
+    `try{const r=await fetch(x.href,{credentials:"include"});if(!r.ok)throw new Error("HTTP "+r.status);w.postMessage({type:"nk-fetched",url:x.href,html:await dec(r)},o);}` +
+    `catch(err){w.postMessage({type:"nk-fetched",url:x.href,error:String(err&&err.message||err)},o);}` +
+    `await new Promise(s=>setTimeout(s,1500));}` +
+    `busy=false;w.postMessage({type:"nk-fetch-done"},o);};` +
     `addEventListener("message",h);})()`;
   link.href = "javascript:" + encodeURIComponent(code);
   link.addEventListener("click", (e) => {
