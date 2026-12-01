@@ -185,7 +185,9 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     // 自信度の式(race_confidence。2026-12-01)がまだ無い晩も作り直す
     const { loadRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
     const confidenceMissing = !(await loadRaceConfidence(d1).catch(() => null));
-    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing;
+    // BACKFILL_SIGNALS=true(手動実行の backfill_signals。2026-12-01)は過去のレースの目印を書くため、同じ採点をする
+    const backfillSignals = process.env.BACKFILL_SIGNALS === "true";
+    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || backfillSignals;
     const doConversion = !st.running && (st.stale || process.env.FORCE_CONVERSION === "1");
     if (st.running) {
       console.log("換算の比と偏り: Cloudflare 側の距離の比の計算の途中なので、今夜はそちらに任せる");
@@ -259,7 +261,8 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
         // 自信度の式(2026-12-01)も同じ採点から作り、一緒に送る(_lib/race-confidence.js)。作れなければ送らない(前の式のまま)
         const { buildRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
         const confidence = buildRaceConfidence(stats.confidence_rows);
-        const confidenceRows = stats.confidence_rows?.length || 0;
+        const confidenceRowsAll = stats.confidence_rows || [];
+        const confidenceRows = confidenceRowsAll.length;
         delete stats.confidence_rows;
         const saved = await api("/api/cron/pick-stats", { method: "POST", body: JSON.stringify({ marker, stats, confidence }) });
         console.log(`推奨馬比較: ${stats.races}レース(うち記録した印 ${stats.recorded})・${Object.keys(stats.cells).length}組を保存 ${saved.computed_at}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
@@ -267,6 +270,29 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
           const r = (g, lv) => { const x = confidence.groups[g]?.rates?.[lv]; return x?.n ? `${(x.hit / x.n * 100).toFixed(1)}%(${x.n})` : "-"; };
           console.log(`自信度: ${confidenceRows}レースで式を作った。◎複勝 中央 高 ${r("jra", "高")}・低 ${r("jra", "低")} / 地方 高 ${r("nar", "高")}・低 ${r("nar", "低")}`);
         } else console.log(`自信度: 式を作れなかった(${confidenceRows}レース)`);
+        // 過去のレースの目印をまとめて書く(BACKFILL_SIGNALS=true のときだけ。2026-12-01)。今日より前で「高」「低」のレースだけ
+        // POST /api/cron/race-signals へ450件ずつ(書き込みは件数分+索引。約1.7万レースなら約7千件)
+        if (backfillSignals) {
+          const { raceConfidenceOf } = await import("../functions/api/_lib/race-confidence.js");
+          const model = confidence || (await loadRaceConfidence(d1).catch(() => null));
+          if (!model) {
+            console.log("過去の目印: 自信度の式が無いので書かない");
+          } else {
+            const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+            const items = [];
+            for (const row of confidenceRowsAll) {
+              if (!(row.date < today)) continue;
+              const level = raceConfidenceOf(model, row)?.level;
+              if (level === "高" || level === "低") items.push([row.id, level]);
+            }
+            let written = 0;
+            for (let i = 0; i < items.length; i += 450) {
+              const r = await api("/api/cron/race-signals", { method: "POST", body: JSON.stringify({ items: items.slice(i, i + 450) }) });
+              written += Number(r.written) || 0;
+            }
+            console.log(`過去の目印: 高・低 ${items.length}レースのうち ${written}件を書いた`);
+          }
+        }
       } catch (e) {
         pickStatsFailed = `失敗(次の晩にやり直す) ${e.message}`;
         console.error(`推奨馬比較: ${pickStatsFailed}`);

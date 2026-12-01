@@ -13,6 +13,7 @@ import { getPaceWeights, gradedPastOf, indexedHorse, pickRecommended } from "./p
 import { loadGradedRaceMapCached, gradedRaceOf } from "./race-classification.js";
 import { memoizedKeyed, textFingerprint } from "./memo-cache.js";
 import { confidenceTotals, raceConfidenceOf, loadRaceConfidence } from "./race-confidence.js";
+import { runBatchInChunks } from "./http.js";
 
 // 呼び出し側が読む races の列(race-factors・race-signal・race-signals で同じ)
 export const RACE_FACTOR_COLUMNS = "id, race_date, track, course_type, distance, race_name, class_flags, entries";
@@ -274,6 +275,43 @@ async function saveRaceSignal(db, race, { signals, marks, noModel = false }) {
       .bind(...args)
       .run();
   }
+}
+
+// 過去のレースの目印をまとめて書く(2026-12-01。POST /api/cron/race-signals から。夜間の計算を backfill_signals で手動実行したとき)。
+// 過去の日は一覧で計算し直さないため、規則を変えた後に過去の分も出したいとき用。夜間の計算がメモリ上で出した「高」「低」だけを受け取る
+// (無印のレースは書かない。過去の日は行が無ければ何も出ないため)。
+// items: [[レースID, "高"|"低"], ...](1回最大 BACKFILL_SIGNALS_MAX 件)。今日より前のレースで、点数を出せるものだけ書く。
+// 既にある行は目印と指紋だけ替える(推奨馬の印 marks と計算日は残す。結果の登録の直前の印の記録〈race_pick_records〉に関わるため)。
+// 読み取り: races を主キーで件数分(90件ずつ)。書き込み: 件数分の行(+日付の索引)
+export const BACKFILL_SIGNALS_MAX = 450;
+export async function backfillPastRaceSignals(db, items) {
+  const levelById = new Map();
+  for (const it of items) {
+    const id = Number(it?.[0]);
+    if (Number.isInteger(id) && id > 0 && (it[1] === "高" || it[1] === "低")) levelById.set(id, it[1]);
+  }
+  const ids = [...levelById.keys()];
+  const today = todayJst();
+  const races = [];
+  // IN に渡す数: 1回最大 BACKFILL_SIGNALS_MAX(450)件なので90件ずつ
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const { results } = await db.prepare(`SELECT ${RACE_FACTOR_COLUMNS} FROM races WHERE id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    races.push(...(results || []));
+  }
+  const stmts = races
+    .filter((r) => r.race_date < today && canScoreRace(r))
+    .map((r) =>
+      db
+        .prepare(
+          `INSERT INTO race_signals (race_id, race_date, fp, signals, computed_on) VALUES (?, ?, ?, ?, '')
+           ON CONFLICT(race_id) DO UPDATE SET race_date = excluded.race_date, fp = excluded.fp, signals = excluded.signals`
+        )
+        .bind(Number(r.id), r.race_date, raceSignalFingerprint(r), levelById.get(Number(r.id)))
+    );
+  // 文の数: 1回最大450件なので200件ずつ
+  await runBatchInChunks(db, stmts);
+  return { written: stmts.length };
 }
 
 // 1レースの目印を計算して保存する。保存は best-effort(失敗しても目印は返す)

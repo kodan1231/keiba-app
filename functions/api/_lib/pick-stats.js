@@ -184,7 +184,7 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
     if (cur?.totals && cur.numbers[0] != null) {
       const [t1, t2, t3] = cur.totals;
       confidenceRows.push({
-        date: String(race.race_date), t1, t2, t3, field: runnersAll.length, local: isLocalRace(race), turf: ct === "芝",
+        id: Number(race.id), date: String(race.race_date), t1, t2, t3, field: runnersAll.length, local: isLocalRace(race), turf: ct === "芝",
         fuku: rateOf(pay, "fuku", cur.numbers[0]) > 0 ? 1 : 0,
       });
     }
