@@ -146,7 +146,7 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
     const runners = runnersAll.map((h) => ({ key: h.horse_key, horse_number: h.horse_number, jockey: h.jockey || null, sex_age: h.sex_age || null, weight_carried: h.weight_carried ?? null }));
     const rf = computeRaceFactors(ctx, race, runners, runsByHorse, {
       missingScore: scoreSettings.missing_score, adjust, prevRaceId: past?.prevId ?? null, gradedPastIds: past?.pastIds || null,
-      weightSecPerKg: scoreSettings.weight_sec_per_kg, distanceRatios, courseHistory,
+      weightSecPerKg: scoreSettings.weight_sec_per_kg, distanceRatios, courseHistory, jockeyMix: weights.jockey_mix,
     });
     if (!rf.pace_type) return null;
     const pick = (d) => d.paces?.[rf.pace_type] || d;

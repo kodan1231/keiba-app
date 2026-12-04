@@ -262,6 +262,16 @@ export function courseSumGroupOf(ran, sum) {
   return String(Math.max(-2, Math.min(3, sum)));
 }
 const JOCKEY_PRIOR_RIDES = 10;
+// 騎手の点の「格」の割合(2026-12-05 ユーザー要望・仕様確認済み。docs/design/screens.md「騎手の点(格と腕)」)。
+// 騎手の点 = 格の偏差値 × a + 腕の偏差値 × (1 − a)。格 = 3着内率(騎乗が少ないほど平均に寄せる)、腕 = 人気から見込む3着内率との差。
+// a は夜間の計算(public/pace-search.js)が重賞・コース・標準ごとに JOCKEY_MIX_VALUES から選び、比率の行の detail.jockey_mix に持つ。
+// 無ければ DEFAULT_JOCKEY_MIX(試算: 全17,699レースで ◎の複勝 50.3%〈a=0〉→ 53.0%〈0.5〉→ 54.7%〈1〉、回収率はほぼ同じ)
+export const DEFAULT_JOCKEY_MIX = 0.5;
+export const JOCKEY_MIX_VALUES = [0, 0.25, 0.5, 0.75, 1];
+export function normalizeJockeyMix(v) {
+  const x = Number(v);
+  return v != null && v !== "" && Number.isFinite(x) && x >= 0 && x <= 1 ? x : DEFAULT_JOCKEY_MIX;
+}
 const NEAR_DISTANCE = 200;
 const NUMBER_GROUP_SIZE = 3;
 
@@ -618,7 +628,7 @@ function convertTimeRaw(ctx, sec, run, race, distanceRatios) {
 // opts.distanceRatios: 同じ馬の組から出した距離の比(2026-10-16。_lib/distance-ratios.js の getDistanceRatios。省略可)
 // opts.gradedPastIds: 重賞のレースなら、その重賞の過去の年のレースID(最大10年。2026-11-07。帯の要素の元の成績。そのレースより前の年だけ数える)
 // opts.courseHistory: 夜間に数えた展開・同コースの物差し(2026-11-07。_lib/course-history.js の getCourseHistory。無ければ以前の方式)
-export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore = DEFAULT_MISSING_SCORE, adjust = null, prevRaceId = null, gradedPastIds = null, weightSecPerKg = DEFAULT_WEIGHT_SEC_PER_KG, distanceRatios = null, courseHistory = null } = {}) {
+export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore = DEFAULT_MISSING_SCORE, adjust = null, prevRaceId = null, gradedPastIds = null, weightSecPerKg = DEFAULT_WEIGHT_SEC_PER_KG, distanceRatios = null, courseHistory = null, jockeyMix = DEFAULT_JOCKEY_MIX } = {}) {
   const date = String(race.race_date);
   const n = runners.length;
   const localRace = isLocalRace(race);
@@ -903,6 +913,22 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
     jkRulers.set(scope, r);
     return r;
   };
+  // 格(2026-12-05): 人気のある騎乗の3着内率を、騎乗が少ないほどその段の平均に寄せた値(JOCKEY_PRIOR_RIDES 騎乗分の平均を足して割る)。
+  // 物差しは腕と同じく、その段で NUMBER_MIN_RIDES 騎乗以上の騎手全員の値
+  const jkClassRulers = new Map();
+  const jkClassRulerOf = (scope) => {
+    if (jkClassRulers.has(scope)) return jkClassRulers.get(scope);
+    let pr = 0, ps = 0;
+    for (const c of jkMapOf(scope).values()) { pr += c.pr || 0; ps += c.ps || 0; }
+    const avg = pr ? ps / pr : 0;
+    const classOf = (c) => ((c.ps || 0) + JOCKEY_PRIOR_RIDES * avg) / ((c.pr || 0) + JOCKEY_PRIOR_RIDES);
+    const vals = [];
+    for (const c of jkMapOf(scope).values()) if ((c.pr || 0) >= NUMBER_MIN_RIDES) vals.push(classOf(c));
+    const r = { classOf, ruler: rulerOf(vals) };
+    jkClassRulers.set(scope, r);
+    return r;
+  };
+  const mix = normalizeJockeyMix(jockeyMix);
   const jockeyList = [];
   for (const h of runners) {
     const jk = ctx.keyOf(h.jockey);
@@ -914,7 +940,11 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
     }
     if (!c) continue;
     const res = residualOf(c);
-    jockeyList.push({ key: h.key, rides: c.pr, scope, rawShow: (c.ps || 0) / c.pr, expShow: c.ex / c.pr, res, v: scoreOn(jkRulerOf(scope), res), direct: true });
+    const skill = scoreOn(jkRulerOf(scope), res);
+    const cr = jkClassRulerOf(scope);
+    const klass = cr.ruler ? scoreOn(cr.ruler, cr.classOf(c)) : skill;
+    // parts: 格・腕の偏差値(比率の計算〈pace-search.js〉が a を選ぶため、採点の材料に両方を渡す)
+    jockeyList.push({ key: h.key, rides: c.pr, scope, rawShow: (c.ps || 0) / c.pr, expShow: c.ex / c.pr, res, parts: [klass, skill], v: mix * klass + (1 - mix) * skill, direct: true });
   }
   // 騎手: 点(v)の高い順。同じ点は同じ順位
   const jockeyRank = (list) => {
@@ -1062,9 +1092,10 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
       : { ...x, v: -x.time, value: timeText(x) })),
     number: bandRank(numberList).map((x) => ({ ...x, value: `${numberGroupLabel(x.group)} ${bandText(x)}` })),
     // 内訳(2026-11-20〜): 実際の複勝率・人気から見込む複勝率(差はポイント)
+    // 2026-12-05〜 格・腕の偏差値と混ぜる割合も出す
     jockey: jockeyRank(jockeyList).map((x) => {
       const d = (x.rawShow - x.expShow) * 100;
-      return { ...x, value: `複${pct(x.rawShow)}・期待${pct(x.expShow)}(${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)})(${x.rides}騎乗・${SCOPE_LABEL[x.scope]})` };
+      return { ...x, value: `格${Math.round(x.parts[0])}・腕${Math.round(x.parts[1])}(格${Math.round(mix * 100)}%) 複${pct(x.rawShow)}・期待${pct(x.expShow)}(${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)})(${x.rides}騎乗・${SCOPE_LABEL[x.scope]})` };
     }),
     sexage: bandRank(sexList).map((x) => ({ ...x, value: `${sexAgeLabelOf(x.sa)} ${bandText(x)}` })),
     week: rankBy(weekList, (x) => -x.v).map((x) => ({
@@ -1085,7 +1116,8 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
     // direct: 値がすでに偏差値(ミドルの展開)
     const dev = list.length && list[0].direct ? list.map((x) => x.v) : deviations(list.map((x) => x.v));
     const map = new Map();
-    list.forEach((x, i) => map.set(x.key, { score: dev[i], rank: x.rank, value: x.value, missing: false }));
+    // parts(2026-12-05。騎手だけ): 格・腕の偏差値。比率の計算の材料(_lib/pace-score.js の backtestChunk)で使う
+    list.forEach((x, i) => map.set(x.key, { score: dev[i], rank: x.rank, value: x.value, missing: false, ...(x.parts ? { parts: x.parts } : {}) }));
     for (const h of runners) if (!map.has(h.key)) map.set(h.key, { score: missingScore, rank: null, value: null, missing: true });
     factors[f] = map;
   }

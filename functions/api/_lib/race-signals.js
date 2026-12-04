@@ -51,7 +51,8 @@ export async function getRaceFactorsBody(db, race) {
 // 他のレースの結果(騎手の成績・勝ちタイム等)は、夜間の計算が物差しを作り直したときに反映する(ユーザー判断。その日のうちは反映しない)。
 // 表が無い(マイグレーション前)・読めない・保存できないときは、以前どおり毎回計算する(保存は best-effort)。
 // 2: 2026-11-20 騎手の点を「人気から見込む3着内率との差」に変えた
-const FACTOR_BODY_VERSION = 2;
+// 3: 2026-12-05 騎手の点を「格」と「腕」を割合(比率の行の jockey_mix)で混ぜた値に変えた
+const FACTOR_BODY_VERSION = 3;
 
 async function factorInputs(db, race) {
   const [scoreSettings, gradedMap, distanceRatios, courseHistory, versions] = await Promise.all([
@@ -142,7 +143,7 @@ async function computeRaceFactorsBody(db, race, entries, inputs) {
   const keyOfEntry = (e) => horseAliasKeyOf(applyHorseAliasMap(horseAliasMap, e.horse_name));
   const runners = entries.map((e) => ({ key: keyOfEntry(e), horse_number: e.horse_number ?? null, jockey: e.jockey || null, sex_age: e.sex_age || null, weight_carried: e.weight_carried ?? null }));
   const ctx = createFactorContext(lineups, raceTimes, jockeyAliasMap);
-  const rf = computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore: scoreSettings.missing_score, adjust, prevRaceId, gradedPastIds: past?.pastIds || null, weightSecPerKg: scoreSettings.weight_sec_per_kg, distanceRatios, courseHistory });
+  const rf = computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore: scoreSettings.missing_score, adjust, prevRaceId, gradedPastIds: past?.pastIds || null, weightSecPerKg: scoreSettings.weight_sec_per_kg, distanceRatios, courseHistory, jockeyMix: weights.jockey_mix });
 
   const horses = entries.map((e, i) => {
     const key = runners[i].key;

@@ -1250,7 +1250,9 @@ function paceAutoSummaryText(detail) {
       .map(([p, label]) => `${label}${detail.by_pace[p].races}レース: ${ta(detail.by_pace[p].best)}・${tp(pt.by_pace?.[p]?.best)}`).join(" / ");
     // 評価点(2026-10-14): 選んだ値と、既定の評価点のときとの軸の成績の比較
     const adj = detail.adjust ? `。評価点 ${paceAdjustText(detail.adjust)}(${paceAdjustStatText(detail.adjust.best, detail.adjust.base)})` : "";
-    return `${detail.races}レース分 ${ta(detail.best)}・${tp(pt.best)}回(均等なら ${ta(detail.equal)}・${tp(pt.equal)})${paces ? `。${paces}` : ""}${adj}`;
+    // 騎手の点の格の割合(2026-12-05)
+    const mix = detail.jockey_mix != null ? `。騎手の格${Math.round(detail.jockey_mix * 100)}%` : "";
+    return `${detail.races}レース分 ${ta(detail.best)}・${tp(pt.best)}回(均等なら ${ta(detail.equal)}・${tp(pt.equal)})${paces ? `。${paces}` : ""}${adj}${mix}`;
   }
   if (!s) return "";
   const pct = (v) => `${Math.round((v || 0) * 100)}%`;

@@ -36,7 +36,7 @@ export const PACE_TYPES = ["high", "middle", "slow"];
 // 比率を選ぶのに使っていないレースの試算で、◎の補正タイムが40点未満のレースが 南関東 3.2% → 0.2%・重賞 4.7% → 0.4%、
 // ◎の複勝圏が 南関東 47.3% → 49.4%(ペースごとは全体と半分ずつ混ぜたとき)・重賞 35.7% → 36.8%
 export const TIME_MIN_WEIGHT = 30;
-export const METHOD_VERSION = 24; // サーバー側 detail.version と同じ意味(24: 2026-11-08 補正タイムは同コースの走と過去5走の換算を2:1で混ぜる。23: 2026-11-07 展開・同コースも過去の結果の物差しに〈夜間に数える course_history〉。22: 2026-11-07 騎手・週目・補正タイムの点も過去の結果の物差しに。21: 2026-11-07 馬番帯・性齢・体重帯の点を過去の成績の組の偏差値に・重賞はその重賞の成績を優先。20: 2026-11-04 補正タイムの換算の組み合わせごとの直し。19: 2026-11-04 初距離・初競馬場の減点をやめた。18: 2026-11-03 評価点に中央騎手。17: 2026-10-25 補正タイムの比率は30%以上。16: 2026-10-18 総当たり・差がつかない要素を外す・重賞はペースごとを作らない。15: 2026-10-15 展開の点に脚質・位置取りを削除・間隔。14: 評価点に位置取り。11: 2026-10-14 計算をブラウザ・夜間へ移した。12: 評価点も選ぶ。13: 評価点のものさしを並びの一致に)
+export const METHOD_VERSION = 25; // サーバー側 detail.version と同じ意味(25: 2026-12-05 騎手の点の格の割合も選ぶ。24: 2026-11-08 補正タイムは同コースの走と過去5走の換算を2:1で混ぜる。23: 2026-11-07 展開・同コースも過去の結果の物差しに〈夜間に数える course_history〉。22: 2026-11-07 騎手・週目・補正タイムの点も過去の結果の物差しに。21: 2026-11-07 馬番帯・性齢・体重帯の点を過去の成績の組の偏差値に・重賞はその重賞の成績を優先。20: 2026-11-04 補正タイムの換算の組み合わせごとの直し。19: 2026-11-04 初距離・初競馬場の減点をやめた。18: 2026-11-03 評価点に中央騎手。17: 2026-10-25 補正タイムの比率は30%以上。16: 2026-10-18 総当たり・差がつかない要素を外す・重賞はペースごとを作らない。15: 2026-10-15 展開の点に脚質・位置取りを削除・間隔。14: 評価点に位置取り。11: 2026-10-14 計算をブラウザ・夜間へ移した。12: 評価点も選ぶ。13: 評価点のものさしを並びの一致に)
 // 評価点(サーバーの _lib/race-factors.js の ADJUST_KEYS・DEFAULT_ADJUST と同じ)
 export const ADJUST_KEYS = ["first_distance", "first_track", "same_jockey", "prev_board", "prev_win", "layoff", "jra_jockey", "home_jockey"];
 export const DEFAULT_ADJUST = { first_distance: 0, first_track: 0, same_jockey: 5, prev_board: 5, prev_win: 10, layoff: 5, jra_jockey: 10, home_jockey: 5 };
@@ -56,6 +56,12 @@ const ADJUST_ROUNDS = 3;
 export const ADJUST_MIN_GAIN = 0.005;
 const I_JOCKEY = 2, I_TIME = 3, I_COURSE = 6; // FACTORS の中の位置
 const PICK_N = 3;
+// 騎手の点の格の割合(2026-12-05 ユーザー要望・仕様確認済み。docs/design/screens.md「騎手の点(格と腕)」。サーバーの _lib/race-factors.js の
+// DEFAULT_JOCKEY_MIX・JOCKEY_MIX_VALUES と同じ)。騎手の点 = 格 × a + 腕 × (1 − a)。全体の軸の段(axis0)で a ごとに総当たりし、
+// 軸の3着以内 → 1着が一番多い a を選ぶ。既定値より軸の3着以内がレース数の JOCKEY_MIX_MIN_GAIN 以上増えなければ既定値のまま
+export const DEFAULT_JOCKEY_MIX = 0.5;
+export const JOCKEY_MIX_VALUES = [0, 0.25, 0.5, 0.75, 1];
+export const JOCKEY_MIX_MIN_GAIN = 0.01;
 export const PACE_SPLIT_MIN = 10; // コースのペースごとの比率を作る最少のレース数(2026-10-18。以前は2)
 
 function compileRace(race) {
@@ -65,7 +71,13 @@ function compileRace(race) {
   const S = new Float64Array(n * F);
   const place = new Uint8Array(n);
   const A = new Uint8Array(n * NA);
+  // 騎手の格・腕の偏差値(2026-12-05。h.jk = [格, 腕]。無い馬は hasJ=0 で騎手の点を書き換えない)
+  const J = new Float64Array(n * 2);
+  const hasJ = new Uint8Array(n);
   runners.forEach((h, i) => {
+    if (Array.isArray(h.jk) && h.jk.length === 2 && h.jk.every((v) => Number.isFinite(Number(v)))) {
+      J[i * 2] = Number(h.jk[0]); J[i * 2 + 1] = Number(h.jk[1]); hasJ[i] = 1;
+    }
     for (let k = 0; k < F; k++) S[i * F + k] = Number(h.scores[k]) || 0;
     place[i] = h.place >= 1 && h.place <= 3 ? h.place : 0;
     for (let k = 0; k < NA; k++) A[i * NA + k] = h.adj && Number(h.adj[k]) > 0 ? 1 : 0;
@@ -73,8 +85,15 @@ function compileRace(race) {
   const placed = [];
   for (let i = 0; i < n; i++) if (place[i]) placed.push(i);
   // adj: 掛ける評価点(ADJUST_KEYS の順。null なら掛けない)。段ごとに入れ替える
-  return { n, S, A, place, placed, totals: new Float64Array(n), adj: null };
+  return { n, S, A, J, hasJ, place, placed, totals: new Float64Array(n), adj: null };
 }
+
+// 騎手の点を格の割合 m で書き換える(2026-12-05)
+function setJockeyMix(r, m) {
+  const F = FACTORS.length;
+  for (let h = 0; h < r.n; h++) if (r.hasJ[h]) r.S[h * F + I_JOCKEY] = m * r.J[h * 2] + (1 - m) * r.J[h * 2 + 1];
+}
+const hasJockeyParts = (rs) => rs.some((r) => r.hasJ.some((x) => x));
 
 function fillTotals(r, w) {
   const { n, S, A, totals, adj } = r;
@@ -315,6 +334,10 @@ export function stepPaceSearch(races, state) {
   if (st) {
     const idx = st.pace ? usable.map((r, i) => (r.pace_type === st.pace ? i : -1)).filter((i) => i >= 0) : usable.map((_, i) => i);
     const rs = idx.map((i) => compileRace(usable[i]));
+    // 騎手の点の格の割合: 全体の軸の段(axis0)で選び、後の段はその値(材料に格・腕が無い古い採点なら選ばない)
+    const withMix = hasJockeyParts(rs);
+    const mixNow = state.out.mix ? state.out.mix.value : DEFAULT_JOCKEY_MIX;
+    if (withMix) for (const x of rs) setJockeyMix(x, mixNow);
     const key = (kind, pace) => `${kind}|${pace || ""}`;
     // 掛ける評価点: 評価点の段より前は既定値、後は選んだ値(評価点を選ばないときは既定値のまま)
     const fill = (v) => ADJUST_KEYS.map((k, i) => (v && v[i] != null ? v[i] : state.base ? state.base[i] : DEFAULT_ADJUST[k]));
@@ -334,6 +357,27 @@ export function stepPaceSearch(races, state) {
       // 評価点が既定値のままなら、全体の軸は「既定の評価点の軸」と同じ(総当たりをもう一度しない)
       const a0 = state.out[key("axis0", null)];
       r = { best: { arr: a0.arr, win: a0.win, quin: a0.quin, show: a0.show }, equal: a0.equal, flat: a0.flat };
+    } else if (st.kind === "axis0" && withMix) {
+      // 格の割合ごとに総当たり(2026-12-05。全体の軸の段だけ。計算は割合の数〈5〉倍)
+      const byMix = JOCKEY_MIX_VALUES.map((m) => {
+        for (const x of rs) setJockeyMix(x, m);
+        return { m, r: search(rs, { evaluate: evaluateAxis, keys: AXIS_KEYS, ...grid }) };
+      });
+      const def = byMix.find((x) => x.m === DEFAULT_JOCKEY_MIX);
+      let pick = def;
+      for (const x of byMix) {
+        const a = x.r.best, b = pick.r.best;
+        const better = a.show !== b.show ? a.show > b.show : a.win !== b.win ? a.win > b.win : Math.abs(x.m - DEFAULT_JOCKEY_MIX) < Math.abs(pick.m - DEFAULT_JOCKEY_MIX);
+        if (better) pick = x;
+      }
+      // はっきり良くならなければ既定値のまま(軸の3着以内がレース数の JOCKEY_MIX_MIN_GAIN 以上増えたときだけ)
+      if (pick !== def && pick.r.best.show - def.r.best.show < JOCKEY_MIX_MIN_GAIN * rs.length) pick = def;
+      r = pick.r;
+      const mixInfo = { value: pick.m, show: Object.fromEntries(byMix.map((x) => [String(x.m), x.r.best.show])) };
+      const out0 = { ...state.out, mix: mixInfo, [key(st.kind, st.pace)]: { arr: r.best.arr, ...sum3(r.best), equal: sum3(r.equal), races: idx.length, flat: r.flat || [] } };
+      const next0 = { ...state, stage: state.stage + 1, out: out0 };
+      if (next0.stage < state.stages.length) return { done: false, state: next0 };
+      return { done: true, result: assembleResult(usable, next0.out, next0) };
     } else if (st.kind === "axis0" || st.kind === "axis") {
       r = search(rs, { evaluate: evaluateAxis, keys: AXIS_KEYS, ...grid });
     } else {
@@ -369,11 +413,14 @@ function assembleResult(usable, out, state = {}) {
     partnerWeights: toW(pt.arr),
     partnerByPace,
     adjust: adj,
+    jockeyMix: out.mix ? out.mix.value : null,
     detail: {
       // 評価点(2026-10-14): 選んだ値と、全体の軸の比率(既定の評価点で選んだもの)での軸の成績(選んだ値 / 既定値)
       adjust: adj ? { ...adj, best: { ...sum3(out.adjust), agree: out.adjust.agree }, base: out.adjust.base } : null,
       method: "backtest",
       version: METHOD_VERSION,
+      // 騎手の点の格の割合(2026-12-05)と、割合ごとの軸の3着以内(材料に格・腕が無ければ入れない)
+      ...(out.mix ? { jockey_mix: out.mix.value, jockey_mix_show: out.mix.show } : {}),
       computed_at: new Date().toISOString(),
       races: usable.length,
       race_ids: usable.map((r) => r.race_id),

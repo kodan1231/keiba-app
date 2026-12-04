@@ -12,7 +12,7 @@ import { getRaceIndex } from "./races-index-cache.js";
 import { getRaceLineups } from "./race-lineup-cache.js";
 import { loadJockeyAliasMapCached } from "./jockey-alias.js";
 import { getRaceTimes } from "./race-time-cache.js";
-import { FACTOR_KEYS, DEFAULT_MISSING_SCORE, ADJUST_KEYS, GLOBAL_ADJUST_KEYS, applyAdjust, totalAdjustOf, createFactorContext, computeRaceFactors } from "./race-factors.js";
+import { FACTOR_KEYS, DEFAULT_MISSING_SCORE, ADJUST_KEYS, GLOBAL_ADJUST_KEYS, applyAdjust, totalAdjustOf, createFactorContext, computeRaceFactors, DEFAULT_JOCKEY_MIX, normalizeJockeyMix } from "./race-factors.js";
 import { parseCourseKey } from "./pace-queue.js";
 import { memoized } from "./memo-cache.js";
 import { getPaceScoreSettings } from "./pace-settings.js";
@@ -197,7 +197,32 @@ export function paceWeightsFromRows(d, g, courseRow) {
     paces: Object.fromEntries(PACE_TYPES.map((p) => [p, paceOf((r) => r, p, axisOf(p))])),
     partner: { ...partnerOf(null), paces: Object.fromEntries(PACE_TYPES.map((p) => [p, paceOf(partnerRowView, p, partnerOf(p))])) },
     adjust: resolveAdjust([[g, "graded"], [courseRow, "course"]]),
+    // 騎手の点の格の割合(2026-12-05。docs/design/screens.md「騎手の点(格と腕)」): 夜間の計算が選んだ値(detail.jockey_mix)を
+    // 重賞 → コース → 標準の順に探す。無ければ既定値
+    jockey_mix: jockeyMixOfRows([g, courseRow, d]),
   };
+}
+
+function jockeyMixOfRows(rows) {
+  for (const r of rows) {
+    if (!r || !r.detail) continue;
+    try {
+      const v = JSON.parse(r.detail).jockey_mix;
+      if (v != null && Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 1) return Number(v);
+    } catch {
+      // 壊れた detail は飛ばす
+    }
+  }
+  return DEFAULT_JOCKEY_MIX;
+}
+
+// 騎手の点を、格・腕(parts)から割合 mix で作り直す(2026-12-05)。factors は採点の戻り値の1頭分。parts が無ければそのまま
+export function remixJockey(factors, mix) {
+  const j = factors?.jockey;
+  if (!j || j.missing || !Array.isArray(j.parts)) return factors;
+  const m = normalizeJockeyMix(mix);
+  const value = typeof j.value === "string" ? j.value.replace(/\(格\d+%\)/, `(格${Math.round(m * 100)}%)`) : j.value;
+  return { ...factors, jockey: { ...j, score: m * j.parts[0] + (1 - m) * j.parts[1], value } };
 }
 
 // 列 adjust(評価点。2026-10-14追加。@STEP: pace_weights_adjust)の JSON を読む: { first_distance, …, prev_win, source }。無ければ null。
@@ -329,7 +354,7 @@ async function scoreRaces(db, races, { missingScore = DEFAULT_MISSING_SCORE, pre
         key: h.horse_key, horse_name: h.horse_name, horse_number: h.horse_number, status: h.status, finish_position: h.finish_position,
         factors: Object.fromEntries(PACE_FACTORS.map((f) => {
           const v = rf.factors[f].get(h.horse_key);
-          return [f, { score: v.score, missing: v.missing, value: v.value }];
+          return [f, { score: v.score, missing: v.missing, value: v.value, ...(v.parts ? { parts: v.parts } : {}) }];
         })),
         flags: rf.flags.get(h.horse_key) || { fd: 0, ft: 0, cj: 0, pb: 0, pw: 0, cr: 0, ch: 0 },
       })),
@@ -488,6 +513,9 @@ export async function backtestChunk(db, kind, key, offset, limit, scoreOpts) {
         scores: PACE_FACTORS.map((f) => Math.round(h.factors[f].score * 100) / 100),
         // 評価点の印(初距離・初競馬場・継続騎乗・前年掲示板・前年1着・間隔〈2026-10-15〉・中央騎手・地元騎手〈2026-11-03〉。public/pace-search.js が評価点を選ぶ)
         adj: [h.flags.fd, h.flags.ft, h.flags.cj, h.flags.pb, h.flags.pw, h.flags.lo || 0, h.flags.cr || 0, h.flags.ch || 0],
+        // 騎手の格・腕の偏差値(2026-12-05。public/pace-search.js が格の割合を選ぶ)。騎手のデータが無い馬は null
+        jk: h.factors.jockey && !h.factors.jockey.missing && Array.isArray(h.factors.jockey.parts)
+          ? h.factors.jockey.parts.map((v) => Math.round(v * 100) / 100) : null,
       })),
     })),
   };
@@ -569,7 +597,9 @@ export { paceIndexOf, indexedHorse, pickRecommended, RECOMMEND_MARKS, STAR_TIME_
 // 軸1頭・相手3頭と実際の着順。weights は getPaceWeights の戻り値。各年はその年のペース予想の比率で採点する。
 // adjust: 評価点(weights.adjust。無ければ設定の既定値を呼び出し側で渡す。2026-10-14)
 export function gradedPicksOf(bt, weights, adjust = null) {
-  return bt.years.map((y0) => {
+  return bt.years.map((y00) => {
+    // 騎手の点は、その重賞の比率の格の割合(weights.jockey_mix。2026-12-05)で作り直す
+    const y0 = { ...y00, runners: y00.runners.map((h) => ({ ...h, factors: remixJockey(h.factors, weights?.jockey_mix) })) };
     const y = adjust ? { ...y0, runners: y0.runners.map((h) => ({ ...h, factors: applyAdjust(h.factors, h.flags, adjust) })) } : y0;
     const wa = (y.pace_type && weights.paces?.[y.pace_type]) || weights;
     const pw = weights.partner || weights;
