@@ -22,7 +22,7 @@ const panel = document.getElementById("prediction-panel");
 const raceHeader = document.getElementById("prediction-race-header");
 const horsesEl = document.getElementById("prediction-horses");
 const ticketsEl = document.getElementById("prediction-tickets");
-const MARKS = ["◎", "○", "▲", "△", "☆", "消"];
+const MARKS = ["◎", "○", "▲", "△", "☆", "✓", "消"]; // ✓ は 2026-12-04 追加(ユーザー要望)
 // ゲスト閲覧(2026-10-14。guest.html。docs/design/guest.md): 予想印・馬メモ・重賞メモ・勝負レース・購入・購入馬券を出さず、
 // それらの取得もしない(サーバー側でもゲストには使えない)。レース未指定なら次の開催週末のレース一覧(guest.js)を出す。
 const GUEST_VIEW = document.body.dataset.page === "guest";

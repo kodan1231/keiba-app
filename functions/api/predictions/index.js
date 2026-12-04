@@ -1,6 +1,6 @@
 import { readJsonBody, parsePositiveIntId, jsonError } from "../_shared.js";
 
-const ALLOWED_MARKS = new Set(["◎", "○", "▲", "△", "☆", "消"]);
+const ALLOWED_MARKS = new Set(["◎", "○", "▲", "△", "☆", "✓", "消"]); // ✓ は 2026-12-04 追加(public/prediction.js の MARKS と揃える)
 
 function normalizeMarks(marks) {
   if (!Array.isArray(marks)) return null;
