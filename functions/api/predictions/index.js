@@ -1,4 +1,5 @@
 import { readJsonBody, parsePositiveIntId, jsonError } from "../_shared.js";
+import { keyRaceTypeOf } from "../_lib/key-race.js";
 
 const ALLOWED_MARKS = new Set(["◎", "○", "▲", "△", "☆", "✓", "消"]); // ✓ は 2026-12-04 追加(public/prediction.js の MARKS と揃える)
 
@@ -33,11 +34,17 @@ export async function onRequestGet(context) {
   // race_id を指定しないリクエストは、馬券購入画面のレース一覧(buy.js)が
   // 「勝負レースにしているか」をまとめて判定するための一覧取得モード
   // (horse-notes.js の race_id 省略時と同じ考え方)。
+  // 2026-12-05〜 種類(★・堅・荒・見)も返す: key_races { レースID: 種類 }。is_key_race は 0 なし・1以上が勝負レース(_lib/key-race.js)。
+  // 読み取りは自分の勝負レースの行だけ(部分インデックス idx_prediction_notes_user_key_any。@STEP: key_race_types)
   if (!url.searchParams.has("race_id")) {
     const { results } = await env.DB.prepare(
-      "SELECT race_id FROM prediction_notes WHERE user_id = ? AND is_key_race = 1"
+      "SELECT race_id, is_key_race FROM prediction_notes WHERE user_id = ? AND is_key_race > 0"
     ).bind(userId).all();
-    return Response.json({ race_ids: (results || []).map((r) => r.race_id) });
+    const rows = results || [];
+    return Response.json({
+      race_ids: rows.map((r) => r.race_id),
+      key_races: Object.fromEntries(rows.map((r) => [r.race_id, keyRaceTypeOf(r.is_key_race)])),
+    });
   }
 
   const { id: raceId, error } = parsePositiveIntId(url.searchParams.get("race_id"), "race_id");
@@ -64,6 +71,7 @@ export async function onRequestGet(context) {
     race_id: raceId,
     memo: note?.memo || "",
     is_key_race: Boolean(note?.is_key_race),
+    key_race: keyRaceTypeOf(note?.is_key_race), // 2026-12-05〜 "" | "★" | "堅" | "荒" | "見"
     marks: marksResult.results || [],
     updated_at: note?.updated_at || null,
   });

@@ -35,7 +35,10 @@ let myMemoHorseNames = new Set();
 // (2026-09-12追加)。予想登録画面の勝負レーストグルはユーザーごとの個人設定
 // (prediction_notes.is_key_race)なので、他ユーザーの設定は含まれない。
 // GET /api/predictions (race_id省略) はログインユーザー自身の設定のみを返す。
-let myKeyRaceIds = new Set();
+// 2026-12-05〜 種類も持つ: レースID -> "★"|"堅"|"荒"|"見"。押すたびに なし→★→堅→荒→見→なし(予想登録画面と同じ)
+let myKeyRaces = new Map();
+const KEY_RACE_CYCLE = ["", "★", "堅", "荒", "見"];
+const KEY_RACE_TITLES = { "": "勝負レース(なし)", "★": "勝負レース", "堅": "堅いレース", "荒": "荒れそうなレース", "見": "見送るレース" };
 
 // レース一覧の目印「複」「ワ」(2026-11-01。docs/design/screens.md「レース一覧の目印(複・ワ)」)。全ユーザー共通の計算結果。
 // 日付を選んだら保存済みの分(GET /api/data-search/race-signals)を出し、計算し直しが要るレース(pending)を
@@ -161,17 +164,18 @@ function raceHasMemoHorse(race) {
 // レースごとに個別APIを呼ぶN+1を避けるため、ページ読み込み時に1回だけ取得する
 // (loadMyMemoHorseNames() と同じ考え方)。
 async function loadMyKeyRaceIds() {
-  const ids = new Set();
+  const map = new Map();
   try {
     const res = await authedFetch("/api/predictions");
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
-      (data.race_ids || []).forEach((id) => ids.add(Number(id)));
+      // key_races(2026-12-05〜)が無い応答は race_ids を ★ とみなす
+      (data.race_ids || []).forEach((id) => map.set(Number(id), data.key_races?.[id] || "★"));
     }
   } catch (_) {
     // 取得に失敗しても★が出ないだけで、一覧表示自体は継続する。
   }
-  myKeyRaceIds = ids;
+  myKeyRaces = map;
 }
 
 // 2026-09-13: GET /api/races は ?since= (直近1ヶ月+未来レース全部) に絞って呼ぶ
@@ -419,7 +423,8 @@ function renderGrid() {
             infoParts.push(r.entries.length ? `${r.entries.length - scratchedN}頭${scratchedN ? `(取消${scratchedN})` : ""}` : "出走馬未登録");
             // 勝負レースの★/☆トグルは行ボタン(予想画面へ遷移)の中に入れられない
             // (ボタンの入れ子は不正)ため、ラッパー内で行ボタンの右端に重ねて置く。
-            const isKey = myKeyRaceIds.has(Number(r.id));
+            const keyType = myKeyRaces.get(Number(r.id)) || "";
+            const isKey = Boolean(keyType);
             return `
               <div class="race-row-wrap">
                 <button class="race-column-row ${r.entries.length ? "has-entries" : "empty-race"} ${purchased ? "purchased" : ""}"
@@ -429,7 +434,7 @@ function renderGrid() {
                   <small>${infoParts.join(" ・ ")}${hasMemo ? `<span class="memo-mark" title="メモ登録済みの馬が出走しています">▼</span>` : ""}<span class="race-signal" data-signal-race="${r.id}">${raceSignalHtml(r.id)}</span></small>
                 </button>
                 <button type="button" class="key-race-mini ${isKey ? "active" : ""}" data-key-race-id="${r.id}"
-                  aria-pressed="${isKey}" title="勝負レース(${isKey ? "ON" : "OFF"})">${isKey ? "★" : "☆"}</button>
+                  aria-pressed="${isKey}" title="${KEY_RACE_TITLES[keyType] || "勝負レース"}(押すたびに ★→堅→荒→見→なし)">${keyType || "☆"}</button>
               </div>`;
           }).join("")}
         </section>
@@ -450,28 +455,29 @@ function renderGrid() {
   });
 }
 
-// レース一覧の★/☆ボタンで勝負レースをON/OFFする(2026-09-25。予想登録画面のトグルと
+// レース一覧の★/☆ボタンで勝負レースを切り替える(2026-09-25。2026-12-05〜 押すたびに なし→★→堅→荒→見→なし。予想登録画面のトグルと
 // 同じ PUT /api/predictions/key-race)。一覧全体を描き直さず、押したボタンだけ更新する
 // (カラムの横スクロール位置などを保つため)。
 async function toggleKeyRaceFromGrid(btn) {
   const raceId = Number(btn.dataset.keyRaceId);
-  const next = !myKeyRaceIds.has(raceId);
+  const now = myKeyRaces.get(raceId) || "";
+  const next = KEY_RACE_CYCLE[(Math.max(0, KEY_RACE_CYCLE.indexOf(now)) + 1) % KEY_RACE_CYCLE.length];
   btn.disabled = true;
   try {
     const res = await authedFetch("/api/predictions/key-race", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ race_id: raceId, is_key_race: next }),
+      body: JSON.stringify({ race_id: raceId, key_race: next }),
     });
     if (!res.ok) {
       alert("勝負レースの切り替えに失敗しました。");
       return;
     }
-    if (next) myKeyRaceIds.add(raceId); else myKeyRaceIds.delete(raceId);
-    btn.classList.toggle("active", next);
-    btn.setAttribute("aria-pressed", String(next));
-    btn.title = `勝負レース(${next ? "ON" : "OFF"})`;
-    btn.textContent = next ? "★" : "☆";
+    if (next) myKeyRaces.set(raceId, next); else myKeyRaces.delete(raceId);
+    btn.classList.toggle("active", Boolean(next));
+    btn.setAttribute("aria-pressed", String(Boolean(next)));
+    btn.title = `${KEY_RACE_TITLES[next]}(押すたびに ★→堅→荒→見→なし)`;
+    btn.textContent = next || "☆";
   } finally {
     btn.disabled = false;
   }

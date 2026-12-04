@@ -267,6 +267,7 @@ async function selectRace() {
     prediction = {
       race_id: selectedRace.id,
       is_key_race: false,
+      key_race: "",
       marks: (selectedRace.entries || [])
         .filter(e => MARKS.includes(e.mark))
         .map(e => ({ horse_number: Number(e.horse_number), mark: e.mark }))
@@ -409,7 +410,8 @@ function renderRaceHeader() {
   // 勝負レースフラグ(prediction.is_key_race)は selectRace() が /api/predictions を
   // 取得し終えるまでは前のレースの値が残っているため、初回描画時は常にOFF扱いにする
   // (取得完了後に renderRaceHeader() を再度呼び直して正しい状態に更新する)。
-  const isKeyRace = Boolean(prediction.race_id === selectedRace.id && prediction.is_key_race);
+  // 2026-12-05〜 種類(★・堅・荒・見)。古い応答(key_race 無し)は is_key_race を ★ とみなす
+  const keyRace = prediction.race_id === selectedRace.id ? (prediction.key_race ?? (prediction.is_key_race ? "★" : "")) : "";
   raceHeader.innerHTML = `
     <div class="prediction-race-title">
       <select id="prediction-date-select" class="prediction-select" aria-label="開催日を選択">
@@ -425,7 +427,7 @@ function renderRaceHeader() {
     </div>
     <div class="prediction-race-meta">
       ${selectedRace.race_name ? `<span class="race-name">${escapeHtml(selectedRace.race_name)}</span>` : ""}
-      ${GUEST_VIEW ? "" : `<button type="button" id="key-race-toggle-btn" class="race-cond-badge key-race-toggle ${isKeyRace ? "active" : ""}" aria-pressed="${isKeyRace}" title="勝負レース(ONにすると馬券購入画面のレース一覧にも★が表示されます)">${isKeyRace ? "★ 勝負レース" : "☆ 勝負レース"}</button>`}
+      ${GUEST_VIEW ? "" : keyRaceButtonsHtml(keyRace)}
       ${formatCourseText(selectedRace.course_type, selectedRace.distance) ? `<span class="race-course">${escapeHtml(formatCourseText(selectedRace.course_type, selectedRace.distance))}</span>` : ""}
       <span class="prediction-entry-count">${(() => {
         // 出走取消の印(2026-10-15)の馬は頭数から引いて「取消N」を添える
@@ -449,29 +451,38 @@ function renderRaceHeader() {
   document.getElementById("prediction-racenum-select").addEventListener("change", (e) => {
     switchToRace(Number(e.target.value));
   });
-  document.getElementById("key-race-toggle-btn")?.addEventListener("click", toggleKeyRace);
+  raceHeader.querySelector(".key-race-toggle")?.addEventListener("click", () => cycleKeyRace());
   document.getElementById("graded-memo-btn")?.addEventListener("click", openGradedMemo);
   document.getElementById("course-note-line").addEventListener("click", (e) => { if (e.target.closest(".course-note-open")) openCourseNote(); });
   // ボタンは作り直されたばかりで初期状態なので、毎回ここで状態を設定し直す。
   applyBuyButtonState();
 }
 
-// 勝負レースフラグのON/OFF切り替え(2026-09-12追加)。予想印・予想メモの保存とは
-// 独立した専用エンドポイント(PUT /api/predictions/key-race)を使う。
-async function toggleKeyRace() {
+// 勝負レース(2026-09-12追加。2026-12-05〜 種類を選ぶ: ★・堅・荒・見。docs/design/screens.md「勝負レース(★・堅・荒・見)」)。
+// 予想印・予想メモの保存とは独立した専用エンドポイント(PUT /api/predictions/key-race)を使う。
+// ボタン1つ。押すたびに なし(☆)→★→堅→荒→見→なし と切り替える(馬券購入画面のレース一覧と同じ)
+const KEY_RACE_CYCLE = ["", "★", "堅", "荒", "見"];
+const KEY_RACE_TITLES = { "": "勝負レース(なし)", "★": "勝負レース", "堅": "堅いレース", "荒": "荒れそうなレース", "見": "見送るレース" };
+function keyRaceButtonsHtml(current) {
+  const t = KEY_RACE_TITLES[current] ? current : "";
+  return `<button type="button" class="race-cond-badge key-race-toggle ${t ? "active" : ""}" aria-pressed="${Boolean(t)}" title="${KEY_RACE_TITLES[t]}(押すたびに ★→堅→荒→見→なし)">${t || "☆"}</button>`;
+}
+async function cycleKeyRace() {
   const race = selectedRace;
-  const nextValue = !(prediction.race_id === race.id && prediction.is_key_race);
+  const now = prediction.race_id === race.id ? (prediction.key_race ?? (prediction.is_key_race ? "★" : "")) : "";
+  const next = KEY_RACE_CYCLE[(Math.max(0, KEY_RACE_CYCLE.indexOf(now)) + 1) % KEY_RACE_CYCLE.length];
   const res = await authedFetch("/api/predictions/key-race", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ race_id: race.id, is_key_race: nextValue }),
+    body: JSON.stringify({ race_id: race.id, key_race: next }),
   });
   if (!res.ok) {
     alert("勝負レースの切り替えに失敗しました。");
     return;
   }
   prediction.race_id = race.id;
-  prediction.is_key_race = nextValue;
+  prediction.key_race = next;
+  prediction.is_key_race = Boolean(next);
   if (selectedRace === race) renderRaceHeader();
 }
 

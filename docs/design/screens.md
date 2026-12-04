@@ -759,6 +759,8 @@ ROADMAP.md側からは削除した。
   ユーザーごとの個人設定で、他ユーザーの設定・races側の共有データではない)。
   判定用のデータは、メモありマークと同じくページ読み込み時に`GET /api/predictions`
   (race_id省略)を1回だけ呼び出して取得する(下記API仕様参照)
+  - **勝負レースの種類(2026-12-05)**: 下記「勝負レース(★・堅・荒・見)」。ボタンは種類の文字(なしは☆)を出し、
+    押すたびに なし→★→堅→荒→見→なし と切り替える(`myKeyRaces`〈レースID→種類〉。`GET /api/predictions` の `key_races`)
 - **各レース行(`.race-column-row`)の表示レイアウトはPC・モバイル共通で2行構成にする**:
   「1行目: R番号+レース名」「2行目: コース情報・頭数・メモマーク」という表示になる
   (`grid-template-columns:44px minmax(0,1fr)`。列幅はPC/モバイルで共通)。レース名は
@@ -899,8 +901,8 @@ ROADMAP.md側からは削除した。
 /api/horse-notes`のrace_id省略時と同じ考え方)。
 
 - リクエスト: `GET /api/predictions`(`race_id`パラメータなし)
-- レスポンス: `{ "race_ids": [1, 5, 12, ...] }`
-- 対象はログインユーザー自身の`prediction_notes`のうち`is_key_race = 1`のもののみ
+- レスポンス: `{ "race_ids": [1, 5, 12, ...], "key_races": { "1": "★", "5": "堅", ... } }`(`key_races` は2026-12-05〜)
+- 対象はログインユーザー自身の`prediction_notes`のうち`is_key_race > 0`のもののみ(部分インデックス `idx_prediction_notes_user_key_any`)
 - 既存の`race_id`指定時の挙動(予想登録画面`prediction.html`での利用)には影響しない
 
 ##### API仕様: `PUT /api/predictions/key-race`
@@ -912,6 +914,19 @@ ROADMAP.md側からは削除した。
 - `prediction_notes(race_id, user_id)`へUPSERT(`is_key_race`・`updated_at`のみ更新。
   既存のmemo/予想印には影響しない)
 - レスポンス: `{ "ok": true, "race_id": 123, "is_key_race": true }`
+- **2026-12-05〜** `{ "race_id": 123, "key_race": "堅" }`(`""`・`★`・`堅`・`荒`・`見`)も受ける。応答に `key_race` が付く。
+  `is_key_race`(真偽)だけの古い形は ★/なし として扱う
+
+##### 勝負レース(★・堅・荒・見)
+
+2026-12-05 ユーザー要望。勝負レースを種類で分けられる。`prediction_notes.is_key_race` の数値で持つ:
+0 なし・1 ★(それまでの勝負レース。そのまま★になる)・2 堅(堅いレース)・3 荒(荒れそうなレース)・4 見(見送るレース)。
+対応は `functions/api/_lib/key-race.js`(`keyRaceTypeOf` `keyRaceValueOf`)。
+
+- 予想登録画面・馬券購入画面のレース一覧とも、ボタン1つで、押すたびに なし(☆)→★→堅→荒→見→なし と切り替える
+  (いったん「選択肢のボタンを並べる」案で作りかけたが、同日にユーザー判断で両画面ともタップ回数で切り替える方式に統一)
+- 一覧の取得は `WHERE user_id = ? AND is_key_race > 0`(部分インデックス `idx_prediction_notes_user_key_any`。マイグレーション `@STEP: key_race_types`)。
+  読み取りは自分の勝負レースの件数分だけで、以前と変わらない
 
 開催日・レース選択画面(競馬場×R番号のグリッド)では、ログインユーザー自身がそのレースの
 馬券を1点以上購入済みのものは、行の背景色(win(緑)系の薄いアクセント、
@@ -1790,7 +1805,7 @@ PC幅では表ヘッダーの見出しと二重になるため701px以上で非�
     **2026-11-13〜 判定と印は `utils.js` の `raceConditionFlags` / `raceConditionBadgesHtml` に共通化し、
     馬券購入画面のレース一覧(各行のレース名の後ろ)とレース管理画面のレース一覧(レース名の後ろ)にも同じ「牝」「H」を小さく出す**
     (どちらも一覧のデータ〈`class_flags`・`weight_type`〉をそのまま使う。D1 の読み取りは増えない)。
-  - **勝負レーストグル(2026-09-12追加)**: レース名の直後に「☆ 勝負レース」
+  - **勝負レーストグル(2026-09-12追加。2026-12-05〜 押すたびに ★→堅→荒→見→なし。`cycleKeyRace()`。「勝負レース(★・堅・荒・見)」)**: レース名の直後に「☆ 勝負レース」
     (OFF)/「★ 勝負レース」(ON。`.key-race-toggle.active`)のバッジ風トグルボタンを
     表示する。クリックで `PUT /api/predictions/key-race` を呼び即時反映する
     (`toggleKeyRace()`)。ユーザーごとの個人設定(`prediction_notes.is_key_race`。

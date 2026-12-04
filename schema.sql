@@ -176,7 +176,7 @@ CREATE INDEX IF NOT EXISTS idx_tickets_user_date ON tickets(user_id, race_date);
 -- ============================================================
 
 -- 予想メモ: レース単位の自由記述メモ。ユーザーごとに複数持てる(1レース1ユーザーにつき1件)。
--- is_key_race: 「勝負レース」フラグ(2026-09-12追加)。ユーザーごとの個人設定で、
+-- is_key_race: 「勝負レース」フラグ(2026-09-12追加)。2026-12-05〜 種類: 0 なし・1 ★・2 堅・3 荒・4 見(_lib/key-race.js)。ユーザーごとの個人設定で、
 -- 他ユーザーには見えない。ONのレースは馬券購入画面のレース一覧でレース名の後ろに
 -- 「★」が表示される。詳細は docs/design/screens.md「予想登録画面」参照。
 CREATE TABLE IF NOT EXISTS prediction_notes (
@@ -191,8 +191,9 @@ CREATE TABLE IF NOT EXISTS prediction_notes (
   FOREIGN KEY (race_id) REFERENCES races(id) ON DELETE CASCADE
 );
 
--- 勝負レースの一覧(馬券購入画面を開くたび。WHERE user_id = ? AND is_key_race = 1)用(2026-10-16。@STEP: prediction_notes_key_index。以前は表を全件読んでいた)
-CREATE INDEX IF NOT EXISTS idx_prediction_notes_user_key ON prediction_notes(user_id) WHERE is_key_race = 1;
+-- 勝負レースの一覧(馬券購入画面を開くたび。WHERE user_id = ? AND is_key_race > 0)用。2026-10-16 に is_key_race = 1 の部分インデックス
+-- (@STEP: prediction_notes_key_index)を作り、2026-12-05 に種類(★・堅・荒・見)を数値で持つようにしたので > 0 に作り直した(@STEP: key_race_types)
+CREATE INDEX IF NOT EXISTS idx_prediction_notes_user_key_any ON prediction_notes(user_id) WHERE is_key_race > 0;
 -- idx_prediction_notes_race_id は 2026-10-16 に削除(@STEP: drop_redundant_indexes。一意制約・他のインデックスと重複、または使う問い合わせが無い。D1 はインデックス1つにつき書き込みが1行増える)
 
 -- 予想印: 1頭につき1つまで(◎○▲△☆消)。ユーザーごとに独立して持てる。

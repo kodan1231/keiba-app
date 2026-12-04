@@ -573,3 +573,9 @@ CREATE TABLE IF NOT EXISTS course_notes (
   PRIMARY KEY (track, course_type, distance)
 );
 INSERT INTO schema_migrations (name) VALUES ('course_notes');
+
+-- @STEP: key_race_types
+-- 勝負レースの種類(2026-12-05。is_key_race 0 なし・1 ★・2 堅・3 荒・4 見)。一覧の部分インデックスを is_key_race > 0 に作り直す
+CREATE INDEX IF NOT EXISTS idx_prediction_notes_user_key_any ON prediction_notes(user_id) WHERE is_key_race > 0;
+DROP INDEX IF EXISTS idx_prediction_notes_user_key;
+INSERT INTO schema_migrations (name) VALUES ('key_race_types');
