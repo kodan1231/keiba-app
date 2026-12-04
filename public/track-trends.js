@@ -86,9 +86,47 @@ function ttRenderTable(data) {
   ttEls.table.innerHTML = `${head}<tbody>${overallRow}${rows}</tbody>`;
 }
 
+// コースメモ(2026-12-04。docs/design/data-search.md「コースメモ」): 選んだ芝ダ・距離の、競馬場ごとのメモ。
+// メモのある競馬場だけ出す。管理者には表の競馬場すべてに「書く」「編集」を出す(ダイアログは course-notes.js)
+let ttNotes = { key: "", notes: [], tracks: [] };
+
+function ttRenderNotes() {
+  const { key, notes, tracks } = ttNotes;
+  if (!ttEls.notes) return;
+  const [ct, dist] = key.split("|");
+  const isAdmin = Boolean(window.currentUser && window.currentUser.isAdmin);
+  const byTrack = new Map(notes.map((n) => [n.track, n.memo]));
+  const names = [...new Set([...(isAdmin ? tracks : []), ...byTrack.keys()])].sort((a, b) => dsTrackSortIndex(a) - dsTrackSortIndex(b));
+  if (!key || !names.length) { ttEls.notes.innerHTML = ""; return; }
+  ttEls.notes.innerHTML = `<h3 class="tt-notes-title">コースメモ(${escapeHtml(formatCourseText(ct, dist))})</h3>
+    <dl class="tt-notes-list">${names
+      .map((t) => {
+        const memo = byTrack.get(t) || "";
+        const btn = isAdmin ? ` <button type="button" class="ghost-btn tt-note-edit" data-track="${escapeAttr(t)}">${memo ? "編集" : "書く"}</button>` : "";
+        return `<dt>${escapeHtml(t)}${btn}</dt><dd>${memo ? `<div class="course-note-full">${escapeHtml(memo)}</div>` : `<span class="ticket-sub">—</span>`}</dd>`;
+      })
+      .join("")}</dl>`;
+}
+
+async function ttLoadNotes(ct, distance, tracks) {
+  const key = `${ct}|${distance}`;
+  ttNotes = { key, notes: [], tracks };
+  ttRenderNotes();
+  try {
+    const notes = await fetchCourseNotes(ct, distance);
+    if (ttNotes.key !== key) return;
+    ttNotes.notes = notes;
+    ttRenderNotes();
+  } catch {
+    // 読めなくても表は使える
+  }
+}
+
 async function ttLoad() {
   const distance = Number(ttEls.distance.value);
   if (!distance) {
+    ttNotes = { key: "", notes: [], tracks: [] };
+    ttRenderNotes();
     ttEls.table.innerHTML = "";
     ttSetStatus("この芝ダの勝ちタイムのデータがありません。");
     return;
@@ -104,6 +142,7 @@ async function ttLoad() {
     if (token !== ttLoadToken) return;
     ttSetStatus("");
     ttRenderTable(data);
+    ttLoadNotes(ttCourse, distance, (data.tracks || []).map((t) => t.track));
   } catch (e) {
     if (token !== ttLoadToken) return;
     ttEls.table.innerHTML = "";
@@ -141,6 +180,24 @@ function ttInit() {
   ttEls.status = document.getElementById("tt-status");
   ttEls.table = document.getElementById("tt-table");
   ttEls.min = document.getElementById("tt-min");
+  ttEls.notes = document.getElementById("tt-notes");
+  ttEls.notes?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".tt-note-edit");
+    if (!btn) return;
+    const [ct, dist] = ttNotes.key.split("|");
+    const track = btn.dataset.track;
+    const key = ttNotes.key;
+    openCourseNoteDialog({
+      track, course_type: ct, distance: Number(dist),
+      memo: ttNotes.notes.find((n) => n.track === track)?.memo || "",
+      onSaved(memo) {
+        if (ttNotes.key !== key) return;
+        ttNotes.notes = ttNotes.notes.filter((n) => n.track !== track);
+        if (memo) ttNotes.notes.push({ track, course_type: ct, distance: Number(dist), memo });
+        ttRenderNotes();
+      },
+    });
+  });
 
   ttSetupButtons(document.getElementById("tt-course-filter"), (v) => {
     ttCourse = v;

@@ -295,6 +295,8 @@ async function selectRace() {
   loadHorseHistory().catch(() => {});
   // 重賞メモの有無(ヘッダーの「重賞メモ」ボタンの強調用)も独立して読み込む(2026-10-12)。
   loadGradedNotes();
+  // コースメモ(2026-12-04)も独立して読み込む
+  loadCourseNote();
   // 購入画面への導線ボタンの状態設定は renderRaceHeader() の中(applyBuyButtonState())で
   // 毎回行う(2026-10-03。下記参照)。
 
@@ -434,6 +436,7 @@ function renderRaceHeader() {
       ${selectedRace.graded ? `<a class="race-cond-badge graded-past-link" href="${appUrl("search", `data-search.html?graded=${encodeURIComponent(selectedRace.graded.id)}`)}" target="_blank" rel="noopener" title="データ検索「重賞検索」でこの重賞の過去10年の成績を別タブで開きます">過去のデータ</a>` : ""}
       ${selectedRace.graded && !GUEST_VIEW ? `<button type="button" id="graded-memo-btn" class="race-cond-badge graded-memo-btn ${gradedNotesHaveMemo() ? "has-memo" : ""}" title="この重賞の年ごとのメモ(予想の根拠・結果の振り返り。自分だけに表示)">重賞メモ</button>` : ""}
     </div>
+    <div id="course-note-line" class="course-note-line">${courseNoteLineHtml()}</div>
     <span id="prediction-message" class="submit-message" hidden></span>
   `;
 
@@ -448,6 +451,7 @@ function renderRaceHeader() {
   });
   document.getElementById("key-race-toggle-btn")?.addEventListener("click", toggleKeyRace);
   document.getElementById("graded-memo-btn")?.addEventListener("click", openGradedMemo);
+  document.getElementById("course-note-line").addEventListener("click", (e) => { if (e.target.closest(".course-note-open")) openCourseNote(); });
   // ボタンは作り直されたばかりで初期状態なので、毎回ここで状態を設定し直す。
   applyBuyButtonState();
 }
@@ -1513,6 +1517,62 @@ function closeGradedMemo() {
 document.getElementById("graded-memo-close-btn").addEventListener("click", closeGradedMemo);
 gradedMemoModal.addEventListener("click", (e) => { if (e.target === gradedMemoModal) closeGradedMemo(); });
 registerEscToClose(gradedMemoModal, closeGradedMemo);
+
+// ---- コースメモ(2026-12-04。docs/design/data-search.md「コースメモ」。入力のダイアログは course-notes.js) ----
+// ヘッダーの下に、このレースのコース(競馬場×芝ダ障×距離)のメモの冒頭を1行で出し、押すと全文(管理者は編集)。
+// メモが無ければ、管理者にだけ「コースメモを書く」を出す。courseNote は表示中のコースのメモ(別のコースに切り替えた直後に
+// 前のコースのメモを出さないよう、キーと組で持つ)
+let courseNote = { key: null, memo: "" };
+
+function courseNoteKey(race) {
+  if (!race || !race.track || !race.course_type || !race.distance) return null;
+  return `${String(race.track).trim()}|${String(race.course_type).trim()}|${Number(race.distance)}`;
+}
+
+function courseNoteLineHtml() {
+  const key = courseNoteKey(selectedRace);
+  const memo = key && courseNote.key === key ? courseNote.memo : "";
+  if (memo) {
+    return `<button type="button" class="course-note-open course-note-preview" title="コースメモの全文を見る"><span class="course-note-label">コースメモ</span>${escapeHtml(memo.replace(/\s+/g, " "))}</button>`;
+  }
+  const isAdmin = Boolean(window.currentUser && window.currentUser.isAdmin);
+  return key && isAdmin && !GUEST_VIEW ? `<button type="button" class="course-note-open ghost-btn course-note-add">コースメモを書く</button>` : "";
+}
+
+function updateCourseNoteLine() {
+  const el = document.getElementById("course-note-line");
+  if (el) el.innerHTML = courseNoteLineHtml();
+}
+
+async function loadCourseNote() {
+  const race = selectedRace;
+  const key = courseNoteKey(race);
+  if (!key || courseNote.key === key) { updateCourseNoteLine(); return; }
+  try {
+    const notes = await fetchCourseNotes(String(race.course_type).trim(), Number(race.distance), String(race.track).trim());
+    if (courseNoteKey(selectedRace) !== key) return;
+    courseNote = { key, memo: notes[0]?.memo || "" };
+    updateCourseNoteLine();
+  } catch {
+    // 読めなくても予想登録は使える(メモを出さないだけ)
+  }
+}
+
+function openCourseNote() {
+  const race = selectedRace;
+  const key = courseNoteKey(race);
+  if (!key) return;
+  openCourseNoteDialog({
+    track: String(race.track).trim(),
+    course_type: String(race.course_type).trim(),
+    distance: Number(race.distance),
+    memo: courseNote.key === key ? courseNote.memo : "",
+    onSaved(memo) {
+      courseNote = { key, memo };
+      if (courseNoteKey(selectedRace) === key) updateCourseNoteLine();
+    },
+  });
+}
 
 // 「メモ」ボタンの見た目(メモ登録済みの強調)を、その馬名のメモの有無に合わせる。
 // nameを省略すると全馬を更新する。

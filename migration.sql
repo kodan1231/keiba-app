@@ -560,3 +560,16 @@ CREATE TABLE IF NOT EXISTS race_factors_cache (
   computed_at TEXT NOT NULL
 );
 INSERT INTO schema_migrations (name) VALUES ('race_factors_cache');
+
+-- @STEP: course_notes
+-- コースメモ(2026-12-04。_lib/course-notes.js)。表を作るだけ。適用前は画面にメモが出ない(読み取りは空を返す)
+CREATE TABLE IF NOT EXISTS course_notes (
+  track TEXT NOT NULL,
+  course_type TEXT NOT NULL,
+  distance INTEGER NOT NULL,
+  memo TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER,
+  PRIMARY KEY (track, course_type, distance)
+);
+INSERT INTO schema_migrations (name) VALUES ('course_notes');

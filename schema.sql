@@ -568,6 +568,18 @@ CREATE TABLE IF NOT EXISTS graded_race_notes (
   updated_at TEXT DEFAULT (datetime('now')),
   UNIQUE(user_id, graded_race_id, year)
 );
+
+-- コースメモ(2026-12-04追加。@STEP: course_notes)。競馬場×芝ダ障×距離ごとに1件。管理者だけが書き、全ユーザー・ゲストが読む。
+-- 予想登録画面・データ検索「競馬場傾向」タブ。_lib/course-notes.js。docs/design/data-search.md「コースメモ」
+CREATE TABLE IF NOT EXISTS course_notes (
+  track TEXT NOT NULL,
+  course_type TEXT NOT NULL,      -- '芝' | 'ダート' | '障害'
+  distance INTEGER NOT NULL,
+  memo TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER,             -- 書いた管理者の users.id
+  PRIMARY KEY (track, course_type, distance)
+);
 -- (直前にあった、対応するBEGINの無い孤立した"END;"はここで除去した。おそらく
 -- コピー&ペーストの取り違えによる混入。トリガーは全て自分のBEGIN...ENDブロック内で
 -- 閉じており、この行は不要かつ「wrangler d1 execute --file=schema.sql」実行時に

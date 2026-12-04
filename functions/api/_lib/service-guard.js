@@ -30,7 +30,8 @@ const USAGE_MAX_AGE_MS = 5 * 60 * 1000;
 export const SERVICE_GUARD_FEATURES = {
   data_search: {
     label: "データ検索(レース成績・馬情報検索・騎手検索・重賞検索)",
-    match: (req, url) => url.pathname.startsWith("/api/data-search/"),
+    // コースメモ(2026-12-04)は小さい表を2分使い回すだけなので止めない
+    match: (req, url) => url.pathname.startsWith("/api/data-search/") && url.pathname !== "/api/data-search/course-notes",
   },
   admin_bulk: {
     label: "一括補正・再計算(騎手名・馬名の一括補正、ベース名の再計算、距離の換算の比の今すぐ計算)",

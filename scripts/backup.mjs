@@ -23,6 +23,7 @@ export const BACKUP_TABLES = {
   prediction_notes: 2000,
   horse_notes: 2000,
   graded_race_notes: 2000,
+  course_notes: 2000, // コースメモ(2026-12-04。管理者の手書き)
   race_pick_records: 2000, // 結果登録の直前の推奨馬の印(後から作り直せない)
   jockey_aliases: 2000,
   horse_aliases: 2000,

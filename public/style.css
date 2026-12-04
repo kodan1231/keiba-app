@@ -2473,6 +2473,20 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 .graded-memo-btn{font-family:inherit;background:#fff;color:var(--ink-soft);cursor:pointer}
 .graded-memo-btn.has-memo{border-color:var(--hanko);color:var(--hanko)}
 .graded-memo-btn.has-memo::after{content:"●";font-size:8px;margin-left:3px}
+/* コースメモ(2026-12-04。public/course-notes.js) */
+.course-note-line:empty{display:none}
+.course-note-line{margin-top:6px}
+.course-note-preview{display:block;width:100%;text-align:left;font-family:inherit;font-size:13px;background:#fffaf0;border:1px solid #e6d9bf;border-radius:4px;padding:4px 8px;color:var(--ink);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.course-note-label{font-size:11px;color:var(--hanko);border:1px solid var(--hanko);border-radius:3px;padding:0 4px;margin-right:6px}
+.course-note-add{font-size:12px}
+.course-note-full{white-space:pre-wrap;line-height:1.6}
+.course-note-view{margin:8px 0}
+.tt-notes{margin-top:16px}
+.tt-notes-title{font-size:15px;margin:0 0 8px}
+.tt-notes-list{margin:0}
+.tt-notes-list dt{font-weight:700;margin-top:8px}
+.tt-notes-list dd{margin:2px 0 0 12px}
+.tt-note-edit{font-size:12px;padding:1px 8px;margin-left:6px}
 /* 重賞メモの入力欄(graded-race-notes.js。予想登録画面のダイアログ・重賞検索タブで共用) */
 .grn-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin-bottom:6px}
 .grn-text{width:100%;box-sizing:border-box;font-size:16px}
