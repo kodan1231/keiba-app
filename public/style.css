@@ -3419,6 +3419,9 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 @media (max-width: 430px) {
   .ub-table .ub-horse { min-width: 100px; max-width: 112px; }
   .ub-run { min-width: 118px; }
+  /* 2026-12-05 ユーザー要望: iPhone では馬柱の表を丸ごと80%に縮め、1画面に多く出す(文字・列の幅・余白とも)。
+     iPhone の文字の自動拡大で縮めた分が打ち消されないよう止める */
+  .ub-table { zoom: 0.8; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 }
 /* タブで隠す側に hidden を付けても、.prediction-horses の display:flex が hidden 属性の
    display:none を上書きして出馬表が消えず、馬柱がその下に出ていた(2026-10-03)。明示的に打ち消す。 */
