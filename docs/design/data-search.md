@@ -626,6 +626,9 @@ Cloudflare Workers のCPU時間上限超過(`exceededResources`。当日23件、
   届かないので、そこでは誰も書けない(読むだけ)。書くのは予想登録画面から(手元の wrangler では両方で書ける)
 - **予想登録画面**: ヘッダーの下に、そのレースのコースのメモの冒頭を1行で出し、押すと全文(管理者は編集)。メモが無いコースは
   管理者にだけ「コースメモを書く」を出す。ゲスト画面は読むだけ(`docs/design/screens.md`「予想登録画面」)
+- **ダイアログのボタン(2026-12-05 ユーザー要望)**: 「保存」を赤(`stamp-btn`)、「閉じる」を白(`ghost-btn`)にする(以前は逆で、
+  閉じるを保存と取り違えてメモが保存されていなかった)。入力が保存済みの内容と違うまま閉じようとしたら(閉じるボタン・枠の外・Esc)
+  「保存されていません。保存せずに閉じますか?」と確かめる(`public/course-notes.js`)
 - **API**: 読み取り `GET /api/data-search/course-notes?course_type=&distance=[&track=]`(main・search・ゲストで使える。自動一時停止の対象外)、
   書き込み `POST /api/course-notes { track, course_type, distance, memo }`(管理者だけ。空なら消す。2000文字まで。
   予想登録画面〈main〉から書くため `/api/admin/` の下に置かない)

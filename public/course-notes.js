@@ -35,12 +35,19 @@ function courseNoteModalEl() {
       <p class="course-note-hint ticket-sub" hidden>管理者だけが書けます。全ユーザーに表示されます。空にして保存すると消します。</p>
       <span class="horse-note-status course-note-status" hidden></span>
       <div class="modal-actions">
-        <button type="button" class="ghost-btn course-note-save" hidden>保存</button>
-        <button type="button" class="stamp-btn course-note-close">閉じる</button>
+        <button type="button" class="ghost-btn course-note-close">閉じる</button>
+        <button type="button" class="stamp-btn course-note-save" hidden>保存</button>
       </div>
     </div>`;
   document.body.appendChild(courseNoteModal);
-  const close = () => { courseNoteModal.hidden = true; };
+  // 2026-12-05 ユーザー要望: 保存を赤(stamp-btn)・閉じるを白(ghost-btn)に(以前は逆で、閉じるを保存と取り違えた)。
+  // 入力を保存せずに閉じようとしたら確かめる(閉じるボタン・枠の外・Esc とも)
+  const close = () => {
+    const textEl = courseNoteModal.querySelector(".course-note-text");
+    const dirty = !textEl.hidden && textEl.value.trim() !== (courseNoteModal.dataset.saved || "");
+    if (dirty && !confirm("入力したコースメモが保存されていません。保存せずに閉じますか?")) return;
+    courseNoteModal.hidden = true;
+  };
   courseNoteModal.querySelector(".course-note-close").addEventListener("click", close);
   courseNoteModal.addEventListener("click", (e) => { if (e.target === courseNoteModal) close(); });
   registerEscToClose(courseNoteModal, close);
@@ -59,6 +66,7 @@ function openCourseNoteDialog({ track, course_type, distance, memo, onSaved }) {
   viewEl.innerHTML = memo ? `<div class="course-note-full">${escapeHtml(memo)}</div>` : `<p class="ticket-sub">メモはまだありません。</p>`;
   textEl.hidden = !canEdit;
   textEl.value = memo || "";
+  modal.dataset.saved = String(memo || "").trim(); // 保存済みの内容(閉じるときの確かめに使う)
   modal.querySelector(".course-note-hint").hidden = !canEdit;
   saveBtn.hidden = !canEdit;
   statusEl.hidden = true;
@@ -83,6 +91,7 @@ function openCourseNoteDialog({ track, course_type, distance, memo, onSaved }) {
       statusEl.className = "horse-note-status course-note-status error";
       return;
     }
+    modal.dataset.saved = text;
     statusEl.textContent = text ? "保存しました" : "消しました";
     statusEl.className = "horse-note-status course-note-status success";
     if (onSaved) onSaved(text);
