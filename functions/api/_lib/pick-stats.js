@@ -12,6 +12,7 @@ import { confidenceTotals } from "./race-confidence.js";
 import { indexedHorse, pickRecommended, RECOMMEND_MARKS } from "./pace-score.js";
 import { gradedRaceOf } from "./race-classification.js";
 import { horseAliasKeyOf } from "./horse-alias.js";
+import { prevRunsOf, popularityInputOf } from "./popularity.js";
 
 export const PICK_STATS_KEY = "pick_stats";
 export const PICK_STATS_VERSION = 2;
@@ -111,7 +112,7 @@ function recordedPicks(marksJson, runners) {
 
 // races: Map(id -> { id, race_date, race_number, track, course_type, distance, track_condition, race_name, class_flags, payouts })
 // results: race_results の行(horse_key, horse_name, race_id, status, finish_position, time_text, corner_positions, final_furlong_time,
-//   horse_number, jockey, sex_age, weight_carried, body_weight)
+//   horse_number, jockey, sex_age, weight_carried, body_weight, win_popularity〈2026-12-07〜。予想人気の式の材料。無くても動く〉)
 // records: Map(race_id -> marks の JSON)(race_pick_records)
 // ctx: createFactorContext の戻り値、weightsOf: loadPaceWeightsResolver の戻り値、gradedPastOf: gradedPastResolver の戻り値
 // 戻り値: { v: 2, races, recorded, cells: { "年|競馬場|芝ダ|r or c": [PICK_CELL_LEN 個の数] }, combo_cells: { 同じキー: [PICK_COMBO_CELL_LEN 個の数] } }
@@ -127,6 +128,7 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
     runsByHorse.get(x.horse_key).push({
       horse_key: x.horse_key, race_id: x.race_id, status: x.status, finish_position: x.finish_position, corner_positions: x.corner_positions,
       time_text: x.time_text, final_furlong_time: x.final_furlong_time, body_weight: x.body_weight, jockey: x.jockey, weight_carried: x.weight_carried,
+      win_popularity: x.win_popularity ?? null,
       race_date: r.race_date, race_number: r.race_number, track: r.track, course_type: r.course_type, distance: r.distance, track_condition: r.track_condition,
     });
     // 出走馬: 完走・中止(取消・除外は除く。_lib/pace-score.js の scoreRaces と同じ)
@@ -156,11 +158,24 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
       return { horse_number: h.horse_number, ...indexedHorse(factors, rf.totalAdjust.get(h.key)?.value, wa, wp) };
     });
     const picked = pickRecommended(horses);
+    // 予想人気の式の材料(2026-12-07。_lib/popularity.js)。全頭の実際の人気があるレースだけ
+    let popularity = null;
+    if (runnersAll.every((h) => Number(h.win_popularity) > 0)) {
+      const date = String(race.race_date);
+      popularity = runners.map((h, i) => ({
+        input: popularityInputOf(Object.fromEntries(FACTOR_KEYS.map((f) => [f, rf.factors[f].get(h.key)])), horses[i].axis, horses[i].partner,
+          prevRunsOf(runsByHorse.get(h.key), date, (id) => ctx.fieldSizeByRace.get(id))),
+        pop: Number(runnersAll[i].win_popularity),
+        fin: Number(runnersAll[i].finish_position) || 0,
+      }));
+    }
     // totals(2026-12-01): 自信度の式の材料(合計の1〜3位。_lib/race-confidence.js)
-    return { numbers: RECOMMEND_MARKS.map((mark) => picked.find((p) => p.mark === mark)?.x.horse_number ?? null), totals: confidenceTotals(horses) };
+    return { numbers: RECOMMEND_MARKS.map((mark) => picked.find((p) => p.mark === mark)?.x.horse_number ?? null), totals: confidenceTotals(horses), popularity };
   };
   // 自信度の式を作る材料(2026-12-01): 今の印で採点した全レース(記録した印のレースも、今の採点で数える。目印は今の採点で付けるため)
   const confidenceRows = [];
+  // 予想人気の式を作る材料(2026-12-07): 全頭の人気があり今の採点ができた全レース(_lib/popularity.js の buildPopularityModel へ)
+  const popularityRows = [];
 
   const cells = {};
   const comboCells = {};
@@ -188,6 +203,10 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
         fuku: rateOf(pay, "fuku", cur.numbers[0]) > 0 ? 1 : 0,
       });
     }
+    if (cur?.popularity) {
+      const winner = cur.popularity.findIndex((h) => h.fin === 1);
+      popularityRows.push({ local: isLocalRace(race), n: runnersAll.length, tan: winner >= 0 ? rateOf(pay, "tan", runnersAll[winner].horse_number) : 0, horses: cur.popularity });
+    }
     const numbers = recPicks || cur?.numbers || null;
     if (!numbers) continue;
     if (onRace) onRace(race, src, numbers);
@@ -209,8 +228,8 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
     counted++;
     if (src === "r") recorded++;
   }
-  // confidence_rows は保存しない(夜間の計算が buildRaceConfidence に渡して式を作る)
-  return { v: PICK_STATS_VERSION, races: counted, recorded, cells, combo_cells: comboCells, confidence_rows: confidenceRows };
+  // confidence_rows・popularity_rows は保存しない(夜間の計算が buildRaceConfidence・buildPopularityModel に渡して式を作る)
+  return { v: PICK_STATS_VERSION, races: counted, recorded, cells, combo_cells: comboCells, confidence_rows: confidenceRows, popularity_rows: popularityRows };
 }
 
 // 保存(POST /api/cron/pick-stats から)。app_settings の1行

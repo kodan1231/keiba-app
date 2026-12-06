@@ -514,7 +514,7 @@ function renderHorses() {
         <div class="horse-note-toggle" role="button" tabindex="0">
           <span class="prediction-horse-number waku-tint waku-${e.waku_number || 0}">${n !== null ? n : "-"}</span>
           <span class="prediction-horse-name">
-            <strong>${escapeHtml(e.horse_name || "馬名未登録")}</strong>${e.scratched ? `<span class="scratched-badge">取消</span>` : ""}
+            <strong>${escapeHtml(e.horse_name || "馬名未登録")}</strong>${e.scratched ? `<span class="scratched-badge">取消</span>` : ""}<span class="pred-pop" data-pop-name="${escapeAttr(normalizeHorseName(e.horse_name || ""))}"></span>
             ${(() => {
               // 性齢(sex_age)・負担重量(weight_carried)は出走馬一覧/結果PDFインポートでのみ
               // 入る(手動登録レースには無い)。値がある項目だけを「・」で連結し、馬名の下段に表示する。
@@ -576,6 +576,7 @@ function renderHorses() {
 
   // 馬柱タブも同じ出走馬で作り直す(過去走は horseHistory 取得後に applyHorseHistory() から再描画)。
   renderUmabashira();
+  applyPredictedPopularity();
 }
 
 // 予想印の変更(出馬表・馬柱の両方から呼ぶ)。1頭につき1つまで。両方の表示へ即時反映してから保存する。
@@ -1088,8 +1089,30 @@ function paceConfidenceHtml(c) {
 
 let raceFactors = null; // { raceId, status: "loading"|"done"|"error"|"paused", data }
 
+// ---- 予想人気・予想オッズの目安(2026-12-07。docs/design/screens.md「予想人気・予想オッズ」。計算はサーバーの _lib/popularity.js) ----
+// 出馬表の各馬の行(馬名の後ろ)と、展開・時計タブの総合推奨馬の表の列に出す。式がまだ無い・読めないときは何も出さない
+const PREDICTED_POPULARITY_NOTE = "過去のレースの人気の付き方から予想した単勝人気と、その人気の過去の勝ち馬の単勝オッズの目安(実際のオッズではありません)";
+function predictedPopularityText(p) {
+  if (!p || !p.rank) return "";
+  const odds = p.odds ? (p.odds < 10 ? p.odds.toFixed(1) : String(Math.round(p.odds))) : "";
+  return `${p.rank}人${odds ? ` 約${odds}倍` : ""}`;
+}
+// 出馬表の行の空欄(.pred-pop)を埋める。馬名(空白を正規化)で当てる
+function applyPredictedPopularity() {
+  if (!horsesEl || !selectedRace) return;
+  const st = raceFactors && raceFactors.raceId === selectedRace.id && raceFactors.status === "done" ? raceFactors.data : null;
+  const byName = new Map();
+  if (st && Array.isArray(st.popularity)) st.horses.forEach((h, i) => byName.set(normalizeHorseName(h.horse_name || ""), st.popularity[i]));
+  horsesEl.querySelectorAll(".pred-pop").forEach((el) => {
+    const text = predictedPopularityText(byName.get(el.dataset.popName));
+    el.textContent = text ? `予${text}` : "";
+    el.title = text ? PREDICTED_POPULARITY_NOTE : "";
+  });
+}
+
+// 2026-12-07〜 出馬表にも予想人気を出すため、どのタブでもレースを開いたときに読む(以前は展開・時計タブを開いたときだけ)
 function ensureRaceFactors() {
-  if (!selectedRace || predictionView !== "pace") return;
+  if (!selectedRace) return;
   const rid = selectedRace.id;
   if (raceFactors && raceFactors.raceId === rid) return; // 取得済み・取得中・失敗済み
   raceFactors = { raceId: rid, status: "loading", data: null };
@@ -1106,7 +1129,7 @@ function ensureRaceFactors() {
       recommendMarksModule = mod;
       if (!raceFactors || raceFactors.raceId !== rid) return;
       raceFactors = data.paused ? { raceId: rid, status: "paused", data: null } : { raceId: rid, status: "done", data };
-      if (selectedRace && selectedRace.id === rid) renderPace();
+      if (selectedRace && selectedRace.id === rid) { renderPace(); applyPredictedPopularity(); }
     })
     .catch(() => {
       if (!raceFactors || raceFactors.raceId !== rid) return;
@@ -1243,6 +1266,9 @@ function paceTotalSectionHtml(entries) {
   rows.forEach(x => { x.total = x.axis + x.partner; });
   const marks = new Map(pickRecommended(rows).map(({ mark, x }) => [x, mark])); // 行 -> 印(◎〇▲☆の順)
   const markOf = (x) => marks.get(x) || "";
+  // 予想人気(2026-12-07。サーバーの popularity。horses と同じ並び)
+  const popOf = new Map(Array.isArray(rf.popularity) ? rf.horses.map((h, i) => [h, rf.popularity[i]]) : []);
+  const popCol = popOf.size > 0;
   paceRecommendForApply = [...marks].map(([x, m]) => ({ horse_number: x.e.horse_number, mark: m }));
   // 推奨馬は印だけ(2026-10-25 ユーザー要望。根拠の指数は出さない。指数は下の表)
   // 「予想を反映」(2026-10-26): 押した人の予想印のうち、この4頭の印だけを上書きする(ゲストは予想印が無いので出さない)
@@ -1266,6 +1292,7 @@ function paceTotalSectionHtml(entries) {
       <td class="pace-total-mark">${markOf(x)}</td>
       <td>${x.rank}</td>
       <td class="pace-time-horse">${paceHorseLabelHtml(x.e)}${x.extra?.note ? ` <small class="pace-none" title="軸指数・相手指数から直接引いた点">${escapeHtml(x.extra.note)}</small>` : ""}</td>
+      ${popCol ? `<td class="pace-pred-pop">${predictedPopularityText(popOf.get(x.e))}</td>` : ""}
       <td>${sortKey === "total" ? `<strong>${x.total.toFixed(1)}</strong>` : x.total.toFixed(1)}</td>
       <td>${sortKey === "axis" ? `<strong>${x.axis.toFixed(1)}</strong>` : x.axis.toFixed(1)}</td>
       <td>${sortKey === "partner" ? `<strong>${x.partner.toFixed(1)}</strong>` : x.partner.toFixed(1)}</td>
@@ -1274,7 +1301,7 @@ function paceTotalSectionHtml(entries) {
   return `${head}${pickHtml}
     <div class="table-wrap">
       <table class="horse-history-table pace-time-table pace-total-table">
-        <thead><tr><th></th><th>順位</th><th>馬</th>${sortTh("total", "合計")}${sortTh("axis", "軸指数")}${sortTh("partner", "相手指数")}${PACE_FACTOR_KEYS.map(f => `<th>${PACE_FACTOR_LABELS[f]}</th>`).join("")}</tr></thead>
+        <thead><tr><th></th><th>順位</th><th>馬</th>${popCol ? `<th title="${escapeAttr(PREDICTED_POPULARITY_NOTE)}">予想人気</th>` : ""}${sortTh("total", "合計")}${sortTh("axis", "軸指数")}${sortTh("partner", "相手指数")}${PACE_FACTOR_KEYS.map(f => `<th>${PACE_FACTOR_LABELS[f]}</th>`).join("")}</tr></thead>
         <tbody>${body}</tbody>
       </table>
     </div>`;

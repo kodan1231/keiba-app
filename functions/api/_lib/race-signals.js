@@ -14,6 +14,7 @@ import { loadGradedRaceMapCached, gradedRaceOf } from "./race-classification.js"
 import { memoizedKeyed, textFingerprint } from "./memo-cache.js";
 import { confidenceTotals, raceConfidenceOf, loadRaceConfidence } from "./race-confidence.js";
 import { runBatchInChunks } from "./http.js";
+import { prevRunsOf, popularityInputOf, predictPopularity, loadPopularityModel } from "./popularity.js";
 
 // 呼び出し側が読む races の列(race-factors・race-signal・race-signals で同じ)
 export const RACE_FACTOR_COLUMNS = "id, race_date, track, course_type, distance, race_name, class_flags, entries";
@@ -52,7 +53,8 @@ export async function getRaceFactorsBody(db, race) {
 // 表が無い(マイグレーション前)・読めない・保存できないときは、以前どおり毎回計算する(保存は best-effort)。
 // 2: 2026-11-20 騎手の点を「人気から見込む3着内率との差」に変えた
 // 3: 2026-12-05 騎手の点を「格」と「腕」を割合(比率の行の jockey_mix)で混ぜた値に変えた
-const FACTOR_BODY_VERSION = 3;
+// 4: 2026-12-07 予想人気の材料(馬ごとの prev〈近3走の人気・着順・頭数〉と騎手の parts〈格・腕〉)を応答に入れた
+const FACTOR_BODY_VERSION = 4;
 
 async function factorInputs(db, race) {
   const [scoreSettings, gradedMap, distanceRatios, courseHistory, versions] = await Promise.all([
@@ -126,7 +128,7 @@ async function computeRaceFactorsBody(db, race, entries, inputs) {
     const { results } = await db
       .prepare(
         `SELECT rr.horse_key, rr.race_id, rr.status, rr.finish_position, rr.corner_positions, rr.time_text, rr.final_furlong_time,
-                rr.body_weight, rr.jockey, rr.weight_carried, r.race_date, r.race_number, r.track, r.course_type, r.distance, r.track_condition
+                rr.body_weight, rr.jockey, rr.weight_carried, rr.win_popularity, r.race_date, r.race_number, r.track, r.course_type, r.distance, r.track_condition
            FROM race_results rr JOIN races r ON r.id = rr.race_id
           WHERE rr.horse_key IN (${keys.map(() => "?").join(",")}) AND r.race_date < ?`
       )
@@ -151,10 +153,14 @@ async function computeRaceFactorsBody(db, race, entries, inputs) {
     for (const f of FACTOR_KEYS) {
       const v = rf.factors[f].get(key);
       factors[f] = { score: Math.round(v.score * 10) / 10, rank: v.rank, value: v.value, missing: v.missing };
+      // 騎手の格・腕(2026-12-07。予想人気の材料)
+      if (f === "jockey" && Array.isArray(v.parts)) factors[f].parts = v.parts.map((x) => Math.round(x * 10) / 10);
     }
     // total_adjust: 総合点(軸指数・相手指数)へ直接足す点と内訳(間隔。2026-10-15。無ければ value 0)
     const ta = rf.totalAdjust.get(key) || { value: 0, note: "" };
-    return { horse_name: e.horse_name, horse_number: e.horse_number ?? null, waku_number: e.waku_number ?? null, jockey: e.jockey || null, factors, total_adjust: ta };
+    // prev: 近3走の [人気, 着順, 頭数](2026-12-07。予想人気の材料。_lib/popularity.js)
+    const prev = prevRunsOf(runsByHorse.get(key), race.race_date, (id) => ctx.fieldSizeByRace.get(id));
+    return { horse_name: e.horse_name, horse_number: e.horse_number ?? null, waku_number: e.waku_number ?? null, jockey: e.jockey || null, factors, total_adjust: ta, prev };
   });
   return { pace_type: rf.pace_type, counts: rf.counts, horses, data_shortage: dataShortageOf(race, rf, runners) };
 }
@@ -251,7 +257,18 @@ export async function signalsOfBody(db, race, body) {
   const picks = racePicksOf(body, weights);
   const confidence = raceConfidenceOfBody(body, weights, model, race);
   // noModel: 自信度の式がまだ無い(夜間の計算の前)。保存の計算日を空にして、次に一覧を開いたときに計算し直させる
-  return { signals: confidence?.level || "", marks: picks.length ? JSON.stringify(picks) : "", confidence, noModel: !model };
+  return { signals: confidence?.level || "", marks: picks.length ? JSON.stringify(picks) : "", confidence, noModel: !model, weights };
+}
+
+// 予想人気・予想オッズの目安(2026-12-07。_lib/popularity.js。docs/design/screens.md「予想人気・予想オッズ」)。
+// body: getRaceFactorsBody の戻り値、weights: getPaceWeights の戻り値 → [{ rank, odds }](body.horses と同じ並び)| null。
+// 読み取りは式の1行(主キー。2分使い回し)だけ。式がまだ無い(夜間の計算の前)・点数を出せないレースは null
+export async function popularityOfBody(db, race, body, weights) {
+  if (!body.pace_type || !weights || body.horses.length < 2) return null;
+  const model = await loadPopularityModel(db).catch(() => null);
+  if (!model) return null;
+  const inputs = indexedHorses(body, weights).map((x, i) => popularityInputOf(body.horses[i].factors, x.axis, x.partner, body.horses[i].prev));
+  return predictPopularity(model, inputs, { local: isLocalRace(race) });
 }
 
 // 推奨馬の印(列 marks。2026-11-10 @STEP: race_pick_records)も保存する。列がまだ無ければ(マイグレーション前)以前の形で保存する

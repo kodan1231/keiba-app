@@ -926,6 +926,10 @@ button.settled-badge.done:hover { background: var(--win); opacity: 0.85; }
 @media(max-width:700px) { .entries-unnumbered .entry-form-row { grid-template-columns: 1fr 60px 44px; } }
 /* 出走取消(2026-10-15) */
 .scratched-badge { display: inline-block; margin-left: 6px; padding: 0 5px; font-size: 11px; line-height: 1.6; color: #fff; background: #8a2b2b; border-radius: 3px; vertical-align: middle; }
+/* 予想人気・予想オッズの目安(2026-12-07。出馬表の馬名の後ろ・総合推奨馬の表の列) */
+.pred-pop { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--ink-soft); white-space: nowrap; }
+.pred-pop:empty { display: none; }
+.pace-pred-pop { white-space: nowrap; font-size: 12px; color: var(--ink-soft); }
 .prediction-horse.is-scratched { opacity: 0.55; }
 .bet-horse-row.is-scratched { opacity: 0.5; }
 .bet-horse-row.is-scratched .bet-horse-name { text-decoration: line-through; }

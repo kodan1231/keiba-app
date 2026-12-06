@@ -1,10 +1,13 @@
-import { parsePositiveIntId, jsonError, getRaceFactorsBody, RACE_FACTOR_COLUMNS, canScoreRace, syncRaceSignal, signalsOfBody } from "../_shared.js";
+import { parsePositiveIntId, jsonError, getRaceFactorsBody, RACE_FACTOR_COLUMNS, canScoreRace, syncRaceSignal, signalsOfBody, popularityOfBody } from "../_shared.js";
 
 // 予想登録画面「展開・時計」タブの総合推奨馬・推奨馬(2026-10-13追加)。
 // GET /api/data-search/race-factors?race_id=N
 //   → { pace_type, counts: { nige, senko, unknown, n }, horses: [{ horse_name, horse_number, waku_number, jockey,
 //        factors: { pace|number|jockey|time|sexage|weight|course: { score, rank, value, missing } } }],
-//      confidence: { level: "高"|"低"|"", rate: 同じ組の実際の◎複勝率, n } | null }(後ろ3つは2026-10-14追加。confidence は2026-12-01)
+//      confidence: { level: "高"|"低"|"", rate: 同じ組の実際の◎複勝率, n } | null,(後ろ3つは2026-10-14追加。confidence は2026-12-01)
+//      popularity: [{ rank: 予想人気, odds: 単勝オッズの目安 | null }](horses と同じ並び)| null }(2026-12-07。_lib/popularity.js。式が無ければ null)
+// 2026-12-07〜 予想登録画面はページを開いたときに読む(出馬表にも予想人気を出すため。以前は展開・時計タブを開いたときだけ)。
+//   予想人気の追加の読み取りは式の1行(主キー。2分使い回し)だけ
 // 点数の規則は _lib/race-factors.js(重賞の比率の自動算出と同じ1か所)。仕様は docs/design/screens.md「総合推奨馬」。
 // 応答を作る処理は _lib/race-signals.js の getRaceFactorsBody(2026-11-01 にレース一覧の目印と共用にするため移した)。
 // /api/data-search/ の下なので、使用量が多い日の自動一時停止(データ検索)の対象。
@@ -30,6 +33,7 @@ export async function onRequestGet(context) {
   // 自信度は応答にも入れる(予想登録画面に出す)。追加の読み取りは比率(主キーで最大3行)+自信度の式(主キーで1行。2分使い回し)+
   // 保存済みの目印1行。書き込みは目印か指紋が違ったときだけ race_signals 1行
   let confidence = null;
+  let popularity = null;
   if (canScoreRace(race)) {
     let computed = null;
     try {
@@ -38,9 +42,14 @@ export async function onRequestGet(context) {
     } catch (e) {
       console.error("race confidence failed (ignored)", e);
     }
+    try {
+      popularity = await popularityOfBody(db, race, body, computed?.weights);
+    } catch (e) {
+      console.error("race popularity failed (ignored)", e);
+    }
     const sync = syncRaceSignal(db, race, body, computed);
     if (typeof context.waitUntil === "function") context.waitUntil(sync);
     else await sync;
   }
-  return Response.json({ ...body, confidence });
+  return Response.json({ ...body, confidence, popularity });
 }

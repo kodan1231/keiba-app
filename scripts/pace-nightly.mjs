@@ -185,9 +185,13 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     // 自信度の式(race_confidence。2026-12-01)がまだ無い晩も作り直す
     const { loadRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
     const confidenceMissing = !(await loadRaceConfidence(d1).catch(() => null));
+    // 予想人気の式(popularity_model。2026-12-07)がまだ無い・形が古い晩も作り直す
+    const { loadPopularityModel, buildPopularityModel, POPULARITY_VERSION } = await import("../functions/api/_lib/popularity.js");
+    const savedPopularity = await loadPopularityModel(d1).catch(() => null);
+    const popularityMissing = savedPopularity?.v !== POPULARITY_VERSION;
     // BACKFILL_SIGNALS=true(手動実行の backfill_signals。2026-12-01)は過去のレースの目印を書くため、同じ採点をする
     const backfillSignals = process.env.BACKFILL_SIGNALS === "true";
-    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || backfillSignals;
+    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals;
     const doConversion = !st.running && (st.stale || process.env.FORCE_CONVERSION === "1");
     if (st.running) {
       console.log("換算の比と偏り: Cloudflare 側の距離の比の計算の途中なので、今夜はそちらに任せる");
@@ -210,7 +214,8 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
       races = new Map((await readAll("SELECT id, race_date, race_number, track, course_type, distance, track_condition, race_name, class_flags, payouts FROM races", 1000)).map((r) => [r.id, r]));
       // corner_positions・final_furlong_time(2026-11-07)は展開・同コースの物差し用(読む行は同じ)
       // horse_number・jockey・sex_age・weight_carried・body_weight(2026-11-10)は推奨馬比較の採点用(読む行は同じ)
-      results = await readAll("SELECT id, horse_key, horse_name, race_id, status, finish_position, time_text, corner_positions, final_furlong_time, horse_number, jockey, sex_age, weight_carried, body_weight FROM race_results", 5000);
+      // win_popularity(2026-12-07)は予想人気の式の材料(読む行は同じ)
+      results = await readAll("SELECT id, horse_key, horse_name, race_id, status, finish_position, time_text, corner_positions, final_furlong_time, horse_number, jockey, sex_age, weight_carried, body_weight, win_popularity FROM race_results", 5000);
       marker = results.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
       // 出走回数・勝利回数のトップ10(失敗しても換算の比は続ける)
       try {
@@ -264,7 +269,18 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
         const confidenceRowsAll = stats.confidence_rows || [];
         const confidenceRows = confidenceRowsAll.length;
         delete stats.confidence_rows;
-        const saved = await api("/api/cron/pick-stats", { method: "POST", body: JSON.stringify({ marker, stats, confidence }) });
+        // 予想人気の式(2026-12-07)も同じ採点から作り、一緒に送る(_lib/popularity.js)。作れなければ送らない(前の式のまま)
+        const tp = Date.now();
+        const popularityRows = stats.popularity_rows || [];
+        delete stats.popularity_rows;
+        let popularity = null;
+        try {
+          popularity = buildPopularityModel(popularityRows);
+        } catch (e) {
+          console.error(`予想人気: 式を作れなかった ${e.message}`);
+        }
+        console.log(popularity ? `予想人気: ${popularity.races}レースで式を作った(${((Date.now() - tp) / 1000).toFixed(1)}秒・オッズの目安 ${Object.keys(popularity.odds).length}組)` : `予想人気: 式を作れなかった(${popularityRows.length}レース)`);
+        const saved = await api("/api/cron/pick-stats", { method: "POST", body: JSON.stringify({ marker, stats, confidence, popularity }) });
         console.log(`推奨馬比較: ${stats.races}レース(うち記録した印 ${stats.recorded})・${Object.keys(stats.cells).length}組を保存 ${saved.computed_at}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
         if (confidence) {
           const r = (g, lv) => { const x = confidence.groups[g]?.rates?.[lv]; return x?.n ? `${(x.hit / x.n * 100).toFixed(1)}%(${x.n})` : "-"; };
