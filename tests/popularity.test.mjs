@@ -125,6 +125,12 @@ test("仮想着順: 強い馬を上に並べ、1着のタイムは同じ条件�
   // 物差しの無いコースはタイムだけ出さない。式(fin)が無ければ出さない
   assert.equal(predictFinish(pm, inputs, { track: "東京", course_type: "芝", distance: 2400 }).horses[0].time, null);
   assert.equal(predictFinish({ ...pm, fin: undefined }, inputs, raceOf()), null);
+  // 補正タイムの点が高い馬がいるレースは1着のタイムが速くなる(係数 ta が負のとき)
+  const fast = inputs.map((h, i) => ({ ...h, f: h.f.map((v, k) => (k === 3 && i === 1 ? 70 : v)) }));
+  const withTa = { ...pm, fin: { ...pm.fin, ta: -0.03 } };
+  const t0 = predictFinish(withTa, inputs, raceOf()).horses.find((h) => h.rank === 1).time;
+  const t1 = predictFinish(withTa, fast, raceOf()).horses.find((h) => h.rank === 1).time;
+  assert.ok(t1 < t0);
 });
 
 test("オッズの目安: 点の差から出すので、人気の順とオッズの順が逆転せず、拮抗したレースは近いオッズになる", () => {

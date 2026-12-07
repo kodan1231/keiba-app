@@ -357,13 +357,56 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
     });
   }
   const round3 = (x) => Math.round(x * 1000) / 1000;
+  const clsOut = Object.fromEntries([...cls].filter(([, [, c]]) => c >= FIN_CLASS_MIN).map(([k, [s, c]]) => [k, round3(s / c)]));
+  // レースごとの差(2026-12-07 ユーザー指摘「同じ距離だと全て同じ」で追加):
+  //   ta: 1着のタイムを、出走馬の補正タイムの点(上位3頭の平均−50。そのコースの過去の勝ちタイムが物差しの点)で上下させる係数(1000mあたり・1点あたりの秒)
+  //   gb・gc: 着差(1000mあたり)= gc + gb ×(仮想1位の点−その馬の点)。強さが近ければ着差が小さく、離れていれば大きい
+  let txy = 0, txx = 0;
+  let gn = 0, gx = 0, gy = 0, gxx = 0, gxy = 0;
+  for (const { r, i, race, times, dist, wt } of timed) {
+    const km = dist / 1000;
+    const winPred = winTimeOf({ base, cls: clsOut }, race, race.track_condition || null);
+    const top = topTimeScoreOf(r.horses.map((h) => h.input));
+    if (winPred !== null && top !== null) { txy += ((wt - winPred) / km) * top; txx += top * top; }
+    const s = X[i].map((x) => dotW(x, w));
+    const smax = Math.max(...s);
+    r.horses.forEach((h, j) => {
+      const t = times.get(h.hn);
+      if (!(t > 0) || t - wt < 0 || t - wt >= FIN_GAP_MAX) return;
+      const d = smax - s[j];
+      const y = (t - wt) / km;
+      gn++; gx += d; gy += y; gxx += d * d; gxy += d * y;
+    });
+  }
+  const ta = txx > 0 ? txy / txx : 0;
+  const den = gn * gxx - gx * gx;
+  const gb = gn >= FIN_GAP_MIN && den > 0 ? (gn * gxy - gx * gy) / den : null;
+  const gc = gb !== null ? (gy - gb * gx) / gn : null;
   return {
     w: w.map((x) => Math.round(x * 1e6) / 1e6),
     base,
-    cls: Object.fromEntries([...cls].filter(([, [, c]]) => c >= FIN_CLASS_MIN).map(([k, [s, c]]) => [k, round3(s / c)])),
+    cls: clsOut,
     gap: Object.fromEntries([...gap].filter(([, [, c]]) => c >= FIN_GAP_MIN).map(([k, [s, c]]) => [k, round3(s / c)])),
+    ta: Math.round(ta * 1e5) / 1e5,
+    gb: gb === null ? null : round3(gb),
+    gc: gc === null ? null : round3(gc),
     races: usable.length,
   };
+}
+
+// 1着のタイムの物差し(勝ちタイムの平均+クラスの差)。無ければ null
+function winTimeOf(fin, race, cond) {
+  const dist = Number(race?.distance);
+  if (!(dist > 0)) return null;
+  const b = fin.base?.[finBaseKey(race.track, race.course_type, dist, cond)] || fin.base?.[finBaseKey(race.track, race.course_type, dist, null)];
+  return b ? b[0] + (fin.cls?.[`${race.course_type}|${raceClassOf(race) || ""}`] || 0) * (dist / 1000) : null;
+}
+
+// 出走馬の補正タイムの点(データのある馬)の上位3頭の平均−50。1頭も無ければ null
+const TIME_FACTOR_INDEX = FACTOR_KEYS.indexOf("time");
+function topTimeScoreOf(inputs) {
+  const ts = inputs.map((h) => h?.f?.[TIME_FACTOR_INDEX]).filter((v) => v != null && Number.isFinite(v)).sort((a, b) => b - a).slice(0, 3);
+  return ts.length ? ts.reduce((a, b) => a + b, 0) / ts.length - 50 : null;
 }
 
 // model: 予想人気の式(fin 付き)、inputs: predictPopularity と同じ、race: { track, course_type, distance, track_condition, class_flags, race_name }
@@ -378,19 +421,29 @@ export function predictFinish(model, inputs, race) {
   const Z = e.reduce((a, b) => a + b, 0);
   const order = s.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[1]);
   const dist = Number(race?.distance);
+  const km = dist / 1000;
   const cond = race?.track_condition || "良";
-  const b = dist > 0 ? (fin.base?.[finBaseKey(race.track, race.course_type, dist, cond)] || fin.base?.[finBaseKey(race.track, race.course_type, dist, null)]) : null;
-  const winTime = b ? b[0] + (fin.cls?.[`${race.course_type}|${raceClassOf(race) || ""}`] || 0) * (dist / 1000) : null;
+  const top = topTimeScoreOf(inputs);
+  const base = winTimeOf(fin, race, cond);
+  const winTime = base === null ? null : base + (top !== null ? (fin.ta || 0) * top * km : 0);
   const band = finBand(inputs.length);
+  const smax = s[order[0]];
   const horses = new Array(inputs.length);
   order.forEach((i, rank) => {
-    // 表に無い順位は、表にある一つ上の順位の差を使う
-    let g = null;
-    for (let k = rank; k >= 0 && g === null; k--) g = fin.gap?.[`${band}|${k}`] ?? null;
+    let gapSec = 0;
+    if (rank > 0) {
+      if (Number.isFinite(fin.gb) && Number.isFinite(fin.gc)) gapSec = Math.max(0, fin.gc + fin.gb * (smax - s[i])) * km;
+      else {
+        // 以前の式(gb・gc が無い): 頭数帯×順位の平均。表に無い順位は一つ上の順位の差
+        let g = null;
+        for (let k = rank; k >= 0 && g === null; k--) g = fin.gap?.[`${band}|${k}`] ?? null;
+        gapSec = (g || 0) * km;
+      }
+    }
     horses[i] = {
       rank: rank + 1,
       win: Math.round((e[i] / Z) * 1000) / 1000,
-      time: winTime === null ? null : Math.round((winTime + (rank === 0 ? 0 : (g || 0) * (dist / 1000))) * 10) / 10,
+      time: winTime === null ? null : Math.round((winTime + gapSec) * 10) / 10,
     };
   });
   return { cond, cond_assumed: !race?.track_condition, horses };
