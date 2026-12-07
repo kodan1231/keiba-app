@@ -51,13 +51,14 @@ export async function onRequestPost(context) {
   if (pop != null) {
     const okW = Array.isArray(pop.w) && pop.w.length > 0 && pop.w.every(Number.isFinite);
     const okOdds = isMap(pop.odds) && Object.values(pop.odds).every((v) => Number.isFinite(v) && v > 0);
+    const okOb = pop.ob == null || (isMap(pop.ob) && Object.values(pop.ob).every((v) => Number.isFinite(v) && v > 0));
     const okEnc = pop.enc == null || (isMap(pop.enc) && ["tr", "sr"].every((k) => pop.enc[k] == null || (isMap(pop.enc[k]) && Object.values(pop.enc[k]).every(Number.isFinite))));
     // fin: 仮想着順の式と勝ちタイム・着差の物差し(2026-12-07。省略可。buildFinishModel)。上限は fin を含めて 400KB
     const fin = pop.fin;
     const okFin = fin == null || (Array.isArray(fin.w) && fin.w.length > 0 && fin.w.every(Number.isFinite)
       && isMap(fin.base) && Object.values(fin.base).every((v) => Array.isArray(v) && Number.isFinite(v[0]))
       && isMap(fin.cls) && Object.values(fin.cls).every(Number.isFinite) && isMap(fin.gap) && Object.values(fin.gap).every(Number.isFinite));
-    if (pop.v !== POPULARITY_VERSION || !okW || !okOdds || !okEnc || !okFin || JSON.stringify(pop).length > 400000) return jsonError("popularity の形が不正です", 400);
+    if (pop.v !== POPULARITY_VERSION || !okW || !okOdds || !okOb || !okEnc || !okFin || JSON.stringify(pop).length > 400000) return jsonError("popularity の形が不正です", 400);
   }
   // 予想人気の検証(省略可)。形と大きさだけ確かめる
   const review = data.popularity_review;
@@ -67,7 +68,7 @@ export async function onRequestPost(context) {
   try {
     const saved = await savePickStats(context.env.DB, { marker: data.marker ?? null, stats });
     if (conf != null) await saveRaceConfidence(context.env.DB, { v: conf.v, w: conf.w, groups: conf.groups });
-    if (pop != null) await savePopularityModel(context.env.DB, { v: pop.v, w: pop.w, odds: pop.odds, enc: pop.enc || null, races: Number(pop.races) || 0, fin: pop.fin ? { w: pop.fin.w, base: pop.fin.base, cls: pop.fin.cls, gap: pop.fin.gap, races: Number(pop.fin.races) || 0 } : null });
+    if (pop != null) await savePopularityModel(context.env.DB, { v: pop.v, w: pop.w, odds: pop.odds, ob: pop.ob || null, enc: pop.enc || null, races: Number(pop.races) || 0, fin: pop.fin ? { w: pop.fin.w, base: pop.fin.base, cls: pop.fin.cls, gap: pop.fin.gap, races: Number(pop.fin.races) || 0 } : null });
     if (review != null) await savePopularityReview(context.env.DB, review);
     return Response.json({ ok: true, ...saved, confidence: conf != null, popularity: pop != null, popularity_review: review != null });
   } catch (e) {

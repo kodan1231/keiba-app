@@ -209,8 +209,31 @@ const fieldBand = (n) => (n <= 8 ? 0 : n <= 12 ? 1 : n <= 15 ? 2 : 3);
 const oddsKey = (local, n, rank) => `${local ? 1 : 0}|${fieldBand(n)}|${Math.min(rank, MAX_RANK)}`;
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 
+// ---- オッズの目安(2026-12-07 ユーザー指摘で変更) ----
+// 以前は「中央地方×頭数帯×予想人気の順位」ごとの過去の勝ち馬の単勝の中央値を当てていたため、どのレースでもほぼ同じ数字になり
+// (人気が拮抗しそうなレースでも同じ)、順位ごとに別々の標本の中央値なので「11番人気 115倍・12番人気 90倍」のような逆転も起きた。
+// 今は予想人気の点 s から各馬の勝つ見込み q = softmax(β・s) を出し、オッズ = 払戻率 0.8 ÷ q(1.0〜999.9倍)。
+// β は中央・地方ごとに、過去のレースの勝ち馬の q が一番大きくなる値(最尤)を 0.02〜2 から選ぶ(式の1行の ob)。
+// 点の差が小さいレースは近いオッズに、大きいレースは本命が低く穴が高くなり、順位とオッズが逆転しない。
+// 試算(7/31までで作り 8/1〜12/6 の 3,455レース): 勝ち馬のオッズの目安が実際の 0.5〜2倍に入る 62.5%(中央 70.8%・地方 58.0%)。
+//   以前の方法 63.3%(中央 70.4%・地方 59.5%)とほぼ同じ。予想1位のオッズは 1.8〜4.5倍(10〜90%)に散らばる(以前は頭数帯ごとにほぼ一定)。
+//   β を勝ち馬の単勝に直接合わせると勝ち馬では 66.6% になったが、全頭の 1÷オッズ の合計が 2.15 になり(払戻率 47% 相当)全体に低すぎるため採らなかった
+const ODDS_TAKE = 0.8;
+function fitOddsBeta(scored) {
+  let best = null;
+  for (let beta = 0.02; beta <= 2.0001; beta += 0.02) {
+    let ll = 0;
+    for (const { s, wi } of scored) {
+      const m = Math.max(...s);
+      ll += beta * (s[wi] - m) - Math.log(s.reduce((t, v) => t + Math.exp(beta * (v - m)), 0));
+    }
+    if (!best || ll > best.ll) best = { beta: Math.round(beta * 100) / 100, ll };
+  }
+  return best?.beta ?? null;
+}
+
 // races: [{ local, n: 頭数, tan: 勝ち馬の単勝の払戻(100円あたり。無ければ 0), horses: [{ input: popularityInputOf の戻り値, pop: 実際の人気, fin: 着順 }] }]
-// (全頭の人気があるレースだけ渡す)→ 保存する形 { v, w, odds: { "地方|頭数帯|人気": 単勝の中央値 }, enc: { tr, sr }, races } | null
+// (全頭の人気があるレースだけ渡す)→ 保存する形 { v, w, odds: { "地方|頭数帯|人気": 単勝の中央値 }(ob が無い古い式の予備), ob: { 0: 中央のβ, 1: 地方のβ }, enc: { tr, sr }, races } | null
 export function buildPopularityModel(races) {
   const usable = (races || []).filter((r) => r && r.horses?.length >= 5 && r.horses.every((h) => h.pop > 0));
   if (usable.length < MIN_RACES) return null;
@@ -227,7 +250,17 @@ export function buildPopularityModel(races) {
   }
   const odds = {};
   for (const [k, v] of samples) if (v.length >= ODDS_MIN_SAMPLES) odds[k] = Math.round(median(v) * 10) / 10;
-  return { v: POPULARITY_VERSION, w: w.map((x) => Math.round(x * 1e6) / 1e6), odds, enc, races: usable.length };
+  const wr = w.map((x) => Math.round(x * 1e6) / 1e6);
+  const ob = {};
+  for (const local of [false, true]) {
+    const scored = usable.filter((r) => !!r.local === local).map((r) => ({
+      s: r.horses.map((h) => popularityFeatures(h.input, enc).reduce((t, v, i) => t + v * wr[i], 0)),
+      wi: r.horses.findIndex((h) => h.fin === 1),
+    })).filter((x) => x.wi >= 0);
+    const beta = scored.length >= 100 ? fitOddsBeta(scored) : null;
+    if (beta) ob[local ? 1 : 0] = beta;
+  }
+  return { v: POPULARITY_VERSION, w: wr, odds, ob, enc, races: usable.length };
 }
 
 // 予想人気の順位のオッズの目安。表に無い人気は、表にある一つ上の人気から1つ下がるごとに15%ずつ上げる
@@ -246,6 +279,15 @@ export function predictPopularity(model, inputs, { local = false } = {}) {
   const s = inputs.map((h) => popularityFeatures(h, model.enc).reduce((t, v, i) => t + v * (model.w[i] || 0), 0));
   const order = s.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[1]);
   const out = new Array(inputs.length);
+  const beta = model.ob?.[local ? 1 : 0];
+  if (beta > 0) {
+    const m = Math.max(...s);
+    const e = s.map((v) => Math.exp(beta * (v - m)));
+    const Z = e.reduce((a, b) => a + b, 0);
+    const oddsAt = (i) => Math.min(999.9, Math.max(1.0, Math.round((ODDS_TAKE / (e[i] / Z)) * 10) / 10));
+    order.forEach((i, k) => { out[i] = { rank: k + 1, odds: oddsAt(i) }; });
+    return out;
+  }
   order.forEach((i, k) => { out[i] = { rank: k + 1, odds: oddsOf(model, local, inputs.length, k + 1) }; });
   return out;
 }

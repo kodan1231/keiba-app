@@ -189,7 +189,8 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     const { loadPopularityModel, buildPopularityModel, buildFinishModel, analyzePopularity, POPULARITY_VERSION } = await import("../functions/api/_lib/popularity.js");
     const savedPopularity = await loadPopularityModel(d1).catch(() => null);
     // 仮想着順の式(fin。2026-12-07)がまだ無い晩も作り直す
-    const popularityMissing = savedPopularity?.v !== POPULARITY_VERSION || !savedPopularity?.fin;
+    // オッズの目安の β(ob。2026-12-07)が無い晩も作り直す
+    const popularityMissing = savedPopularity?.v !== POPULARITY_VERSION || !savedPopularity?.fin || !savedPopularity?.ob;
     // BACKFILL_SIGNALS=true(手動実行の backfill_signals。2026-12-01)は過去のレースの目印を書くため、同じ採点をする
     const backfillSignals = process.env.BACKFILL_SIGNALS === "true";
     const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals;

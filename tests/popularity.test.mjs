@@ -126,3 +126,16 @@ test("仮想着順: 強い馬を上に並べ、1着のタイムは同じ条件�
   assert.equal(predictFinish(pm, inputs, { track: "東京", course_type: "芝", distance: 2400 }).horses[0].time, null);
   assert.equal(predictFinish({ ...pm, fin: undefined }, inputs, raceOf()), null);
 });
+
+test("オッズの目安: 点の差から出すので、人気の順とオッズの順が逆転せず、拮抗したレースは近いオッズになる", () => {
+  const m = buildPopularityModel(races(1200, 5));
+  assert.ok(m.ob && m.ob[0] > 0 && m.ob[1] > 0);
+  const horse = (pp) => ({ ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[pp, pp, 12, -1, -1]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: -1 }, tr: null, sr: null });
+  const spread = predictPopularity(m, [1, 3, 5, 7, 9, 11, 12, 10, 8, 6, 4, 2].map(horse));
+  const byRank = spread.slice().sort((a, b) => a.rank - b.rank).map((p) => p.odds);
+  byRank.slice(1).forEach((o, i) => assert.ok(o >= byRank[i], `${i + 2}番人気 ${o} < ${i + 1}番人気 ${byRank[i]}`));
+  const close = predictPopularity(m, Array(12).fill(6).map(horse)); // 同じ頭数
+  assert.ok(Math.max(...close.map((p) => p.odds)) - Math.min(...close.map((p) => p.odds)) < 0.2); // 全頭同じ点 → 同じオッズ
+  const fav = (ps) => ps.find((p) => p.rank === 1).odds;
+  assert.ok(fav(spread) < fav(close)); // 抜けた本命のいるレースは1番人気のオッズが低い
+});
