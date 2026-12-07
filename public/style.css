@@ -2095,7 +2095,17 @@ body.history-selection-mode .group-detail-actions {
   line-height: 1.25;
 }
 
+/* 馬名・取消・予想人気は1段目に横並び(2026-12-07。予想人気が別の段になり3段になっていた)。馬名が長いときは馬名を省略し、予想人気は残す */
+.prediction-horse-title {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.prediction-horse-title .scratched-badge,
+.prediction-horse-title .pred-pop { flex-shrink: 0; }
+
 .prediction-horse-name strong {
+  min-width: 0;
   font-size: 14px;
   display: block;
   overflow: hidden;

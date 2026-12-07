@@ -514,7 +514,7 @@ function renderHorses() {
         <div class="horse-note-toggle" role="button" tabindex="0">
           <span class="prediction-horse-number waku-tint waku-${e.waku_number || 0}">${n !== null ? n : "-"}</span>
           <span class="prediction-horse-name">
-            <strong>${escapeHtml(e.horse_name || "馬名未登録")}</strong>${e.scratched ? `<span class="scratched-badge">取消</span>` : ""}<span class="pred-pop" data-pop-name="${escapeAttr(normalizeHorseName(e.horse_name || ""))}"></span>
+            <span class="prediction-horse-title"><strong>${escapeHtml(e.horse_name || "馬名未登録")}</strong>${e.scratched ? `<span class="scratched-badge">取消</span>` : ""}<span class="pred-pop" data-pop-name="${escapeAttr(normalizeHorseName(e.horse_name || ""))}"></span></span>
             ${(() => {
               // 性齢(sex_age)・負担重量(weight_carried)は出走馬一覧/結果PDFインポートでのみ
               // 入る(手動登録レースには無い)。値がある項目だけを「・」で連結し、馬名の下段に表示する。
