@@ -1147,5 +1147,7 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
   // 総合点から直接足し引きする評価点(間隔。2026-10-15)。adjust が無ければ空
   const totalAdjust = new Map();
   if (adjust) for (const x of horses) totalAdjust.set(x.key, totalAdjustOf(flags.get(x.key), adjust));
-  return { pace_type: paceType, counts: { nige, senko, unknown, n }, factors, flags, totalAdjust };
+  // 脚質(前走の位置取り。2026-12-07。予想登録画面の「その日の傾向で調整」が逃げ・先行/差し・追込に加点する)
+  const styleByKey = new Map(horses.map((x) => [x.key, x.paceStyle || null]));
+  return { pace_type: paceType, counts: { nige, senko, unknown, n }, factors, flags, totalAdjust, styles: styleByKey };
 }

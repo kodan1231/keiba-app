@@ -3341,6 +3341,20 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 /* 展開・時計タブ(2026-10-12) */
 .prediction-pace { padding: 8px 0; }
 .prediction-pace[hidden] { display: none; }
+/* その日の傾向で調整(2026-12-07。総合推奨馬の上) */
+.pace-tune { margin: 6px 0 10px; padding: 6px 10px; border: 1px solid var(--line, #ddd); border-radius: 6px; font-size: 13px; }
+.pace-tune summary { cursor: pointer; font-weight: 600; }
+.pace-tune summary small { font-weight: 400; color: var(--ink-soft); margin-left: 4px; }
+.pace-tune-on { display: inline-block; padding: 0 6px; margin-left: 4px; font-size: 11px; color: #fff; background: #b8322a; border-radius: 3px; }
+.pace-tune-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
+.pace-tune-label { min-width: 5.5em; color: var(--ink-soft); }
+.pace-tune-label small { display: block; font-size: 10px; }
+.pace-tune-btn { padding: 6px 10px; border: 1px solid var(--line, #ccc); border-radius: 16px; background: #fff; font-size: 13px; cursor: pointer; }
+.pace-tune-btn.active { background: #b8322a; border-color: #b8322a; color: #fff; }
+.pace-tune input[type="range"] { width: 120px; accent-color: #b8322a; }
+.pace-tune-val { min-width: 2.5em; font-weight: 600; }
+.pace-tune-note { margin: 6px 0 0; font-size: 11px; color: var(--ink-soft); line-height: 1.6; }
+.pace-tune-plus { color: #b8322a; white-space: nowrap; }
 /* 仮想着順タブ(2026-12-07) */
 .prediction-finish { padding: 8px 0; }
 .prediction-finish[hidden] { display: none; }

@@ -1251,6 +1251,118 @@ function paceKindWeights(ws, pace) {
   };
 }
 
+// ---- その日の傾向で調整(2026-12-07 ゲストの要望・仕様確認済み。docs/design/screens.md「その日の傾向で調整」) ----
+// 見る人が、その日の競馬場の傾向(逃げ・先行が残る/差しが届く・有利な馬番)に合わせて、総合推奨馬の軸指数・相手指数へ点を足す。
+// 足すのはこの画面の表と推奨馬の印(◎〇▲☆)だけ。自信度・予想人気・仮想着順・推奨馬比較・サーバーの記録は標準の点のまま。
+// 保存はブラウザ(localStorage)に「開催日×競馬場」ごと。馬番は距離で傾向が違うため「開催日×競馬場×距離」ごと。ログインは要らない(ゲストも使える)。
+// 操作はボタンとスライドバーだけ(ユーザー要望: キー入力ではなく)。D1 は読まない
+const TUNE_KEY_PREFIX = "kb-pace-tune:";
+const TUNE_MAX = 5;          // 足す点の上限(軸指数・相手指数に直接足す)
+const TUNE_KEEP_DAYS = 7;    // これより古い開催日の設定は消す
+const TUNE_STYLE_GROUPS = { front: ["逃げ", "先行"], back: ["差し", "追込"] };
+let paceTuneOpen = false;
+function paceTuneKey(race) { return `${TUNE_KEY_PREFIX}${race.race_date}:${race.track}`; }
+function loadPaceTune(race) {
+  try {
+    const v = JSON.parse(localStorage.getItem(paceTuneKey(race)) || "null");
+    return v && typeof v === "object" ? { style: v.style || "", styleLv: Number(v.styleLv) || 0, nums: v.nums && typeof v.nums === "object" ? v.nums : {} } : { style: "", styleLv: 0, nums: {} };
+  } catch { return { style: "", styleLv: 0, nums: {} }; }
+}
+function savePaceTune(race, tune) {
+  try {
+    localStorage.setItem(paceTuneKey(race), JSON.stringify(tune));
+    // 古い開催日の設定を消す
+    const limit = new Date(Date.now() - TUNE_KEEP_DAYS * 86400000).toISOString().slice(0, 10);
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(TUNE_KEY_PREFIX) && k.slice(TUNE_KEY_PREFIX.length, TUNE_KEY_PREFIX.length + 10) < limit) localStorage.removeItem(k);
+    }
+  } catch { /* 保存できなくても表示は変える */ }
+}
+function paceTuneNum(tune, race, maxNum) {
+  const n = tune.nums?.[String(race.distance || "")] || {};
+  const from = Math.min(Math.max(1, Number(n.from) || 1), maxNum);
+  const to = Math.min(Math.max(from, Number(n.to) || maxNum), maxNum);
+  return { from, to, lv: Math.min(TUNE_MAX, Math.max(0, Number(n.lv) || 0)) };
+}
+// その馬に足す点(脚質と馬番の合計)と内訳
+function paceTuneBonusOf(h, tune, num) {
+  let v = 0;
+  const notes = [];
+  if (tune.style && tune.styleLv > 0 && (TUNE_STYLE_GROUPS[tune.style] || []).includes(h.style)) { v += tune.styleLv; notes.push(`${h.style}+${tune.styleLv}`); }
+  const hn = Number(h.horse_number);
+  if (num.lv > 0 && Number.isInteger(hn) && hn >= num.from && hn <= num.to) { v += num.lv; notes.push(`${hn}番+${num.lv}`); }
+  return { v, note: notes.join("・") };
+}
+function paceTuneHtml(race, tune, num, maxNum) {
+  const active = (tune.style && tune.styleLv > 0) || num.lv > 0;
+  const styleBtn = (val, label) => `<button type="button" class="pace-tune-btn ${tune.style === val ? "active" : ""}" data-tune-style="${val}">${label}</button>`;
+  const course = `${race.course_type || ""}${race.distance ? `${race.distance}m` : ""}`;
+  return `
+    <details class="pace-tune" ${paceTuneOpen ? "open" : ""}>
+      <summary>その日の傾向で調整${active ? ` <span class="pace-tune-on">調整中</span>` : ""}<small>(${escapeHtml(`${race.race_date.slice(5).replace("-", "/")} ${race.track}`)}の全レースに効きます・この画面だけ)</small></summary>
+      <div class="pace-tune-row">
+        <span class="pace-tune-label">脚質</span>
+        ${styleBtn("back", "差し・追込が有利")}${styleBtn("", "標準")}${styleBtn("front", "逃げ・先行が有利")}
+      </div>
+      <div class="pace-tune-row">
+        <span class="pace-tune-label">強さ</span>
+        <input type="range" min="0" max="${TUNE_MAX}" step="1" value="${tune.styleLv}" data-tune="styleLv" ${tune.style ? "" : "disabled"} aria-label="脚質の強さ">
+        <output class="pace-tune-val">+${tune.styleLv}</output>
+      </div>
+      <div class="pace-tune-row">
+        <span class="pace-tune-label">有利な馬番<small>(${escapeHtml(course)})</small></span>
+        <input type="range" min="1" max="${maxNum}" step="1" value="${num.from}" data-tune="from" aria-label="有利な馬番の始め">
+        <output class="pace-tune-val">${num.from}番</output>〜
+        <input type="range" min="1" max="${maxNum}" step="1" value="${num.to}" data-tune="to" aria-label="有利な馬番の終わり">
+        <output class="pace-tune-val">${num.to}番</output>
+      </div>
+      <div class="pace-tune-row">
+        <span class="pace-tune-label">強さ</span>
+        <input type="range" min="0" max="${TUNE_MAX}" step="1" value="${num.lv}" data-tune="numLv" aria-label="馬番の強さ">
+        <output class="pace-tune-val">+${num.lv}</output>
+      </div>
+      <p class="pace-tune-note">当てはまる馬の軸指数・相手指数に、強さの点を足します(脚質は前走の位置取り)。総合推奨馬の表と推奨馬の印だけが変わり、自信度・予想人気・仮想着順は変わりません。
+        <button type="button" class="ghost-btn pace-tune-reset" ${active ? "" : "disabled"}>元に戻す</button></p>
+    </details>`;
+}
+// 調整の操作。値を変えたら保存して描き直す(ドラッグ中は数字だけ変える)
+function setupPaceTune() {
+  const box = paceEl.querySelector(".pace-tune");
+  if (!box || !selectedRace) return;
+  const race = selectedRace;
+  box.addEventListener("toggle", () => { paceTuneOpen = box.open; });
+  const update = (fn) => {
+    const tune = loadPaceTune(race);
+    fn(tune);
+    savePaceTune(race, tune);
+    renderPace();
+  };
+  box.querySelectorAll("[data-tune-style]").forEach((b) => b.addEventListener("click", () => update((t) => {
+    t.style = b.dataset.tuneStyle;
+    if (t.style && !t.styleLv) t.styleLv = 2;
+    if (!t.style) t.styleLv = 0;
+  })));
+  box.querySelectorAll("input[data-tune]").forEach((inp) => {
+    const out = inp.nextElementSibling;
+    inp.addEventListener("input", () => { if (out) out.textContent = inp.dataset.tune.endsWith("Lv") ? `+${inp.value}` : `${inp.value}番`; });
+    inp.addEventListener("change", () => update((t) => {
+      const v = Number(inp.value);
+      if (inp.dataset.tune === "styleLv") { t.styleLv = v; return; }
+      const d = String(race.distance || "");
+      const cur = { ...(t.nums[d] || {}) };
+      if (inp.dataset.tune === "numLv") cur.lv = v;
+      else cur[inp.dataset.tune] = v;
+      if (cur.from && cur.to && cur.from > cur.to) { if (inp.dataset.tune === "from") cur.to = cur.from; else cur.from = cur.to; }
+      t.nums[d] = cur;
+    }));
+  });
+  box.querySelector(".pace-tune-reset")?.addEventListener("click", () => update((t) => {
+    t.style = ""; t.styleLv = 0;
+    delete t.nums[String(race.distance || "")];
+  }));
+}
+
 function paceTotalSectionHtml(entries) {
   const head = `<h3 class="pace-heading">総合推奨馬</h3>`;
   const ws = paceWeights && paceWeights.key === paceWeightsKey() ? paceWeights : null;
@@ -1264,7 +1376,14 @@ function paceTotalSectionHtml(entries) {
   // 点数(偏差値)はサーバー(race-factors)で計算済み。データの無い要素は設定の点で入っている(missing)
   // 総合点へ直接足す評価点(間隔。2026-10-15。サーバーの total_adjust)
   const { indexedHorse, pickRecommended } = recommendMarksModule;
-  const rows = rf.horses.map(h => ({ e: h, f: h.factors, extra: h.total_adjust, horse_number: h.horse_number, ...indexedHorse(h.factors, h.total_adjust?.value, kw.axis, kw.partner) }));
+  // その日の傾向で調整(2026-12-07): 見る人が設定した点を軸指数・相手指数へ足す(この画面だけ)
+  const tune = loadPaceTune(selectedRace);
+  const maxNum = Math.max(1, ...rf.horses.map(h => Number(h.horse_number) || 0), rf.horses.length);
+  const tuneNum = paceTuneNum(tune, selectedRace, maxNum);
+  const rows = rf.horses.map(h => {
+    const b = paceTuneBonusOf(h, tune, tuneNum);
+    return { e: h, f: h.factors, extra: h.total_adjust, tune: b, horse_number: h.horse_number, ...indexedHorse(h.factors, (Number(h.total_adjust?.value) || 0) + b.v, kw.axis, kw.partner) };
+  });
   rows.forEach(x => { x.total = x.axis + x.partner; });
   const marks = new Map(pickRecommended(rows).map(({ mark, x }) => [x, mark])); // 行 -> 印(◎〇▲☆の順)
   const markOf = (x) => marks.get(x) || "";
@@ -1295,12 +1414,12 @@ function paceTotalSectionHtml(entries) {
       <td>${x.rank}</td>
       <td class="pace-time-horse">${paceHorseLabelHtml(x.e)}${x.extra?.note ? ` <small class="pace-none" title="軸指数・相手指数から直接引いた点">${escapeHtml(x.extra.note)}</small>` : ""}</td>
       ${popCol ? `<td class="pace-pred-pop">${predictedPopularityText(popOf.get(x.e))}</td>` : ""}
-      <td>${sortKey === "total" ? `<strong>${x.total.toFixed(1)}</strong>` : x.total.toFixed(1)}</td>
+      <td>${sortKey === "total" ? `<strong>${x.total.toFixed(1)}</strong>` : x.total.toFixed(1)}${x.tune?.v ? ` <small class="pace-tune-plus" title="その日の傾向で調整した点(軸指数・相手指数にそれぞれ足した)">${escapeHtml(x.tune.note)}</small>` : ""}</td>
       <td>${sortKey === "axis" ? `<strong>${x.axis.toFixed(1)}</strong>` : x.axis.toFixed(1)}</td>
       <td>${sortKey === "partner" ? `<strong>${x.partner.toFixed(1)}</strong>` : x.partner.toFixed(1)}</td>
       ${PACE_FACTOR_KEYS.map(f => `<td>${cell(x.f[f])}</td>`).join("")}
     </tr>`).join("");
-  return `${head}${pickHtml}
+  return `${head}${paceTuneHtml(selectedRace, tune, tuneNum, maxNum)}${pickHtml}
     <div class="table-wrap">
       <table class="horse-history-table pace-time-table pace-total-table">
         <thead><tr><th></th><th>順位</th><th>馬</th>${popCol ? `<th title="${escapeAttr(PREDICTED_POPULARITY_NOTE)}">予想人気</th>` : ""}${sortTh("total", "合計")}${sortTh("axis", "軸指数")}${sortTh("partner", "相手指数")}${PACE_FACTOR_KEYS.map(f => `<th>${PACE_FACTOR_LABELS[f]}</th>`).join("")}</tr></thead>
@@ -1475,6 +1594,7 @@ function renderPace() {
     });
   });
   setupPaceTotalSort();
+  setupPaceTune();
   paceEl.querySelector(".pace-apply-marks-btn")?.addEventListener("click", (e) => applyRecommendMarks(e.currentTarget));
   // 展開・時計タブを表示中なら騎手成績・比率を取得する(取得済み・別タブ表示中なら何もしない)。
   ensureJockeyCourse();
