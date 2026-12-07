@@ -156,7 +156,7 @@ function buildEncodings(races) {
 }
 
 // Plackett-Luce(上位 PL_DEPTH 頭)の重み。data: [{ X: [特徴の並び...], pop: [人気...] }]
-function fitPlackettLuce(data, ridge = 1e-2, iterations = 30) {
+function fitPlackettLuce(data, ridge = 1e-2, iterations = 30, depth = PL_DEPTH) {
   const dim = data[0].X[0].length;
   let w = new Array(dim).fill(0);
   for (let it = 0; it < iterations; it++) {
@@ -166,7 +166,7 @@ function fitPlackettLuce(data, ridge = 1e-2, iterations = 30) {
       const order = pop.map((p, i) => [p, i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
       const s = X.map((x) => x.reduce((t, v, i) => t + v * w[i], 0));
       let rest = order.slice();
-      for (let k = 0; k < Math.min(PL_DEPTH, order.length - 1); k++) {
+      for (let k = 0; k < Math.min(depth, order.length - 1); k++) {
         const m = Math.max(...rest.map((i) => s[i]));
         const e = rest.map((i) => Math.exp(s[i] - m));
         const Z = e.reduce((a, b) => a + b, 0);
@@ -248,6 +248,110 @@ export function predictPopularity(model, inputs, { local = false } = {}) {
   const out = new Array(inputs.length);
   order.forEach((i, k) => { out[i] = { rank: k + 1, odds: oddsOf(model, local, inputs.length, k + 1) }; });
   return out;
+}
+
+// ---- 仮想着順・ゴールタイム(2026-12-07 ユーザー要望・仕様確認済み。docs/design/screens.md「仮想着順」) ----
+// 着順の式: 予想人気の材料(popularityFeatures)+ 予想人気の点(s = w・特徴)を材料に、実際の着順(上位3頭)の並びで Plackett-Luce。
+//   仮想の着順 = 点の大きい順。勝つ見込み = 点のソフトマックス(1着を選ぶ確率)。
+// ゴールタイム: 1着 = 「競馬場・芝ダ・距離・馬場」の勝ちタイムの平均(3レース以上。無ければ馬場を問わず)+ クラスの差(1000mあたり)。
+//   2着以下 = 1着 + 「頭数帯 × 仮想の着順」ごとの勝ち馬との差の平均(1000mあたり)。馬場が未発表なら「良」として出す。
+// 手元の試算(2026-12-07。7/31までで作り 8/1〜12/6 の 3,361レースで測る): 仮想1位の1着 31.6%(中央 28.7%・地方 33.2%)・
+//   仮想1位の3着内 62.3%・仮想上位3頭のうち3着内 1.51頭。1着のタイムの誤差 中央値0.85秒・平均1.08秒(1秒以内 57%)、各馬のタイムの誤差 平均1.45秒。
+//   参考: 実際の人気の順は 1着 43.4%。予想人気の順 31.0%、総合推奨馬の軸指数の順 33.3%(比率の選び方に試算期間を含むため甘め)
+// 式と物差しは予想人気の式の1行(popularity_model)の fin に入れる(読みを増やさない)。
+const FIN_DEPTH = 3;
+const FIN_BASE_MIN = 3;   // 勝ちタイムの平均を使う最低のレース数
+const FIN_CLASS_MIN = 5;  // クラスの差を使う最低のレース数
+const FIN_GAP_MIN = 20;   // 着差の平均を使う最低の頭数
+const FIN_GAP_MAX = 10;   // 勝ち馬との差がこれ(秒)を超える馬は着差の平均に入れない(大きく離された馬・記録の誤り)
+const finBand = (n) => (n <= 10 ? 0 : n <= 14 ? 1 : 2);
+const finBaseKey = (track, ct, dist, cond) => (cond ? `${track}|${ct}|${dist}|${cond}` : `${track}|${ct}|${dist}`);
+const dotW = (x, w) => x.reduce((t, v, i) => t + v * (w[i] || 0), 0);
+const finFeatures = (input, popModel) => {
+  const f = popularityFeatures(input, popModel.enc);
+  return [...f, dotW(f, popModel.w)];
+};
+
+// rows: buildPopularityModel と同じ popularity_rows(id 付き)、popModel: 作ったばかりの予想人気の式、
+// raceOf(id) → { track, course_type, distance, track_condition, class_flags, race_name } | null、timesOf(id) → Map<馬番, 秒> | null
+// → popModel.fin に入れる形 { w, base: { キー: [秒, レース数] }, cls: { "芝ダ|クラス": 1000mあたりの秒 }, gap: { "頭数帯|順位0〜": 1000mあたりの秒 }, races } | null
+export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
+  if (!popModel?.w) return null;
+  const usable = (rows || []).filter((r) => r && r.horses?.length >= 5 && r.horses.every((h) => h.fin > 0));
+  if (usable.length < MIN_RACES) return null;
+  const X = usable.map((r) => r.horses.map((h) => finFeatures(h.input, popModel)));
+  const w = fitPlackettLuce(usable.map((r, i) => ({ X: X[i], pop: r.horses.map((h) => h.fin) })), 1e-2, 30, FIN_DEPTH);
+  if (!w.every(Number.isFinite)) return null;
+  // 勝ちタイムの平均
+  const sums = new Map();
+  const add = (m, k, v) => { const c = m.get(k) || [0, 0]; c[0] += v; c[1]++; m.set(k, c); };
+  const timed = [];
+  usable.forEach((r, i) => {
+    const race = raceOf(r.id);
+    const times = timesOf(r.id);
+    const dist = Number(race?.distance);
+    if (!race || !times || !(dist > 0)) return;
+    const winner = r.horses.find((h) => h.fin === 1);
+    const wt = winner && times.get(winner.hn);
+    if (!(wt > 0)) return;
+    add(sums, finBaseKey(race.track, race.course_type, dist, race.track_condition || null), wt);
+    add(sums, finBaseKey(race.track, race.course_type, dist, null), wt);
+    timed.push({ r, i, race, times, dist, wt });
+  });
+  const base = {};
+  for (const [k, [s, c]] of sums) if (c >= FIN_BASE_MIN) base[k] = [Math.round((s / c) * 100) / 100, c];
+  // クラスの差・着差(仮想の着順ごと)
+  const cls = new Map();
+  const gap = new Map();
+  for (const { r, i, race, times, dist, wt } of timed) {
+    const k = base[finBaseKey(race.track, race.course_type, dist, race.track_condition || null)] ? finBaseKey(race.track, race.course_type, dist, race.track_condition || null) : finBaseKey(race.track, race.course_type, dist, null);
+    if (base[k]) add(cls, `${race.course_type}|${raceClassOf(race) || ""}`, (wt - base[k][0]) / (dist / 1000));
+    const s = X[i].map((x) => dotW(x, w));
+    const order = s.map((v, j) => [v, j]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+    const band = finBand(r.horses.length);
+    order.forEach((j, rank) => {
+      const t = times.get(r.horses[j].hn);
+      if (t > 0 && t - wt >= 0 && t - wt < FIN_GAP_MAX) add(gap, `${band}|${rank}`, (t - wt) / (dist / 1000));
+    });
+  }
+  const round3 = (x) => Math.round(x * 1000) / 1000;
+  return {
+    w: w.map((x) => Math.round(x * 1e6) / 1e6),
+    base,
+    cls: Object.fromEntries([...cls].filter(([, [, c]]) => c >= FIN_CLASS_MIN).map(([k, [s, c]]) => [k, round3(s / c)])),
+    gap: Object.fromEntries([...gap].filter(([, [, c]]) => c >= FIN_GAP_MIN).map(([k, [s, c]]) => [k, round3(s / c)])),
+    races: usable.length,
+  };
+}
+
+// model: 予想人気の式(fin 付き)、inputs: predictPopularity と同じ、race: { track, course_type, distance, track_condition, class_flags, race_name }
+// → { cond: 計算に使った馬場, cond_assumed: 馬場が未発表で「良」としたか, horses: [{ rank: 仮想の着順, win: 勝つ見込み(0〜1), time: 秒 | null }] }
+//   (horses は出走馬の並び)。式が無い・頭数が足りなければ null。勝ちタイムの物差しが無ければ time は null
+export function predictFinish(model, inputs, race) {
+  const fin = model?.fin;
+  if (!model || model.v !== POPULARITY_VERSION || !Array.isArray(model.w) || !Array.isArray(fin?.w) || !inputs || inputs.length < 2) return null;
+  const s = inputs.map((h) => dotW(finFeatures(h, model), fin.w));
+  const m = Math.max(...s);
+  const e = s.map((v) => Math.exp(v - m));
+  const Z = e.reduce((a, b) => a + b, 0);
+  const order = s.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[1]);
+  const dist = Number(race?.distance);
+  const cond = race?.track_condition || "良";
+  const b = dist > 0 ? (fin.base?.[finBaseKey(race.track, race.course_type, dist, cond)] || fin.base?.[finBaseKey(race.track, race.course_type, dist, null)]) : null;
+  const winTime = b ? b[0] + (fin.cls?.[`${race.course_type}|${raceClassOf(race) || ""}`] || 0) * (dist / 1000) : null;
+  const band = finBand(inputs.length);
+  const horses = new Array(inputs.length);
+  order.forEach((i, rank) => {
+    // 表に無い順位は、表にある一つ上の順位の差を使う
+    let g = null;
+    for (let k = rank; k >= 0 && g === null; k--) g = fin.gap?.[`${band}|${k}`] ?? null;
+    horses[i] = {
+      rank: rank + 1,
+      win: Math.round((e[i] / Z) * 1000) / 1000,
+      time: winTime === null ? null : Math.round((winTime + (rank === 0 ? 0 : (g || 0) * (dist / 1000))) * 10) / 10,
+    };
+  });
+  return { cond, cond_assumed: !race?.track_condition, horses };
 }
 
 export async function savePopularityModel(db, model) {

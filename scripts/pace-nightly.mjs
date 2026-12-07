@@ -186,9 +186,10 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     const { loadRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
     const confidenceMissing = !(await loadRaceConfidence(d1).catch(() => null));
     // 予想人気の式(popularity_model。2026-12-07)がまだ無い・形が古い晩も作り直す
-    const { loadPopularityModel, buildPopularityModel, analyzePopularity, POPULARITY_VERSION } = await import("../functions/api/_lib/popularity.js");
+    const { loadPopularityModel, buildPopularityModel, buildFinishModel, analyzePopularity, POPULARITY_VERSION } = await import("../functions/api/_lib/popularity.js");
     const savedPopularity = await loadPopularityModel(d1).catch(() => null);
-    const popularityMissing = savedPopularity?.v !== POPULARITY_VERSION;
+    // 仮想着順の式(fin。2026-12-07)がまだ無い晩も作り直す
+    const popularityMissing = savedPopularity?.v !== POPULARITY_VERSION || !savedPopularity?.fin;
     // BACKFILL_SIGNALS=true(手動実行の backfill_signals。2026-12-01)は過去のレースの目印を書くため、同じ採点をする
     const backfillSignals = process.env.BACKFILL_SIGNALS === "true";
     const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals;
@@ -282,6 +283,28 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
           console.error(`予想人気: 式を作れなかった ${e.message}`);
         }
         console.log(popularity ? `予想人気: ${popularity.races}レースで式を作った(${((Date.now() - tp) / 1000).toFixed(1)}秒・オッズの目安 ${Object.keys(popularity.odds).length}組)` : `予想人気: 式を作れなかった(${popularityRows.length}レース)`);
+        // 仮想着順・ゴールタイム(2026-12-07。_lib/popularity.js の buildFinishModel)も同じ採点から作り、予想人気の式の fin に入れる。
+        // 結果の表の時計はここで読んだもの(読みは増えない)
+        if (popularity) {
+          const tf = Date.now();
+          try {
+            const { timeTextToSeconds } = await import("../functions/api/_lib/graded-race-search.js");
+            const rowIds = new Set(popularityRows.map((r) => r.id));
+            const timesByRace = new Map();
+            for (const x of results) {
+              if (!rowIds.has(x.race_id) || !x.horse_number) continue;
+              const t = timeTextToSeconds(x.time_text);
+              if (!(t > 0)) continue;
+              if (!timesByRace.has(x.race_id)) timesByRace.set(x.race_id, new Map());
+              timesByRace.get(x.race_id).set(Number(x.horse_number), t);
+            }
+            const fin = buildFinishModel(popularityRows, popularity, { raceOf: (id) => races.get(id) || null, timesOf: (id) => timesByRace.get(id) || null });
+            if (fin) popularity.fin = fin;
+            console.log(fin ? `仮想着順: ${fin.races}レースで式を作った(${((Date.now() - tf) / 1000).toFixed(1)}秒・勝ちタイムの物差し ${Object.keys(fin.base).length}組・着差 ${Object.keys(fin.gap).length}組)` : "仮想着順: 式を作れなかった");
+          } catch (e) {
+            console.error(`仮想着順: 式を作れなかった ${e.message}`);
+          }
+        }
         // 予想人気の検証(2026-12-07。管理画面): 直近90日の結果の出たレースで、予想と実際の人気・確定オッズの差を数える(式が無ければ前の式で)
         let popularityReview = null;
         try {

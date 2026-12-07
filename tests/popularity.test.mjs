@@ -1,7 +1,7 @@
 // 予想人気・予想オッズの目安(2026-12-07)。本体は functions/api/_lib/popularity.js、仕様は docs/design/screens.md「予想人気・予想オッズ」。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, buildPopularityModel, predictPopularity, POPULARITY_VERSION } from "../functions/api/_lib/popularity.js";
+import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, buildPopularityModel, predictPopularity, buildFinishModel, predictFinish, POPULARITY_VERSION } from "../functions/api/_lib/popularity.js";
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -100,4 +100,29 @@ test("予想人気の検証: 分類ごとのずれと、大きくずれた馬の
     for (const r of m.reasons) assert.ok(m.pred > m.pop ? r.c < 0 : r.c > 0); // 予想が低すぎた馬は予想を下げた材料
   }
   assert.equal(analyzePopularity(null, rs), null);
+});
+
+test("仮想着順: 強い馬を上に並べ、1着のタイムは同じ条件の勝ちタイムの平均、2着以下は着順ごとの平均の着差を足す", () => {
+  // 前走の人気どおりに着順が決まるレース(id・馬番つき)。勝ちタイム 72.0 秒、着順が1つ下がるごとに 0.2 秒
+  const rs = races(1200, 3).map((r, i) => ({
+    ...r, id: i + 1,
+    horses: r.horses.map((h, k) => ({ ...h, hn: k + 1, fin: h.pop })),
+  }));
+  const pm = buildPopularityModel(rs);
+  const raceOf = () => ({ track: "中山", course_type: "ダート", distance: 1200, track_condition: "良", race_name: "", class_flags: "" });
+  const timesOf = (id) => new Map(rs[id - 1].horses.map((h) => [h.hn, 72 + 0.2 * (h.fin - 1)]));
+  pm.fin = buildFinishModel(rs, pm, { raceOf, timesOf });
+  assert.ok(pm.fin && pm.fin.base["中山|ダート|1200|良"][0] === 72);
+  const inputs = [3, 1, 6, 2].map((pp) => ({ ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[pp, pp, 8, -1, -1]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: -1 }, tr: null, sr: null }));
+  const out = predictFinish(pm, inputs, { track: "中山", course_type: "ダート", distance: 1200, track_condition: null, race_name: "", class_flags: "" });
+  assert.deepEqual(out.horses.map((h) => h.rank), [3, 1, 4, 2]);
+  assert.ok(Math.abs(out.horses.reduce((t, h) => t + h.win, 0) - 1) < 0.01);
+  assert.ok(out.horses[1].win > out.horses[2].win);
+  assert.equal(out.cond, "良");
+  assert.equal(out.cond_assumed, true);
+  assert.equal(out.horses[1].time, 72); // クラスの差は 0
+  assert.ok(out.horses[2].time > out.horses[0].time && out.horses[0].time > out.horses[3].time && out.horses[3].time > 72);
+  // 物差しの無いコースはタイムだけ出さない。式(fin)が無ければ出さない
+  assert.equal(predictFinish(pm, inputs, { track: "東京", course_type: "芝", distance: 2400 }).horses[0].time, null);
+  assert.equal(predictFinish({ ...pm, fin: undefined }, inputs, raceOf()), null);
 });

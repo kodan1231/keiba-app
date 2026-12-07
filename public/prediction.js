@@ -596,8 +596,9 @@ async function setHorseMark(n, mark) {
 // 仕様は docs/design/screens.md「予想登録画面」の「馬柱表示」。
 const umabashiraEl = document.getElementById("prediction-umabashira");
 const UB_RUNS = 5;
-let predictionView = "card"; // "card"(出馬表)/"umabashira"(馬柱)/"pace"(展開・時計)。レースを切り替えても保つ
+let predictionView = "card"; // "card"(出馬表)/"umabashira"(馬柱)/"pace"(展開・時計)/"finish"(仮想着順。2026-12-07)。レースを切り替えても保つ
 const paceEl = document.getElementById("prediction-pace");
+const finishEl = document.getElementById("prediction-finish");
 
 function setupPredictionViewTabs() {
   document.querySelectorAll(".prediction-view-tab").forEach(tab => {
@@ -611,6 +612,7 @@ function setupPredictionViewTabs() {
       horsesEl.hidden = predictionView !== "card";
       if (umabashiraEl) umabashiraEl.hidden = predictionView !== "umabashira";
       if (paceEl) paceEl.hidden = predictionView !== "pace";
+      if (finishEl) finishEl.hidden = predictionView !== "finish";
       if (resultEl) resultEl.hidden = predictionView !== "result";
       ensureRaceResults();
       ensureHorseBest();
@@ -1411,7 +1413,54 @@ function paceCorrectedSectionHtml(entries) {
     ${none.length ? `<p class="pace-time-none"><span>走なし</span>${none.map(e => `<span class="pace-chip">${paceHorseLabelHtml(e)}</span>`).join("")}</p>` : ""}`;
 }
 
+// ---------- 仮想着順タブ(2026-12-07。docs/design/screens.md「仮想着順」。計算はサーバーの _lib/popularity.js の predictFinish) ----------
+// race-factors の finish({ cond, cond_assumed, horses: [{ rank, win, time }] }。horses と同じ並び)を仮想の着順に並べる。
+// 展開・時計タブと同じきっかけ(renderPace)で描き直す。追加の通信は無い
+function finishTimeText(sec) {
+  if (sec == null) return "—";
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  return m ? `${m}:${s.toFixed(1).padStart(4, "0")}` : s.toFixed(1);
+}
+function renderFinish() {
+  if (!finishEl || !selectedRace) return;
+  const head = `<h3 class="pace-heading">仮想着順</h3>`;
+  const { data: rf, message } = raceFactorsState();
+  if (!rf) { finishEl.innerHTML = `${head}<p class="pace-none">${escapeHtml(message)}</p>`; return; }
+  const fin = rf.finish;
+  if (!fin || !Array.isArray(fin.horses) || fin.horses.length !== rf.horses.length) {
+    finishEl.innerHTML = `${head}<p class="pace-none">まだ出せません(式は夜間の計算で作ります)</p>`;
+    return;
+  }
+  const pops = Array.isArray(rf.popularity) ? rf.popularity : [];
+  const items = rf.horses.map((h, i) => ({ h, f: fin.horses[i], p: pops[i] })).sort((a, b) => a.f.rank - b.f.rank);
+  const winTime = items[0]?.f.time ?? null;
+  const rows = items.map(({ h, f, p }) => {
+    const gap = f.time != null && winTime != null && f.rank > 1 ? `+${(f.time - winTime).toFixed(1)}` : "";
+    return `<tr>
+      <td>${f.rank}</td>
+      <td class="pace-time-horse">${paceHorseLabelHtml(h)}</td>
+      <td><strong>${finishTimeText(f.time)}</strong></td>
+      <td>${gap}</td>
+      <td>${(f.win * 100).toFixed(f.win < 0.1 ? 1 : 0)}%</td>
+      <td class="pace-pred-pop">${predictedPopularityText(p)}</td>
+    </tr>`;
+  }).join("");
+  const cond = fin.cond_assumed ? `馬場 ${escapeHtml(fin.cond)}(未発表のため${escapeHtml(fin.cond)}として計算)` : `馬場 ${escapeHtml(fin.cond)}`;
+  finishEl.innerHTML = `${head}
+    <p class="finish-note">過去のレースの材料(総合推奨馬の点・近走・騎手・人気の付き方など)から作った式で、強いと見た順に並べた目安です。
+      1着のタイムは同じ競馬場・芝ダ・距離・馬場の勝ちタイムの平均にクラスの差を足したもの、2着以下は着順ごとの平均の着差を足したものです。
+      過去のレースで試した当たり方は、仮想1位の1着が約3割・3着内が約6割、1着のタイムの誤差は中央値で約0.9秒です。${cond}</p>
+    <div class="table-wrap">
+      <table class="horse-history-table finish-table">
+        <thead><tr><th>着順</th><th>馬</th><th>タイム</th><th>着差</th><th title="式で見た1着になる見込み">勝つ見込み</th><th title="${escapeAttr(PREDICTED_POPULARITY_NOTE)}">予想人気</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
 function renderPace() {
+  renderFinish();
   if (!paceEl || !selectedRace) return;
   const entries = paceEntries();
   if (!entries.length) {
