@@ -12,7 +12,7 @@ import { confidenceTotals } from "./race-confidence.js";
 import { indexedHorse, pickRecommended, RECOMMEND_MARKS } from "./pace-score.js";
 import { gradedRaceOf } from "./race-classification.js";
 import { horseAliasKeyOf } from "./horse-alias.js";
-import { prevRunsOf, popularityInputOf } from "./popularity.js";
+import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf } from "./popularity.js";
 
 export const PICK_STATS_KEY = "pick_stats";
 export const PICK_STATS_VERSION = 2;
@@ -117,7 +117,8 @@ function recordedPicks(marksJson, runners) {
 // ctx: createFactorContext の戻り値、weightsOf: loadPaceWeightsResolver の戻り値、gradedPastOf: gradedPastResolver の戻り値
 // 戻り値: { v: 2, races, recorded, cells: { "年|競馬場|芝ダ|r or c": [PICK_CELL_LEN 個の数] }, combo_cells: { 同じキー: [PICK_COMBO_CELL_LEN 個の数] } }
 // onRace(省略可。手元の確かめ用): (race, src, 印ごとの馬番) を数えたレースごとに呼ぶ
-export function computePickStats({ races, results, records = new Map(), ctx, scoreSettings, distanceRatios = null, courseHistory = null, weightsOf, gradedMap, gradedPastOf, onProgress = null, onRace = null }) {
+// horseInfo(2026-12-07。省略可): Map(horse_key -> { sire, trainer })(馬情報 horses。予想人気の式の調教師・父)
+export function computePickStats({ races, results, records = new Map(), horseInfo = null, ctx, scoreSettings, distanceRatios = null, courseHistory = null, weightsOf, gradedMap, gradedPastOf, onProgress = null, onRace = null }) {
   // 各馬の全戦績(採点の材料。採点はそのレースより前の走だけを使う)と、レースごとの出走馬
   const runsByHorse = new Map();
   const runnersByRace = new Map();
@@ -161,10 +162,9 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
     // 予想人気の式の材料(2026-12-07。_lib/popularity.js)。全頭の実際の人気があるレースだけ
     let popularity = null;
     if (runnersAll.every((h) => Number(h.win_popularity) > 0)) {
-      const date = String(race.race_date);
       popularity = runners.map((h, i) => ({
         input: popularityInputOf(Object.fromEntries(FACTOR_KEYS.map((f) => [f, rf.factors[f].get(h.key)])), horses[i].axis, horses[i].partner,
-          prevRunsOf(runsByHorse.get(h.key), date, (id) => ctx.fieldSizeByRace.get(id))),
+          popularityHistoryOf(runsByHorse.get(h.key), race, h.jockey, ctx), popularityPedigreeOf(horseInfo?.get(h.key))),
         pop: Number(runnersAll[i].win_popularity),
         fin: Number(runnersAll[i].finish_position) || 0,
       }));
@@ -205,7 +205,7 @@ export function computePickStats({ races, results, records = new Map(), ctx, sco
     }
     if (cur?.popularity) {
       const winner = cur.popularity.findIndex((h) => h.fin === 1);
-      popularityRows.push({ local: isLocalRace(race), n: runnersAll.length, tan: winner >= 0 ? rateOf(pay, "tan", runnersAll[winner].horse_number) : 0, horses: cur.popularity });
+      popularityRows.push({ date: String(race.race_date), local: isLocalRace(race), n: runnersAll.length, tan: winner >= 0 ? rateOf(pay, "tan", runnersAll[winner].horse_number) : 0, horses: cur.popularity });
     }
     const numbers = recPicks || cur?.numbers || null;
     if (!numbers) continue;

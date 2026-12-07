@@ -1,7 +1,7 @@
 // 予想人気・予想オッズの目安(2026-12-07)。本体は functions/api/_lib/popularity.js、仕様は docs/design/screens.md「予想人気・予想オッズ」。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { prevRunsOf, popularityInputOf, buildPopularityModel, predictPopularity, POPULARITY_VERSION } from "../functions/api/_lib/popularity.js";
+import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, buildPopularityModel, predictPopularity, POPULARITY_VERSION } from "../functions/api/_lib/popularity.js";
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -21,28 +21,44 @@ function races(n = 1200, seed = 1) {
     return {
       local: i % 2 === 0, n: size, tan: pop[winner] === 1 ? 250 : pop[winner] * 300,
       horses: prevPops.map((pp, k) => ({
-        input: { ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], prev: [[pp, pp, size]] },
+        input: { ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[pp, pp, size, -1, -1]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: -1 }, tr: null, sr: null },
         pop: pop[k], fin: k === winner ? 1 : 2,
       })),
     };
   });
 }
 
-test("近走は完走・中止だけを新しい順に3走、[人気, 着順, 頭数] で返す", () => {
+test("近走は完走・中止だけを新しい順に3走。時計差・クラス・間隔・替わり・乗り替わりも出す", () => {
+  const run = (id, date, no, status, fin, pop, time, dist, ct, track, jockey) =>
+    ({ race_id: id, race_date: date, race_number: no, status, finish_position: fin, win_popularity: pop, time_text: time, distance: dist, course_type: ct, track, jockey });
   const runs = [
-    { race_id: 1, race_date: "2026-01-01", race_number: 1, status: "finished", finish_position: 5, win_popularity: 4 },
-    { race_id: 2, race_date: "2026-02-01", race_number: 1, status: "scratched", finish_position: null, win_popularity: null },
-    { race_id: 3, race_date: "2026-03-01", race_number: 2, status: "finished", finish_position: 1, win_popularity: 2 },
-    { race_id: 4, race_date: "2026-03-01", race_number: 5, status: "stopped", finish_position: null, win_popularity: 9 },
-    { race_id: 5, race_date: "2026-04-01", race_number: 1, status: "finished", finish_position: 3, win_popularity: 1 }, // 今回より後
+    run(1, "2026-01-01", 1, "finished", 5, 4, "1:13.0", 1200, "ダート", "中山", "B"),
+    run(2, "2026-02-01", 1, "scratched", null, null, null, 1200, "ダート", "中山", "B"),
+    run(3, "2026-03-01", 2, "finished", 1, 2, "1:35.5", 1600, "芝", "東京", "A"),
+    run(4, "2026-03-01", 5, "stopped", null, 9, null, 1400, "芝", "東京", "C"),
+    run(5, "2026-04-01", 1, "finished", 3, 1, "1:12.0", 1200, "ダート", "中山", "A"), // 今回より後
   ];
-  const prev = prevRunsOf(runs, "2026-04-01", (id) => id * 2);
-  assert.deepEqual(prev, [[9, 0, 8], [2, 1, 6], [4, 5, 2]]);
+  const ctx = {
+    fieldSizeByRace: new Map([[1, 2], [3, 6], [4, 8]]),
+    flatById: new Map([[1, { win: 72.0, cls: "maiden" }], [3, { win: 95.0, cls: "1win" }], [4, { win: 82.0, cls: "2win" }]]),
+    keyOf: (n) => n,
+  };
+  const race = { race_date: "2026-04-01", distance: 1200, course_type: "ダート", track: "中山", race_name: "3歳以上1勝クラス", class_flags: "" };
+  const h = popularityHistoryOf(runs, race, "C", ctx);
+  assert.deepEqual(h.prev, [[9, 0, 8, -1, 2], [2, 1, 6, 0.5, 1], [4, 5, 2, 1, 0]]);
+  assert.equal(h.days, 31);
+  assert.equal(h.dd, 200);
+  assert.equal(h.ctc, 1);
+  assert.equal(h.tc, 1);
+  assert.equal(h.sj, 1); // 前走(中止)と同じ騎手
+  assert.equal(h.cls, 1); // 1勝クラス
+  assert.equal(popularityHistoryOf([], race, "C", ctx).sj, -1);
+  assert.deepEqual(popularityPedigreeOf({ sire: "ディープ インパクト", trainer: null }), { tr: null, sr: "ディープインパクト" });
 });
 
 test("材料: データの無い要素は null、騎手の格・腕は parts", () => {
   const factors = { pace: { score: 60 }, jockey: { score: 55, parts: [70, 40] }, time: { score: 50, missing: true } };
-  const x = popularityInputOf(factors, 52.34, 48.06, [[1, 1, 10]]);
+  const x = popularityInputOf(factors, 52.34, 48.06, { prev: [[1, 1, 10, 0, 1]] });
   assert.equal(x.ax, 52.3);
   assert.equal(x.f[0], 60);
   assert.equal(x.f[3], null); // time
@@ -54,7 +70,7 @@ test("前走の人気が良い馬を上の人気に予想し、オッズの目�
   assert.equal(model.v, POPULARITY_VERSION);
   const test = races(1, 99)[0];
   const p = predictPopularity(model, test.horses.map((h) => h.input), { local: test.local });
-  const prevPop = test.horses.map((h) => h.input.prev[0][0]);
+  const prevPop = test.horses.map((h) => h.input.hist.prev[0][0]);
   const best = prevPop.indexOf(Math.min(...prevPop));
   const worst = prevPop.indexOf(Math.max(...prevPop));
   assert.ok(p[best].rank < p[worst].rank);

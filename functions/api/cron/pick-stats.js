@@ -44,17 +44,19 @@ export async function onRequestPost(context) {
     const okG = conf.groups && typeof conf.groups === "object" && Object.values(conf.groups).every((g) => g && Number.isFinite(g.lo) && Number.isFinite(g.hi) && g.rates && typeof g.rates === "object");
     if (conf.v !== RACE_CONFIDENCE_VERSION || !okW || !okG || JSON.stringify(conf).length > 20000) return jsonError("confidence の形が不正です", 400);
   }
-  // 予想人気の式(省略可)。形だけ確かめる(1行数KB)
+  // 予想人気の式(省略可)。形だけ確かめる(版2〈2026-12-07〉は調教師・父の平均 enc を含み1行十数KB。上限 200KB)
   const pop = data.popularity;
+  const isMap = (o) => o && typeof o === "object" && !Array.isArray(o);
   if (pop != null) {
     const okW = Array.isArray(pop.w) && pop.w.length > 0 && pop.w.every(Number.isFinite);
-    const okOdds = pop.odds && typeof pop.odds === "object" && !Array.isArray(pop.odds) && Object.values(pop.odds).every((v) => Number.isFinite(v) && v > 0);
-    if (pop.v !== POPULARITY_VERSION || !okW || !okOdds || JSON.stringify(pop).length > 20000) return jsonError("popularity の形が不正です", 400);
+    const okOdds = isMap(pop.odds) && Object.values(pop.odds).every((v) => Number.isFinite(v) && v > 0);
+    const okEnc = pop.enc == null || (isMap(pop.enc) && ["tr", "sr"].every((k) => pop.enc[k] == null || (isMap(pop.enc[k]) && Object.values(pop.enc[k]).every(Number.isFinite))));
+    if (pop.v !== POPULARITY_VERSION || !okW || !okOdds || !okEnc || JSON.stringify(pop).length > 200000) return jsonError("popularity の形が不正です", 400);
   }
   try {
     const saved = await savePickStats(context.env.DB, { marker: data.marker ?? null, stats });
     if (conf != null) await saveRaceConfidence(context.env.DB, { v: conf.v, w: conf.w, groups: conf.groups });
-    if (pop != null) await savePopularityModel(context.env.DB, { v: pop.v, w: pop.w, odds: pop.odds, races: Number(pop.races) || 0 });
+    if (pop != null) await savePopularityModel(context.env.DB, { v: pop.v, w: pop.w, odds: pop.odds, enc: pop.enc || null, races: Number(pop.races) || 0 });
     return Response.json({ ok: true, ...saved, confidence: conf != null, popularity: pop != null });
   } catch (e) {
     console.error("pick stats save failed", e);

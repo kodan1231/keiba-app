@@ -436,7 +436,8 @@ export function createFactorContext(lineups, raceTimes, aliasMap) {
     fieldSizeByRace.set(Number(r.id), r.size);
     // win・cond(2026-11-07): 勝ちタイム(秒)と馬場。補正タイムの物差し用
     const win = Number(r.win_time) > 0 ? Number(r.win_time) : null;
-    flatById.set(Number(r.id), { race_date: String(r.race_date), flat: r.flat, track: r.track, course_type: r.course_type, distance: Number(r.distance), win, cond: r.track_condition });
+    // cls(2026-12-07): クラス(raceClassOf。予想人気の昇級・降級の材料。_lib/popularity.js)
+    flatById.set(Number(r.id), { race_date: String(r.race_date), flat: r.flat, track: r.track, course_type: r.course_type, distance: Number(r.distance), win, cond: r.track_condition, cls: r.race_class ?? null });
     const g = `${r.track}|${r.course_type}`;
     if (!byTrackCt.has(g)) byTrackCt.set(g, []);
     byTrackCt.get(g).push({ race_date: String(r.race_date), distance: Number(r.distance), flat: r.flat, jk: keysOfDict(r.dict), week: weekBandOf(r.track, String(r.race_date)), win, cond: r.track_condition, jra: JRA_TRACKS.includes(String(r.track || "").trim()) });

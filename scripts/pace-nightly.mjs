@@ -253,14 +253,16 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
         const { getDistanceRatios } = await import("../functions/api/_lib/distance-ratios.js");
         const { loadGradedRaceMap } = await import("../functions/api/_lib/race-classification.js");
         const { toCourseHistory } = await import("../functions/api/_lib/course-history.js");
-        const [records, lineups, raceTimes, aliasMap, scoreSettings, distanceRatios, gradedMap, weightsOf, masters, courseHistory] = await Promise.all([
+        const [records, lineups, raceTimes, aliasMap, scoreSettings, distanceRatios, gradedMap, weightsOf, masters, courseHistory, horseRows] = await Promise.all([
           loadPickRecords(d1),
           getRaceLineups(d1), getRaceTimes(d1), loadJockeyAliasMap(d1), settingsOf(d1, { fresh: true }), getDistanceRatios(d1), loadGradedRaceMap(d1),
           ps.loadPaceWeightsResolver(d1), d1.prepare("SELECT id, name, name_key FROM graded_races").all().then((r) => r.results || []),
           history ? toCourseHistory(history) : getCourseHistory(d1, { fresh: true }).catch(() => null),
+          // 予想人気の式の調教師・父(2026-12-07。馬情報 horses の全件。約7千行)
+          readAll("SELECT id, horse_key, sire, trainer FROM horses", 5000).catch(() => []),
         ]);
         const stats = computePickStats({
-          races, results, records, ctx: createFactorContext(lineups, raceTimes, aliasMap), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
+          races, results, records, horseInfo: new Map(horseRows.map((h) => [h.horse_key, h])), ctx: createFactorContext(lineups, raceTimes, aliasMap), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
           gradedPastOf: ps.gradedPastResolver([...races.values()], masters),
         });
         // 自信度の式(2026-12-01)も同じ採点から作り、一緒に送る(_lib/race-confidence.js)。作れなければ送らない(前の式のまま)
