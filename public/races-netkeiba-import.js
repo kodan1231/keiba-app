@@ -126,13 +126,22 @@ function nkHandlePage(data) {
   } else {
     // 結果ページからまとめて(2026-12-07): ページの中に他のレースがあれば、このレースだけか、まとめてかを選ぶ。
     // まとめてなら一覧から来たときと同じ選ぶ画面へ(netkeiba のタブが読みに行く。貼り付けで来たときは opener が無いのでこのレースだけ)
-    const ids = Array.isArray(data.race_ids) ? data.race_ids.filter((id) => /^\d{12}$/.test(String(id))) : [];
+    let ids = Array.isArray(data.race_ids) ? data.race_ids.filter((id) => /^\d{12}$/.test(String(id))) : [];
+    // 中央(2026-12-07 実機で修正): ページの中の全リンクだと、競馬場の切り替え(他の場は 1R だけ)と、ページの他の場所にある
+    // 別の日のレースへのリンクが混ざる。競馬場・R の切り替えは href が "?race_id=…" の相対リンクなので、それだけを使い、
+    // 開催(race_id の先頭10桁)ごとに 1〜12R をそろえる。どれも同じ日なので開催日はこのページの日付
+    let groupDates = null;
+    if (new URL(data.url).hostname === "race.netkeiba.com") {
+      const prefixes = new Set([...doc.querySelectorAll('a[href^="?race_id="]')]
+        .map((a) => (a.getAttribute("href").match(/^\?race_id=(\d{10})\d{2}$/) || [])[1]).filter(Boolean));
+      if (prefixes.size) {
+        ids = [...prefixes].flatMap((p) => Array.from({ length: 12 }, (_, i) => `${p}${String(i + 1).padStart(2, "0")}`));
+        groupDates = new Map([...prefixes].map((p) => [p, meta.race_date]));
+      }
+    }
     if (ids.length > 1 && window.opener
-      && confirm(`このページには${ids.length}レースへのリンクがあります。\nOK: まとめて取り込む(レースを選ぶ画面へ)\nキャンセル: このレースだけ取り込む`)) {
-      let current = null;
-      try { current = new URL(data.url).searchParams.get("race_id"); } catch { /* 無視 */ }
-      // 中央は race_id に日付が無い。このレースと同じ開催(年・競馬場・回・日目)だけ、ページの日付が分かる
-      nkHandleNarList({ url: data.url, race_ids: ids }, current ? new Map([[String(current).slice(0, 10), meta.race_date]]) : null);
+      && confirm(`この日の${groupDates ? `${groupDates.size}場・` : ""}${ids.length}レースをまとめて取り込めます。\nOK: まとめて取り込む(レースを選ぶ画面へ)\nキャンセル: このレースだけ取り込む`)) {
+      nkHandleNarList({ url: data.url, race_ids: ids }, groupDates);
       return;
     }
     const record = nkParseResult(doc);
