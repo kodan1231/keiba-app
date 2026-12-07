@@ -579,3 +579,8 @@ INSERT INTO schema_migrations (name) VALUES ('course_notes');
 CREATE INDEX IF NOT EXISTS idx_prediction_notes_user_key_any ON prediction_notes(user_id) WHERE is_key_race > 0;
 DROP INDEX IF EXISTS idx_prediction_notes_user_key;
 INSERT INTO schema_migrations (name) VALUES ('key_race_types');
+
+-- @STEP: race_results_win_odds
+-- 確定単勝オッズ(2026-12-07。予想人気の検証用。netkeiba の結果の取り込みで入る。列を足すだけで既存の行は書き換えない)
+ALTER TABLE race_results ADD COLUMN win_odds REAL;
+INSERT INTO schema_migrations (name) VALUES ('race_results_win_odds');

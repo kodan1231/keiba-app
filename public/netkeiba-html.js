@@ -224,6 +224,14 @@ function nkParseCornerPositions(doc) {
 
 // 結果・払戻ページ → 結果取込API(POST /api/races/results-import)へ送る1レース分のレコード
 // (public/jra-result-html.js の jraResultHtmlParseRaceUnit と同じ形)。読み取れなければ null。
+// 確定単勝オッズのセル("2.4" "1,234.5")→ 数。読めなければ null(2026-12-07)
+function nkOddsOf(td) {
+  const t = nkText(td).normalize("NFKC").replace(/,/g, "");
+  if (!/^\d+(\.\d+)?$/.test(t)) return null;
+  const n = Number(t);
+  return n >= 1 ? n : null;
+}
+
 function nkParseResult(doc) {
   const meta = nkParseRaceMeta(doc);
   if (!meta) return null;
@@ -236,7 +244,7 @@ function nkParseResult(doc) {
     rank: col(/^着順$/), waku: col(/^枠$/), num: col(/^馬番$/), name: col(/^馬名$/), sexAge: col(/^性齢$/),
     weight: col(/^斤量$/), jockey: col(/^騎手$/), time: col(/^タイム$/), margin: col(/^着差$/),
     pop: col(/^人気$/), last3f: col(/^後3F$/), corner: col(/^コーナー通過順$/), trainer: col(/^(厩舎|調教師)$/),
-    body: col(/^馬体重/),
+    body: col(/^馬体重/), odds: col(/^単勝(オッズ)?$/), // odds: 確定単勝オッズ(2026-12-07)
   };
   const cell = (tds, i) => (i >= 0 ? tds[i] : null);
 
@@ -288,6 +296,7 @@ function nkParseResult(doc) {
       body_weight_change: bodyM ? bodyM[2] || null : null,
       trainer,
       win_popularity: /^\d+$/.test(popText) ? Number(popText) : null,
+      win_odds: nkOddsOf(cell(tds, C.odds)),
     });
     if (Number.isInteger(finishPosition)) finishSparse[finishPosition - 1] = horseNumber;
   });
@@ -399,6 +408,7 @@ function nkParseDbResult(doc) {
     rank: col(/^着順$/), waku: col(/^枠番$/), num: col(/^馬番$/), name: col(/^馬名$/), sexAge: col(/^性齢$/),
     weight: col(/^斤量$/), jockey: col(/^騎手$/), time: col(/^タイム$/), margin: col(/^着差$/), corner: col(/^通過$/),
     last3f: col(/^上り$/), pop: col(/^人気$/), body: col(/^馬体重/), trainer: col(/^調教師$/),
+    odds: col(/^単勝(オッズ)?$/), // 確定単勝オッズ(2026-12-07)
   };
   const cell = (tds, i) => (i >= 0 ? tds[i] : null);
   const entries = [];
@@ -449,6 +459,7 @@ function nkParseDbResult(doc) {
       body_weight_change: bodyM ? bodyM[2] || null : null,
       trainer,
       win_popularity: /^\d+$/.test(popText) ? Number(popText) : null,
+      win_odds: nkOddsOf(cell(tds, C.odds)),
     });
     if (Number.isInteger(finishPosition) && finishSparse[finishPosition - 1] === undefined) finishSparse[finishPosition - 1] = horseNumber;
   });

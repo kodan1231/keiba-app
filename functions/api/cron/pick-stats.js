@@ -1,6 +1,6 @@
 import { readJsonBody, jsonError } from "../_shared.js";
 import { saveRaceConfidence, RACE_CONFIDENCE_VERSION } from "../_lib/race-confidence.js";
-import { savePopularityModel, POPULARITY_VERSION } from "../_lib/popularity.js";
+import { savePopularityModel, POPULARITY_VERSION, savePopularityReview, POPULARITY_REVIEW_VERSION } from "../_lib/popularity.js";
 import { savePickStats, PICK_STATS_COURSE_TYPES, PICK_STATS_SOURCES, PICK_STATS_VERSION, PICK_CELL_LEN, PICK_COMBO_CELL_LEN } from "../_lib/pick-stats.js";
 
 // 夜間の計算(scripts/pace-nightly.mjs の 2a)が Node で数えた、推奨馬の印ごとの単勝・複勝の的中と払戻を保存する(2026-11-10)。
@@ -8,7 +8,8 @@ import { savePickStats, PICK_STATS_COURSE_TYPES, PICK_STATS_SOURCES, PICK_STATS_
 //   { marker: 結果の最大 id, stats: { v: 2, races, recorded, cells: { "年|競馬場|芝ダ|r or c": [数21個] },
 //     combo_cells: { 同じキー: [数16個] }(2026-12-01〜。印の組み合わせ〈馬連・ワイド・3連複・3連単マルチ〉) },
 //     confidence: 自信度の式(2026-12-01〜。_lib/race-confidence.js の buildRaceConfidence。省略可。app_settings の別の1行 race_confidence へ),
-//     popularity: 予想人気の式(2026-12-07〜。_lib/popularity.js の buildPopularityModel。省略可。app_settings の別の1行 popularity_model へ) } → { ok, computed_at }
+//     popularity: 予想人気の式(2026-12-07〜。_lib/popularity.js の buildPopularityModel。省略可。app_settings の別の1行 popularity_model へ),
+//     popularity_review: 予想人気の検証(2026-12-07〜。analyzePopularity。省略可。app_settings の別の1行 popularity_review へ。約50KB) } → { ok, computed_at }
 // 仕様は docs/design/data-search.md「推奨馬比較タブ」。_lib/pick-stats.js 参照。
 // D1: 書き込みは app_settings の1行。読み取りは無し(1晩1回)
 const MAX_BYTES = 1_500_000; // D1 の1行の上限(200万バイト)より小さく
@@ -53,11 +54,17 @@ export async function onRequestPost(context) {
     const okEnc = pop.enc == null || (isMap(pop.enc) && ["tr", "sr"].every((k) => pop.enc[k] == null || (isMap(pop.enc[k]) && Object.values(pop.enc[k]).every(Number.isFinite))));
     if (pop.v !== POPULARITY_VERSION || !okW || !okOdds || !okEnc || JSON.stringify(pop).length > 200000) return jsonError("popularity の形が不正です", 400);
   }
+  // 予想人気の検証(省略可)。形と大きさだけ確かめる
+  const review = data.popularity_review;
+  if (review != null && (review.v !== POPULARITY_REVIEW_VERSION || !Array.isArray(review.groups) || !Array.isArray(review.misses) || JSON.stringify(review).length > 500000)) {
+    return jsonError("popularity_review の形が不正です", 400);
+  }
   try {
     const saved = await savePickStats(context.env.DB, { marker: data.marker ?? null, stats });
     if (conf != null) await saveRaceConfidence(context.env.DB, { v: conf.v, w: conf.w, groups: conf.groups });
     if (pop != null) await savePopularityModel(context.env.DB, { v: pop.v, w: pop.w, odds: pop.odds, enc: pop.enc || null, races: Number(pop.races) || 0 });
-    return Response.json({ ok: true, ...saved, confidence: conf != null, popularity: pop != null });
+    if (review != null) await savePopularityReview(context.env.DB, review);
+    return Response.json({ ok: true, ...saved, confidence: conf != null, popularity: pop != null, popularity_review: review != null });
   } catch (e) {
     console.error("pick stats save failed", e);
     return jsonError(String(e?.message || e), 500);

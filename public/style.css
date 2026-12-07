@@ -3663,3 +3663,8 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .graded-coverage-cell.is-excluded { color: var(--muted, #999); }
 .graded-coverage-cell.is-toggle { cursor: pointer; }
 .graded-coverage-cell.is-toggle:hover { outline: 1px dashed currentColor; outline-offset: -3px; }
+
+/* 管理画面「予想人気の検証」(2026-12-07) */
+.popularity-review-table { font-size: 12px; }
+.popularity-review-table td { vertical-align: top; }
+.popularity-review-table td:last-child { min-width: 16em; white-space: normal; }

@@ -84,3 +84,20 @@ test("式が無い・形が古い・レースが少ないときは出さない",
   assert.equal(predictPopularity({ v: POPULARITY_VERSION - 1, w: [] }, [{}, {}]), null);
   assert.equal(buildPopularityModel(races(10)), null);
 });
+
+test("予想人気の検証: 分類ごとのずれと、大きくずれた馬の理由を出す", async () => {
+  const { analyzePopularity, POPULARITY_REVIEW_VERSION } = await import("../functions/api/_lib/popularity.js");
+  const rs = races().map((r, i) => ({ ...r, id: i + 1, date: `2026-${String(1 + (i % 12)).padStart(2, "0")}-01`, track: "中山", no: 1, race_name: "テスト",
+    horses: r.horses.map((h, k) => ({ ...h, hn: k + 1, name: `馬${k + 1}`, odds: h.pop * 2 })) }));
+  const model = buildPopularityModel(rs);
+  const rv = analyzePopularity(model, rs, { days: 400 });
+  assert.equal(rv.v, POPULARITY_REVIEW_VERSION);
+  const all = rv.groups.find((g) => g.key === "all");
+  assert.equal(all.n, rv.horses);
+  assert.ok(all.mae >= 0 && all.odds_n === rv.horses);
+  for (const m of rv.misses) {
+    assert.ok(Math.abs(m.pred - m.pop) >= 4);
+    for (const r of m.reasons) assert.ok(m.pred > m.pop ? r.c < 0 : r.c > 0); // 予想が低すぎた馬は予想を下げた材料
+  }
+  assert.equal(analyzePopularity(null, rs), null);
+});

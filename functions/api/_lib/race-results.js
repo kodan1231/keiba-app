@@ -22,7 +22,8 @@ import { runBatchInChunks } from "./http.js";
 // スマホ版の JRA公式の結果ページには通過順の列が無く、PC版で取り込んだレースをスマホで取り込み直すと通過順(脚質の元)が
 // 空で上書きされていた。着順(finish_position)・状態(status)だけは、いつも取り込んだ値にする(取消・中止等で null になるのが正しいため)。
 // 枠番(waku_number)・出来事メモ(incident_note)は呼び出し側で今の値を引き継いだ値を渡す(以前から)。
-const UPSERT_KEEP_COLUMNS = ["waku_number","horse_name","sex_age","weight_carried","jockey","time_text","margin","corner_positions","final_furlong_time","body_weight","body_weight_change","win_popularity","incident_note","horse_key"];
+// win_odds(2026-12-07): 確定単勝オッズ(netkeiba の結果だけ。JRA公式の取り込みは null なので今の値を残す)
+const UPSERT_KEEP_COLUMNS = ["waku_number","horse_name","sex_age","weight_carried","jockey","time_text","margin","corner_positions","final_furlong_time","body_weight","body_weight_change","win_popularity","win_odds","incident_note","horse_key"];
 const UPSERT_SET = [
   ...UPSERT_KEEP_COLUMNS.map((c) => `${c}=COALESCE(excluded.${c}, race_results.${c})`),
   "status=excluded.status",
@@ -39,6 +40,12 @@ const UPSERT_ONLY_IF_CHANGED = `WHERE ${[
   "race_results.status IS NOT excluded.status",
   "race_results.finish_position IS NOT excluded.finish_position",
 ].join(" OR ")}`;
+
+// 確定単勝オッズ(2026-12-07)。1.0〜9999.9 の数だけ。それ以外は null(今の値を残す)
+function winOddsOf(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 1 && n < 10000 ? Math.round(n * 10) / 10 : null;
+}
 
 export async function upsertRaceResults(db, raceId, records) {
   if (!db || !raceId || !Array.isArray(records) || records.length === 0) return { updated: 0 };
@@ -84,8 +91,8 @@ export async function upsertRaceResults(db, raceId, records) {
       `INSERT INTO race_results
         (race_id, horse_number, waku_number, horse_name, sex_age, weight_carried, jockey,
          status, finish_position, time_text, margin, corner_positions, final_furlong_time,
-         body_weight, body_weight_change, win_popularity, incident_note, horse_key, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         body_weight, body_weight_change, win_popularity, win_odds, incident_note, horse_key, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(race_id, horse_number) DO UPDATE SET
          ${UPSERT_SET}
        ${UPSERT_ONLY_IF_CHANGED}`
@@ -106,6 +113,7 @@ export async function upsertRaceResults(db, raceId, records) {
       r.body_weight ?? null,
       r.body_weight_change || null,
       r.win_popularity ?? null,
+      winOddsOf(r.win_odds),
       incidentToSave,
       (r.horse_name ? horseAliasKeyOf(r.horse_name) : null),
       now,
@@ -157,8 +165,8 @@ export async function upsertRaceResultsBulk(db, raceRecordsList) {
             `INSERT INTO race_results
               (race_id, horse_number, waku_number, horse_name, sex_age, weight_carried, jockey,
                status, finish_position, time_text, margin, corner_positions, final_furlong_time,
-               body_weight, body_weight_change, win_popularity, incident_note, horse_key, created_at, updated_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               body_weight, body_weight_change, win_popularity, win_odds, incident_note, horse_key, created_at, updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
              ON CONFLICT(race_id, horse_number) DO UPDATE SET
          ${UPSERT_SET}
              ${UPSERT_ONLY_IF_CHANGED}`
@@ -180,6 +188,7 @@ export async function upsertRaceResultsBulk(db, raceRecordsList) {
             r.body_weight ?? null,
             r.body_weight_change || null,
             r.win_popularity ?? null,
+            winOddsOf(r.win_odds),
             incidentToSave,
             (r.horse_name ? horseAliasKeyOf(r.horse_name) : null),
             now,

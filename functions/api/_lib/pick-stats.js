@@ -167,6 +167,8 @@ export function computePickStats({ races, results, records = new Map(), horseInf
           popularityHistoryOf(runsByHorse.get(h.key), race, h.jockey, ctx), popularityPedigreeOf(horseInfo?.get(h.key))),
         pop: Number(runnersAll[i].win_popularity),
         fin: Number(runnersAll[i].finish_position) || 0,
+        // 予想人気の検証用(2026-12-07): 馬番・馬名・確定単勝オッズ(netkeiba の取り込みだけ。無ければ null)
+        hn: runnersAll[i].horse_number, name: runnersAll[i].horse_name || "", odds: Number(runnersAll[i].win_odds) > 0 ? Number(runnersAll[i].win_odds) : null,
       }));
     }
     // totals(2026-12-01): 自信度の式の材料(合計の1〜3位。_lib/race-confidence.js)
@@ -205,7 +207,7 @@ export function computePickStats({ races, results, records = new Map(), horseInf
     }
     if (cur?.popularity) {
       const winner = cur.popularity.findIndex((h) => h.fin === 1);
-      popularityRows.push({ date: String(race.race_date), local: isLocalRace(race), n: runnersAll.length, tan: winner >= 0 ? rateOf(pay, "tan", runnersAll[winner].horse_number) : 0, horses: cur.popularity });
+      popularityRows.push({ id: Number(race.id), date: String(race.race_date), track: String(race.track || "").trim(), no: race.race_number, race_name: race.race_name || "", local: isLocalRace(race), n: runnersAll.length, tan: winner >= 0 ? rateOf(pay, "tan", runnersAll[winner].horse_number) : 0, horses: cur.popularity });
     }
     const numbers = recPicks || cur?.numbers || null;
     if (!numbers) continue;

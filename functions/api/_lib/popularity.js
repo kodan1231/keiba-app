@@ -267,3 +267,180 @@ export async function loadPopularityModel(db) {
     try { return JSON.parse(row.value); } catch { return null; }
   });
 }
+
+// ---- 予想人気の検証(2026-12-07 ユーザー要望・仕様確認済み。docs/design/screens.md「予想人気の検証」。管理画面だけ) ----
+// 結果の出たレースで、予想人気(今の式で、そのレースより前のデータから予想し直したもの)と実際の人気・確定単勝オッズの差を、
+// 夜間の計算が数えて app_settings の1行(key = popularity_review)に保存する。管理画面が読むだけ。
+// 理由は「式の材料の範囲」で出す: 馬ごとの点を材料の組ごとに分け(重み×〈その馬の値−レースの平均〉)、予想を下げた(上げた)組の上位。
+// 材料で説明できない分(調教・新聞の印・当日の気配など)は画面で「材料外」とまとめる。
+export const POPULARITY_REVIEW_KEY = "popularity_review";
+export const POPULARITY_REVIEW_VERSION = 1;
+const REVIEW_DAYS = 90;
+const REVIEW_MAX_MISSES = 150;
+const REVIEW_MIN_GAP = 4; // 一覧に出す、予想と実際の人気の差の下限
+
+// popularityFeatures の並びの組(数を変えたらここも直す)
+const FEATURE_GROUPS = [
+  ["index", "指数(軸・相手)", 2],
+  ["factors", "推奨の各要素", 16],
+  ["jockey", "騎手の格・腕", 3],
+  ["prev", "近走の人気・着順", 11],
+  ["timediff", "近走の勝ち馬との時計差", 4],
+  ["class", "昇級・降級", 3],
+  ["interval", "前走からの間隔", 3],
+  ["change", "距離・芝ダ・競馬場の替わり", 3],
+  ["rider", "乗り替わり", 2],
+  ["pedigree", "調教師・父", 6],
+];
+
+// その組のその馬の値の説明
+function reviewFactText(key, h) {
+  const hist = h.hist || {};
+  const [p1, p2] = hist.prev || [];
+  const pr = (x, label) => (x ? `${label}${x[0] > 0 ? `${x[0]}人` : ""}${x[1] > 0 ? `${x[1]}着` : "中止"}` : "");
+  switch (key) {
+    case "index": return `軸${Math.round(h.ax)}・相手${Math.round(h.pa)}`;
+    case "jockey": return h.jk ? `格${Math.round(h.jk[0])}・腕${Math.round(h.jk[1])}` : "騎手のデータ無し";
+    case "prev": return p1 ? [pr(p1, "前走"), pr(p2, "2走前")].filter(Boolean).join("・") : "前走無し";
+    case "timediff": return p1 && p1[3] >= 0 ? `前走${p1[3].toFixed(1)}秒差` : "前走の時計差不明";
+    case "class": {
+      if (!(hist.cls >= 0 && p1 && p1[4] >= 0)) return "クラス不明";
+      const d = hist.cls - p1[4];
+      return d > 0 ? "昇級" : d < 0 ? "降級" : "同クラス";
+    }
+    case "interval": return hist.days >= 0 ? `${hist.days}日ぶり` : "前走無し";
+    case "change": {
+      const c = [hist.dd ? `距離${hist.dd}m差` : "", hist.ctc ? "芝ダ替わり" : "", hist.tc ? "競馬場替わり" : ""].filter(Boolean);
+      return c.length ? c.join("・") : "替わり無し";
+    }
+    case "rider": return hist.sj === 0 ? "乗り替わり" : hist.sj === 1 ? "継続騎乗" : "前走無し";
+    case "pedigree": return [h.tr ? "調教師の記録あり" : "", h.sr ? "父の記録あり" : ""].filter(Boolean).join("・") || "調教師・父の記録無し";
+    default: return "";
+  }
+}
+
+// 傾向の分類(馬ごと)。x: { h: 材料, pred: 予想人気, local }
+const REVIEW_CATEGORIES = [
+  ["all", "全体", () => true],
+  ["jra", "中央", (x) => !x.local],
+  ["nar", "地方", (x) => x.local],
+  ["prev_none", "前走無し", (x) => !x.h.hist?.prev?.[0]],
+  ["prev_1", "前走1番人気", (x) => x.h.hist?.prev?.[0]?.[0] === 1],
+  ["prev_2_3", "前走2〜3番人気", (x) => { const p = x.h.hist?.prev?.[0]?.[0]; return p >= 2 && p <= 3; }],
+  ["prev_4_6", "前走4〜6番人気", (x) => { const p = x.h.hist?.prev?.[0]?.[0]; return p >= 4 && p <= 6; }],
+  ["prev_7", "前走7番人気以下", (x) => x.h.hist?.prev?.[0]?.[0] >= 7],
+  ["pred_1_3", "予想1〜3番人気", (x) => x.pred <= 3],
+  ["pred_4_6", "予想4〜6番人気", (x) => x.pred >= 4 && x.pred <= 6],
+  ["pred_7", "予想7番人気以下", (x) => x.pred >= 7],
+  ["rider_change", "乗り替わり", (x) => x.h.hist?.sj === 0],
+  ["rider_same", "継続騎乗", (x) => x.h.hist?.sj === 1],
+  ["layoff", "休み明け(180日以上)", (x) => x.h.hist?.days >= 180],
+  ["short", "間隔2週以内", (x) => x.h.hist?.days >= 0 && x.h.hist.days <= 14],
+  ["class_up", "昇級", (x) => x.h.hist?.cls >= 0 && x.h.hist.prev?.[0]?.[4] >= 0 && x.h.hist.cls > x.h.hist.prev[0][4]],
+  ["class_down", "降級", (x) => x.h.hist?.cls >= 0 && x.h.hist.prev?.[0]?.[4] >= 0 && x.h.hist.cls < x.h.hist.prev[0][4]],
+  ["class_unknown", "クラス不明(地方など)", (x) => x.h.hist?.prev?.[0] && !(x.h.hist.cls >= 0 && x.h.hist.prev[0][4] >= 0)],
+  ["ct_change", "芝ダ替わり", (x) => x.h.hist?.ctc === 1],
+  ["dist_change", "距離400m以上の替わり", (x) => x.h.hist?.dd >= 400],
+  ["track_change", "競馬場替わり", (x) => x.h.hist?.tc === 1],
+  ["beat_pop", "前走 人気より4つ以上上の着順", (x) => { const p = x.h.hist?.prev?.[0]; return p && p[0] > 0 && p[1] > 0 && p[0] - p[1] >= 4; }],
+  ["under_pop", "前走 人気より4つ以上下の着順", (x) => { const p = x.h.hist?.prev?.[0]; return p && p[0] > 0 && p[1] > 0 && p[1] - p[0] >= 4; }],
+  ["ped_known", "調教師・父の記録あり", (x) => Boolean(x.h.tr || x.h.sr)],
+];
+
+// model: 予想人気の式、rows: 夜間の計算の popularity_rows(buildPopularityModel と同じ形 + id・date・track・no・race_name、馬ごとに hn・name・odds)
+// → 保存する形 { v, from, to, races, horses, summary, groups: [{ key, label, n, mae, bias, odds_n, odds_ratio, odds_within }], misses: [...] } | null
+export function analyzePopularity(model, rows, { days = REVIEW_DAYS } = {}) {
+  if (!model || model.v !== POPULARITY_VERSION || !Array.isArray(model.w)) return null;
+  const usable = (rows || []).filter((r) => r && r.date && r.horses?.length >= 5 && r.horses.every((h) => h.pop > 0));
+  if (!usable.length) return null;
+  const to = usable.reduce((m, r) => (r.date > m ? r.date : m), "");
+  const from = new Date(Date.parse(`${to}T00:00:00Z`) - days * 86400000).toISOString().slice(0, 10);
+  const recent = usable.filter((r) => r.date >= from);
+  const total = FEATURE_GROUPS.reduce((t, g) => t + g[2], 0);
+  const acc = new Map(REVIEW_CATEGORIES.map(([key]) => [key, { n: 0, abs: 0, bias: 0, oddsLog: [], within: 0 }]));
+  const summary = { races: 0, top1: 0, top1in3: 0, odds_races: 0 };
+  const misses = [];
+  for (const r of recent) {
+    const X = r.horses.map((h) => popularityFeatures(h.input, model.enc));
+    if (X[0].length !== total) return null; // 並びと組が合わない(直し忘れ)
+    const s = X.map((x) => x.reduce((t, v, i) => t + v * (model.w[i] || 0), 0));
+    const order = s.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[1]);
+    const pred = new Array(s.length);
+    order.forEach((i, k) => (pred[i] = k + 1));
+    const mean = X[0].map((_, j) => X.reduce((t, x) => t + x[j], 0) / X.length);
+    summary.races++;
+    if (r.horses[order[0]].pop === 1) summary.top1++;
+    if (r.horses[order[0]].pop <= 3) summary.top1in3++;
+    if (r.horses.some((h) => h.odds)) summary.odds_races++;
+    r.horses.forEach((h, i) => {
+      const predOdds = oddsOf(model, r.local, r.horses.length, pred[i]);
+      const x = { h: h.input, pred: pred[i], local: r.local };
+      const gap = pred[i] - h.pop; // 正 = 実際の方が人気になった(予想が低すぎた)
+      for (const [key, , test] of REVIEW_CATEGORIES) {
+        if (!test(x)) continue;
+        const a = acc.get(key);
+        a.n++;
+        a.abs += Math.abs(gap);
+        a.bias += gap;
+        if (h.odds && predOdds) {
+          const q = predOdds / h.odds;
+          a.oddsLog.push(Math.log(q));
+          if (q >= 0.5 && q <= 2) a.within++;
+        }
+      }
+      if (Math.abs(gap) < REVIEW_MIN_GAP) return;
+      // 組ごとの寄与(正 = 予想を上げた)
+      let j = 0;
+      const contrib = FEATURE_GROUPS.map(([key, label, cnt]) => {
+        let c = 0;
+        for (let k = 0; k < cnt; k++, j++) c += (model.w[j] || 0) * (X[i][j] - mean[j]);
+        return { key, label, c };
+      });
+      // 予想が低すぎた馬は予想を下げた組、高すぎた馬は上げた組
+      const reasons = contrib
+        .filter((g) => (gap > 0 ? g.c < -0.1 : g.c > 0.1))
+        .sort((a, b) => (gap > 0 ? a.c - b.c : b.c - a.c))
+        .slice(0, 3)
+        .map((g) => ({ label: g.label, c: Math.round(g.c * 100) / 100, fact: reviewFactText(g.key, h.input) }));
+      misses.push({
+        race_id: r.id ?? null, date: r.date, track: r.track || "", no: r.no ?? null, race_name: r.race_name || "", local: Boolean(r.local),
+        hn: h.hn ?? null, name: h.name || "", pred: pred[i], pop: h.pop, pred_odds: predOdds, odds: h.odds ?? null, fin: h.fin || null, reasons,
+      });
+    });
+  }
+  misses.sort((a, b) => Math.abs(b.pred - b.pop) - Math.abs(a.pred - a.pop) || String(b.date).localeCompare(String(a.date)));
+  const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+  const groups = REVIEW_CATEGORIES.map(([key, label]) => {
+    const a = acc.get(key);
+    const m = median(a.oddsLog);
+    return {
+      key, label, n: a.n,
+      mae: a.n ? Math.round((a.abs / a.n) * 100) / 100 : null,
+      bias: a.n ? Math.round((a.bias / a.n) * 100) / 100 : null,
+      odds_n: a.oddsLog.length,
+      odds_ratio: m == null ? null : Math.round(Math.exp(m) * 100) / 100,
+      odds_within: a.oddsLog.length ? Math.round((a.within / a.oddsLog.length) * 1000) / 1000 : null,
+    };
+  });
+  return {
+    v: POPULARITY_REVIEW_VERSION, from, to, days, races: summary.races, horses: acc.get("all").n,
+    summary: { top1: summary.races ? Math.round((summary.top1 / summary.races) * 1000) / 1000 : null, top1in3: summary.races ? Math.round((summary.top1in3 / summary.races) * 1000) / 1000 : null, odds_races: summary.odds_races },
+    groups, misses: misses.slice(0, REVIEW_MAX_MISSES),
+  };
+}
+
+export async function savePopularityReview(db, review) {
+  const now = new Date().toISOString();
+  await db.prepare(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).bind(POPULARITY_REVIEW_KEY, JSON.stringify({ computed_at: now, ...review }), now).run();
+  return { computed_at: now };
+}
+
+// 管理画面の読み取り(主キーで1行)。無ければ null
+export async function loadPopularityReview(db) {
+  const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(POPULARITY_REVIEW_KEY).first();
+  if (!row) return null;
+  try { return JSON.parse(row.value); } catch { return null; }
+}

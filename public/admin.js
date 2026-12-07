@@ -2050,6 +2050,52 @@ function setupGuestIpForm() {
   });
 }
 
+// ---------- 予想人気の検証(2026-12-07。docs/design/screens.md「予想人気の検証」) ----------
+// 夜間の計算が数えた結果(GET /api/admin/popularity-review。1行)を出すだけ。ずれの傾向の表と、大きくずれた馬の一覧(理由つき)
+async function loadPopularityReview() {
+  const el = document.getElementById("popularity-review");
+  if (!el) return;
+  let review = null;
+  try {
+    const res = await authedFetch("/api/admin/popularity-review");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    review = (await res.json()).review;
+  } catch {
+    el.innerHTML = `<p class="error-text">読み込めませんでした</p>`;
+    return;
+  }
+  if (!review) {
+    el.innerHTML = `<p class="ticket-sub">まだありません(夜間の計算で作られます)。</p>`;
+    return;
+  }
+  const pct = (v) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
+  const num = (v, d = 2) => (v == null ? "—" : Number(v).toFixed(d));
+  const oddsText = (v) => (v == null ? "—" : v < 10 ? Number(v).toFixed(1) : String(Math.round(v)));
+  const biasText = (b) => (b == null ? "—" : Math.abs(b) < 0.05 ? "±0" : b > 0 ? `+${b.toFixed(2)}(実際の方が人気)` : `${b.toFixed(2)}(実際の方が不人気)`);
+  const s = review.summary || {};
+  const head = `<p class="ticket-sub">${escapeHtml(review.from)}〜${escapeHtml(review.to)}・${review.races}レース・${review.horses}頭。予想1位が実際の1番人気 ${pct(s.top1)}・3番人気以内 ${pct(s.top1in3)}。
+    確定オッズのあるレース ${s.odds_races || 0}(netkeiba で取り込んだレースだけ)。計算 ${escapeHtml(String(review.computed_at || "").slice(0, 16).replace("T", " "))}<br>
+    予想は今の式で、そのレースより前のデータから予想し直したもの(式を作ったレースに含まれるため、実際より少し良く出ます)。
+    「ずれ」は 予想人気−実際の人気(+ は実際の方が人気になった)。</p>`;
+  const groups = `<div class="table-wrap"><table class="stats-table popularity-review-table">
+    <thead><tr><th>分類</th><th>頭数</th><th>人気の平均のずれ(絶対値)</th><th>ずれの向き(平均)</th><th>オッズ 予想÷確定(中央値)</th><th>0.5〜2倍に入った</th></tr></thead>
+    <tbody>${(review.groups || []).filter((g) => g.n > 0).map((g) => `<tr><td>${escapeHtml(g.label)}</td><td>${g.n}</td><td>${num(g.mae)}</td><td>${escapeHtml(biasText(g.bias))}</td>
+      <td>${g.odds_n ? `${num(g.odds_ratio)}倍(${g.odds_n}頭)` : "—"}</td><td>${g.odds_n ? pct(g.odds_within) : "—"}</td></tr>`).join("")}</tbody></table></div>`;
+  const misses = (review.misses || []).map((m) => {
+    const under = m.pred > m.pop; // 実際の方が人気 = 予想が低すぎた
+    const reasons = (m.reasons || []).map((r) => `${escapeHtml(r.label)}(${escapeHtml(r.fact)})`).join("、");
+    const why = reasons ? `式は ${reasons} で${under ? "低く" : "高く"}見た。残りは材料外(調教・新聞の印・当日の気配など)` : "式の材料では説明できない(材料外)";
+    return `<tr><td>${escapeHtml(m.date)}</td><td>${escapeHtml(m.track)}${m.no ? `${m.no}R` : ""} ${escapeHtml(m.race_name || "")}</td>
+      <td>${m.hn ?? ""} ${escapeHtml(m.name)}</td><td>${m.pred}人 → <strong>${m.pop}人</strong></td>
+      <td>${oddsText(m.pred_odds)} → ${m.odds ? `<strong>${oddsText(m.odds)}</strong>` : "—"}</td><td>${m.fin ? `${m.fin}着` : ""}</td><td>${why}</td></tr>`;
+  }).join("");
+  el.innerHTML = `${head}<h3 class="pace-w-list-title">ずれの傾向</h3>${groups}
+    <details><summary>大きくずれた馬(予想と実際の人気が4つ以上違う。${(review.misses || []).length}頭)</summary>
+      <div class="table-wrap"><table class="stats-table popularity-review-table">
+        <thead><tr><th>日付</th><th>レース</th><th>馬</th><th>人気 予想→実際</th><th>オッズ 予想→確定</th><th>着</th><th>理由(式の材料の範囲)</th></tr></thead>
+        <tbody>${misses}</tbody></table></div></details>`;
+}
+
 // ---------- タブ(2026-10-14。docs/design/screens.md「管理画面」) ----------
 // 開いたタブの欄だけ表示し、データはそのタブを初めて開いたときに読む(以前は画面を開くと全部の欄を読んでいた)。
 // 開くタブ: URL の #タブ名 → 前回開いたタブ(この端末の localStorage)→ 状況。
@@ -2057,7 +2103,7 @@ const ADMIN_TAB_LOADERS = {
   status: () => [loadD1Usage(false), loadServiceGuard()],
   import: () => [loadUnregisteredRaces(), loadApiTokenStatus()], // 未登録レース一覧は取り込みタブ(2026-10-14)
   alias: () => [loadJockeyAliases(), loadHorseAliases(), setupHorseIndex(), loadTrainerAliases()],
-  graded: () => [loadGradedRaces(), loadPaceWeights()],
+  graded: () => [loadGradedRaces(), loadPaceWeights(), loadPopularityReview()],
   users: () => [loadUsers(), loadGuestAdmin()], // ゲスト閲覧もユーザータブ(2026-10-14。当初は「ゲスト」タブ)
 };
 // 以前のタブ名(ブックマーク・前回のタブの復元用)
