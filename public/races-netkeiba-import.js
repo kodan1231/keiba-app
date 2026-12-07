@@ -124,6 +124,17 @@ function nkHandlePage(data) {
     nkFinishReceive(`馬柱を受け取りました: ${raceLabel}(${horses.length}頭)`);
     nkOpenShutuba(meta, horses);
   } else {
+    // 結果ページからまとめて(2026-12-07): ページの中に他のレースがあれば、このレースだけか、まとめてかを選ぶ。
+    // まとめてなら一覧から来たときと同じ選ぶ画面へ(netkeiba のタブが読みに行く。貼り付けで来たときは opener が無いのでこのレースだけ)
+    const ids = Array.isArray(data.race_ids) ? data.race_ids.filter((id) => /^\d{12}$/.test(String(id))) : [];
+    if (ids.length > 1 && window.opener
+      && confirm(`このページには${ids.length}レースへのリンクがあります。\nOK: まとめて取り込む(レースを選ぶ画面へ)\nキャンセル: このレースだけ取り込む`)) {
+      let current = null;
+      try { current = new URL(data.url).searchParams.get("race_id"); } catch { /* 無視 */ }
+      // 中央は race_id に日付が無い。このレースと同じ開催(年・競馬場・回・日目)だけ、ページの日付が分かる
+      nkHandleNarList({ url: data.url, race_ids: ids }, current ? new Map([[String(current).slice(0, 10), meta.race_date]]) : null);
+      return;
+    }
     const record = nkParseResult(doc);
     if (!record) {
       alert("結果を読み取れませんでした(確定前のレースは読み取れません)。");
@@ -464,7 +475,14 @@ document.getElementById("nk-result-submit-btn")?.addEventListener("click", async
 // netkeiba のタブが1.5秒おきに1ページずつ読んで返す("nk-fetched" … 最後に "nk-fetch-done")。読み取りは1レースずつの取り込みと同じ関数。
 // 登録は競馬場ごと: 結果 → results-import、馬柱 → entries-import + レースごとに paste-import(apply)。サーバー側の変更は無い。
 // 仕様は docs/design/netkeiba-bookmarklet.md「地方の一括取り込み」。
+// 2026-12-07〜 中央(race.netkeiba.com)も同じ流れで取り込む(「中央の一括取り込み」)。違いは nkNar.jra で分ける:
+// race_id に日付が無い(開催日は一覧ページの URL の kaisai_date。登録は読んだページの日付)・結果の調教師は送らない・騎手の略称を直してから送る
 const NAR_ORIGIN = "https://nar.netkeiba.com";
+const JRA_NK_ORIGIN = "https://race.netkeiba.com";
+// 中央の race_id(年4桁+競馬場コード2桁+回2桁+日目2桁+R 2桁)の競馬場コード → 名前
+const JRA_TRACK_BY_CODE = {
+  1: "札幌", 2: "函館", 3: "福島", 4: "新潟", 5: "東京", 6: "中山", 7: "中京", 8: "京都", 9: "阪神", 10: "小倉",
+};
 // race_id(年4桁+競馬場コード2桁+月日4桁+R 2桁)の競馬場コード → 名前(表示と既存レースの突き合わせ用。登録にはページの名前を使う)
 const NAR_TRACK_BY_CODE = {
   30: "門別", 35: "盛岡", 36: "水沢", 42: "浦和", 43: "船橋", 44: "大井", 45: "川崎", 46: "金沢",
@@ -473,7 +491,27 @@ const NAR_TRACK_BY_CODE = {
 const NAR_KIND_LABELS = { umabashira: "馬柱(5走)", result: "結果" };
 const NAR_STALL_MS = 30000; // この間 netkeiba のタブから何も届かなければ案内を出す
 
-let nkNar = null; // { infos, kind, fetchKind, pending: Map<url, info>, parsed: [], total, stallTimer }
+let nkNar = null; // { infos, kind, fetchKind, pending: Map<url, info>, parsed: [], total, stallTimer, origin, jra }
+
+// 中央: 開催日は race_id に無いので、一覧ページの URL の kaisai_date(無ければ null。登録済みの判定ができないだけ)
+function nkJraIdInfo(id, listDate) {
+  const m = String(id).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+  if (!m) return null;
+  const track = JRA_TRACK_BY_CODE[Number(m[2])];
+  const race_number = Number(m[5]);
+  if (!track || race_number < 1 || race_number > 12) return null;
+  const kai = Number(m[3]);
+  const day = Number(m[4]);
+  return {
+    id,
+    race_date: listDate,
+    code: m[2],
+    track,
+    race_number,
+    group: `${m[1]}${m[2]}${m[3]}${m[4]}`,
+    label: `${listDate || m[1] + "年"} ${track} ${kai}回${day}日目`,
+  };
+}
 
 function nkNarIdInfo(id) {
   const m = String(id).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/);
@@ -488,28 +526,38 @@ function nkNarIdInfo(id) {
     code: m[2],
     track: NAR_TRACK_BY_CODE[Number(m[2])] || `コード${m[2]}`,
     race_number,
+    group: `${m[1]}-${m[3]}-${m[4]}|${m[2]}`,
+    label: `${m[1]}-${m[3]}-${m[4]} ${NAR_TRACK_BY_CODE[Number(m[2])] || `コード${m[2]}`}`,
   };
 }
 
-function nkHandleNarList(data) {
-  const infos = (Array.isArray(data.race_ids) ? data.race_ids : []).map(nkNarIdInfo).filter(Boolean)
-    .sort((a, b) => a.race_date.localeCompare(b.race_date) || a.code.localeCompare(b.code) || a.race_number - b.race_number);
+// groupDates: 中央の「年・競馬場・回・日目」(race_id の先頭10桁) → 開催日(結果ページからまとめて来たとき。無ければ null)
+function nkHandleNarList(data, groupDates = null) {
+  let url = null;
+  try { url = new URL(data.url); } catch { /* 下で案内 */ }
+  const jra = url?.origin === JRA_NK_ORIGIN;
+  const dm = (url?.searchParams.get("kaisai_date") || "").match(/^(\d{4})(\d{2})(\d{2})$/);
+  const listDate = dm ? `${dm[1]}-${dm[2]}-${dm[3]}` : null;
+  const infos = (Array.isArray(data.race_ids) ? data.race_ids : []).map((id) => jra ? nkJraIdInfo(id, listDate || groupDates?.get(String(id).slice(0, 10)) || null) : nkNarIdInfo(id)).filter(Boolean)
+    .sort((a, b) => a.group.localeCompare(b.group) || a.race_number - b.race_number);
   if (!infos.length) {
-    alert("ページからレースを読み取れませんでした。netkeiba地方のレース一覧のページで押してください。");
+    alert("ページからレースを読み取れませんでした。netkeibaのレース一覧のページで押してください。");
     return;
   }
   if (!window.opener) {
     alert("netkeibaのタブとのやり取りが切れているため、まとめての取り込みはできません。netkeibaのタブでもう一度ブックマークを押してください。");
     return;
   }
-  nkFinishReceive(`netkeiba地方のレース一覧を受け取りました(${infos.length}レース)`);
+  nkFinishReceive(`netkeiba${jra ? "中央" : "地方"}の${groupDates ? "結果ページ" : "レース一覧"}からレースを受け取りました(${infos.length}レース)`);
   window.addEventListener("message", nkOnNarFetchMessage);
-  nkNar = { infos, kind: "result", fetchKind: "result", pending: new Map(), parsed: [], total: 0, stallTimer: null };
-  showRaceDate(infos[0].race_date);
+  nkNar = { infos, kind: "result", fetchKind: "result", pending: new Map(), parsed: [], total: 0, stallTimer: null,
+    origin: jra ? JRA_NK_ORIGIN : NAR_ORIGIN, jra };
+  if (infos[0].race_date) showRaceDate(infos[0].race_date);
   nkRenderNarSelect();
 }
 
 function nkNarFindRace(info) {
+  if (!info.race_date) return null;
   return nkFindRace({ race_date: info.race_date, track: info.track, race_number: info.race_number });
 }
 
@@ -519,11 +567,11 @@ function nkRenderNarSelect() {
   const kind = nkNar.kind;
   const groups = new Map();
   for (const info of nkNar.infos) {
-    const key = `${info.race_date}|${info.code}`;
+    const key = info.group;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(info);
   }
-  document.getElementById("nk-batch-title").textContent = "netkeiba地方のレースをまとめて取り込む";
+  document.getElementById("nk-batch-title").textContent = `netkeiba${nkNar.jra ? "中央" : "地方"}のレースをまとめて取り込む`;
   nkNarSetSummary("種類とレースを選んで「取得する」を押すと、netkeibaのタブが選んだレースのページを1.5秒おきに読みます(読み終わるまでnetkeibaのタブは閉じないでください)。読み終わったら確認画面を出します。");
   const kindRadios = Object.entries(NAR_KIND_LABELS).map(([k, label]) =>
     `<label class="ub-choice"><input type="radio" name="nk-nar-kind" value="${k}" ${k === kind ? "checked" : ""}> ${label}</label>`).join(" ");
@@ -536,11 +584,11 @@ function nkRenderNarSelect() {
         <td><input type="checkbox" class="nk-nar-race" data-id="${escapeAttr(info.id)}" data-group="${escapeAttr(key)}" ${checked ? "checked" : ""}></td>
         <td>${info.race_number}R</td>
         <td>${escapeHtml(race?.race_name || "")}</td>
-        <td>${race ? "登録済み" : "新規"}</td>
+        <td>${race ? "登録済み" : info.race_date ? "新規" : "—"}</td>
         <td>${race ? (hasResult ? "結果あり" : "結果なし") : "—"}</td>
       </tr>`;
     }).join("");
-    return `<h3><label><input type="checkbox" class="nk-nar-group" data-group="${escapeAttr(key)}"> ${escapeHtml(`${list[0].race_date} ${list[0].track}`)}(${list.length}レース)</label></h3>
+    return `<h3><label><input type="checkbox" class="nk-nar-group" data-group="${escapeAttr(key)}"> ${escapeHtml(list[0].label)}(${list.length}レース)</label></h3>
       <div class="table-wrap"><table class="stats-table ub-preview-table">
         <thead><tr><th></th><th>R</th><th>レース名</th><th>状態</th><th>結果</th></tr></thead><tbody>${rows}</tbody>
       </table></div>`;
@@ -587,7 +635,7 @@ function nkNarStartFetch() {
   const byId = new Map(nkNar.infos.map((i) => [i.id, i]));
   nkNar.pending = new Map();
   for (const id of ids) {
-    const url = new URL(`/race/${page}.html?race_id=${id}`, NAR_ORIGIN).href;
+    const url = new URL(`/race/${page}.html?race_id=${id}`, nkNar.origin).href;
     nkNar.pending.set(url, byId.get(id));
   }
   nkNar.parsed = [];
@@ -599,7 +647,7 @@ function nkNarStartFetch() {
   nkNarSetSummary(`${NAR_KIND_LABELS[nkNar.fetchKind]}を読み込んでいます… 0/${ids.length}(1.5秒おき。netkeibaのタブは閉じないでください)`);
   nkNarArmStall();
   try {
-    window.opener.postMessage({ type: "nk-fetch", urls: [...nkNar.pending.keys()] }, NAR_ORIGIN);
+    window.opener.postMessage({ type: "nk-fetch", urls: [...nkNar.pending.keys()] }, nkNar.origin);
   } catch {
     alert("netkeibaのタブへ頼めませんでした。netkeibaのタブでもう一度ブックマークを押してください。");
   }
@@ -612,7 +660,7 @@ function nkNarArmStall() {
     const msg = document.getElementById("nk-batch-message");
     msg.hidden = false;
     msg.className = "submit-message error";
-    msg.textContent = "netkeibaのタブから応答がありません。netkeibaのタブを閉じていないか、ブックマークを登録し直したか(2026-11-30以降のもの)を確かめてください。";
+    msg.textContent = `netkeibaのタブから応答がありません。netkeibaのタブを閉じていないか、ブックマークを登録し直したか(${nkNar.jra ? "2026-12-07" : "2026-11-30"}以降のもの)を確かめてください。`;
   }, NAR_STALL_MS);
 }
 
@@ -620,16 +668,16 @@ function nkNarCancel() {
   if (!nkNar) return;
   clearTimeout(nkNar.stallTimer);
   if (nkBatch?.kind === "nar-fetching") {
-    try { window.opener?.postMessage({ type: "nk-fetch-cancel" }, NAR_ORIGIN); } catch { /* 無視 */ }
+    try { window.opener?.postMessage({ type: "nk-fetch-cancel" }, nkNar.origin); } catch { /* 無視 */ }
   }
   nkNar.pending = new Map();
   nkBatch = null;
 }
 
 function nkOnNarFetchMessage(e) {
-  if (e.origin !== NAR_ORIGIN || e.source !== window.opener) return;
+  if (!nkNar || e.origin !== nkNar.origin || e.source !== window.opener) return;
   const data = e.data;
-  if (!nkNar || nkBatch?.kind !== "nar-fetching" || !data) return;
+  if (nkBatch?.kind !== "nar-fetching" || !data) return;
   if (data.type === "nk-fetched") {
     const info = nkNar.pending.get(data.url);
     if (!info) return;
@@ -642,7 +690,9 @@ function nkOnNarFetchMessage(e) {
     clearTimeout(nkNar.stallTimer);
     for (const info of nkNar.pending.values()) nkNar.parsed.push({ info, error: "netkeibaのタブから届きませんでした" });
     nkNar.pending = new Map();
-    nkRenderNarConfirm();
+    // 騎手名を確かめられなくても確認画面は出す(略称のまま。未登録の数は出ない)
+    if (nkNar.jra) nkJraPrepare().catch(() => {}).then(nkRenderNarConfirm);
+    else nkRenderNarConfirm();
   }
 }
 
@@ -653,7 +703,8 @@ function nkNarParse(info, data) {
   const doc = new DOMParser().parseFromString(data.html, "text/html"); // スクリプトは実行されない
   const meta = nkParseRaceMeta(doc);
   if (!meta) return { info, error: "レースの開催日・R を読み取れませんでした" };
-  if (meta.race_date !== info.race_date || meta.race_number !== info.race_number) {
+  // 中央は race_id に日付が無いので、R と競馬場だけ確かめる(登録はページの日付)
+  if (meta.race_number !== info.race_number || (nkNar.jra ? meta.track !== info.track : meta.race_date !== info.race_date)) {
     return { info, error: `別のレースのページでした(${meta.race_date} ${meta.track}${meta.race_number}R)` };
   }
   if (nkNar.fetchKind === "umabashira") {
@@ -666,9 +717,77 @@ function nkNarParse(info, data) {
   return { info, meta, record };
 }
 
+// 中央: 騎手の略称を直す(送る前。docs/design/netkeiba-bookmarklet.md「中央の一括取り込み」)。
+// ①エイリアス ②登録済みの出走馬表の同じ馬の騎手がこの略称を含む ③既知の騎手名と同じ ④既知の騎手名でこの略称を含むのが1人だけ
+// ⑤どれでもない → 略称のまま(unresolved)。既知の騎手名が要るのにまだ読んでいなければ null
+function nkJraResolveJockey(raw, existingJockey) {
+  const key = nkJockeyKey(raw);
+  if (!key) return { name: null, unresolved: false };
+  const alias = nkJockeyAliasMap.get(key);
+  if (alias) return { name: alias, unresolved: false };
+  const ej = existingJockey ? nkJockeyKey(existingJockey) : "";
+  if (ej && ej.includes(key)) return { name: ej === key ? raw : existingJockey, unresolved: false };
+  if (nkKnownJockeys === null) return null;
+  if (nkKnownJockeys.some((j) => nkJockeyKey(j.name) === key)) return { name: raw, unresolved: false };
+  const candidates = nkKnownJockeys.filter((j) => nkJockeyKey(j.name).includes(key));
+  if (candidates.length === 1) return { name: candidates[0].name, unresolved: false };
+  return { name: raw, unresolved: true };
+}
+
+// 中央: 読み終わった後、確認画面の前に、登録済みのレースの出走馬表を読み(1場で最大12回。主キーで1行)、騎手の略称を直す。
+// 結果は調教師を送らない(略称のため)。馬柱は、出走馬表にすでに騎手が入っている馬の騎手は送らない(jraJockey = null)
+async function nkJraPrepare() {
+  const ok = nkNar.parsed.filter((x) => !x.error);
+  const isResult = nkNar.fetchKind === "result";
+  nkNarSetSummary("騎手名を確かめています…");
+  nkJockeyAliasMap = await loadJockeyAliasMapForPaste(); // races-entries-modal.js
+  for (const x of ok) {
+    const race = nkFindRace(x.meta);
+    x.existing = null;
+    if (!race) continue;
+    try {
+      const res = await authedFetch(`/api/races/${encodeURIComponent(race.id)}`);
+      if (res.ok) x.existing = await res.json();
+    } catch { /* 読めなければ②を使わない */ }
+  }
+  const rowsOf = (x) => (isResult ? x.record.race_results : x.horses);
+  const rawOf = (h) => (isResult ? h.jockey : h.jockey_abbr) || "";
+  const existingJockeyOf = (x, h) =>
+    (x.existing?.entries || []).find((e) => nkNameKey(e.horse_name) === nkNameKey(h.horse_name))?.jockey || null;
+  const needKnown = ok.some((x) => rowsOf(x).some((h) => nkJraResolveJockey(rawOf(h), existingJockeyOf(x, h)) === null));
+  if (needKnown && nkKnownJockeys === null) {
+    try {
+      const res = await authedFetch("/api/data-search/jockeys");
+      nkKnownJockeys = res.ok ? (await res.json()).jockeys || [] : [];
+    } catch { nkKnownJockeys = []; }
+  }
+  for (const x of ok) {
+    x.unresolvedJockeys = 0;
+    if (isResult) {
+      const byNumber = new Map();
+      for (const h of x.record.race_results) {
+        const j = nkJraResolveJockey(rawOf(h), existingJockeyOf(x, h)) || { name: h.jockey || null, unresolved: true };
+        if (j.unresolved) x.unresolvedJockeys++;
+        byNumber.set(h.horse_number, j.name);
+      }
+      x.record = {
+        ...x.record,
+        entries: (x.record.entries || []).map((e) => ({ ...e, jockey: byNumber.get(e.horse_number) ?? e.jockey })),
+        race_results: x.record.race_results.map((h) => ({ ...h, jockey: byNumber.get(h.horse_number) ?? h.jockey, trainer: null })),
+      };
+    } else {
+      for (const h of x.horses) {
+        if (existingJockeyOf(x, h)) { h.jraJockey = null; continue; }
+        const j = nkJraResolveJockey(rawOf(h), null) || { name: h.jockey_abbr || null, unresolved: true };
+        if (j.unresolved) x.unresolvedJockeys++;
+        h.jraJockey = j.name;
+      }
+    }
+  }
+}
+
 function nkNarSorted() {
-  return nkNar.parsed.slice().sort((a, b) =>
-    a.info.race_date.localeCompare(b.info.race_date) || a.info.code.localeCompare(b.info.code) || a.info.race_number - b.info.race_number);
+  return nkNar.parsed.slice().sort((a, b) => a.info.group.localeCompare(b.info.group) || a.info.race_number - b.info.race_number);
 }
 
 function nkRenderNarConfirm() {
@@ -677,13 +796,17 @@ function nkRenderNarConfirm() {
   const items = nkNarSorted();
   const ok = items.filter((x) => !x.error);
   const existingCount = ok.filter((x) => nkFindRace(x.meta)).length;
-  document.getElementById("nk-batch-title").textContent = `netkeiba地方の${NAR_KIND_LABELS[nkNar.fetchKind]}を取り込む`;
+  const unresolved = ok.reduce((n, x) => n + (x.unresolvedJockeys || 0), 0);
+  document.getElementById("nk-batch-title").textContent = `netkeiba${nkNar.jra ? "中央" : "地方"}の${NAR_KIND_LABELS[nkNar.fetchKind]}を取り込む`;
   nkNarSetSummary(
     `${ok.length}レースを読み取りました(登録済み ${existingCount}・新規 ${ok.length - existingCount})` +
     `${items.length - ok.length ? `。読み取れなかった ${items.length - ok.length}レースは送りません(1レースずつ取り込んでください)` : ""}。` +
     (isResult
       ? "着順・払戻は取り込んだ内容で置き換え、全着順の記録も登録します(1レースずつの取り込みと同じ)。"
-      : "出走馬表は出走馬一覧の取り込みと同じ扱いで登録・更新し(騎手は取り込んだ値で上書き)、血統・調教師等は馬情報へ反映します(保存済みの血統と食い違う馬は保存済みのまま)。"));
+      : nkNar.jra
+        ? "出走馬表は出走馬一覧の取り込みと同じ扱いで登録・更新し(すでに騎手が入っている馬の騎手は上書きしません)、血統・調教師等は馬情報へ反映します(保存済みの血統と食い違う馬は保存済みのまま)。"
+        : "出走馬表は出走馬一覧の取り込みと同じ扱いで登録・更新し(騎手は取り込んだ値で上書き)、血統・調教師等は馬情報へ反映します(保存済みの血統と食い違う馬は保存済みのまま)。") +
+    (unresolved ? `騎手名が未登録の略称 ${unresolved}頭は略称のまま登録します(直したいレースは1レースずつ取り込んでエイリアス登録してください)。` : ""));
   const rows = items.map((x) => {
     const m = x.meta || {};
     const course = [m.course_type, m.distance ? `${m.distance}m` : ""].filter(Boolean).join("");
@@ -691,9 +814,10 @@ function nkRenderNarConfirm() {
     if (x.error) detail = x.error;
     else if (isResult) detail = `${x.record.race_results.length}頭 / 1〜3着 ${(x.record.finish_order || []).join("-") || "—"} / 払戻 ${Object.keys(x.record.payouts || {}).length}種`;
     else detail = `${x.horses.length}頭`;
+    if (!x.error && x.unresolvedJockeys) detail += ` / 未登録の略称 ${x.unresolvedJockeys}頭`;
     const state = x.error ? "送らない" : nkFindRace(x.meta) ? "更新" : "新規";
     const rowClass = x.error ? ' class="ub-status-conflict"' : "";
-    return `<tr${rowClass}><td>${escapeHtml(`${x.info.race_date.slice(5)} ${m.track || x.info.track}`)}</td><td>${x.info.race_number}R</td><td>${escapeHtml(m.race_name || "")}</td><td>${escapeHtml(course)}</td><td>${escapeHtml(detail)}</td><td>${state}</td></tr>`;
+    return `<tr${rowClass}><td>${escapeHtml(`${(m.race_date || x.info.race_date || "").slice(5)} ${m.track || x.info.track}`)}</td><td>${x.info.race_number}R</td><td>${escapeHtml(m.race_name || "")}</td><td>${escapeHtml(course)}</td><td>${escapeHtml(detail)}</td><td>${state}</td></tr>`;
   }).join("");
   document.getElementById("nk-batch-preview").innerHTML = `
     <div class="table-wrap"><table class="stats-table ub-preview-table">
@@ -734,7 +858,8 @@ function nkNarEntriesRecord(x) {
       waku_number: h.waku_number,
       horse_number: h.horse_number,
       horse_name: h.horse_name,
-      jockey: h.jockey_abbr || null, // 地方はおおむねフルネーム。エイリアスはサーバー側でかかる
+      // 地方はおおむねフルネーム(エイリアスはサーバー側でかかる)。中央は nkJraPrepare で直した名前(すでに騎手が入っている馬は null = 上書きしない)
+      jockey: nkNar.jra ? h.jraJockey ?? null : h.jockey_abbr || null,
       sex_age: h.sex_age,
       weight_carried: h.weight_carried,
     })),
