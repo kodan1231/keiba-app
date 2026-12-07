@@ -133,7 +133,8 @@ const STAT_COLUMNS = [
 const STAT_COLUMNS_BY_TABLE = {
   track: STAT_COLUMNS,
   course: STAT_COLUMNS,
-  jockey: STAT_COLUMNS,
+  // 3着内率(2026-12-07 ユーザー要望): 馬券の当たり外れでなく、その騎手の馬が3着以内に来たか
+  jockey: [...STAT_COLUMNS, { key: "top3Rate", label: "3着内率" }],
 };
 
 // nullは常に末尾(方向によらず)、それ以外は指定方向で比較する。
@@ -311,6 +312,7 @@ function renderTable(elId, tableKey, labelHeader, labelKey) {
     profit: (s) => `<td class="${s.profit >= 0 ? "profit-plus" : "profit-minus"}">${formatSignedYen(s.profit)}</td>`,
     rate: (s) => `<td>${s.rate !== null ? s.rate + "%" : "-"}</td>`,
     hitRate: (s) => `<td>${s.hitRate !== null ? s.hitRate + "%" : "-"}</td>`,
+    top3Rate: (s) => `<td title="${s.top3Judged ? `${s.top3Judged}レース中${s.top3Count}回` : ""}">${s.top3Rate != null ? s.top3Rate + "%" : "-"}</td>`,
   };
 
   const head = `
@@ -498,6 +500,10 @@ function renderCourseTable(items) {
 function renderJockeyTable(items) {
   // 1枚の馬券に複数騎手が絡む場合、関係する騎手それぞれに全額を計上する(按分しない)
   const jockeyMap = new Map();
+  finishOrderByRaceId = new Map();
+  for (const t of allTickets) {
+    if (t.race_id != null && hasRaceResult(t.race_finish_order)) finishOrderByRaceId.set(t.race_id, t.race_finish_order);
+  }
   for (const ticket of items) {
     const jockeys = new Set(
       (ticket.selections || [])
@@ -509,8 +515,41 @@ function renderJockeyTable(items) {
       jockeyMap.get(jockey).push(ticket);
     }
   }
-  jockeyRows = Array.from(jockeyMap.entries()).map(([jockey, tickets]) => ({ name: jockey, stats: computeGroupStats(tickets) }));
+  jockeyRows = Array.from(jockeyMap.entries()).map(([jockey, tickets]) => ({ name: jockey, stats: { ...computeGroupStats(tickets), ...computeJockeyTop3(jockey, tickets) } }));
   renderTable("jockey-table", "jockey", "騎手", "name");
+}
+// 3着内率(2026-12-07 ユーザー要望。docs/design/stats-rules.md「騎手別の3着内率」): その騎手の馬を含む馬券を買ったレースのうち、
+// その馬が3着以内に入ったレースの割合。券種は問わない(当たり外れも問わない)。1レースは1回と数える(BOX等の枚数で増えない)。
+// 着順(race_finish_order。1着からの馬番の配列)が出ていないレース・取りやめのレース・枠連(番号が枠番)は数えない。
+// CSV 取込分(GET /api/ticket-imports)には着順が付かないため、同じレースのアプリでの購入(GET /api/tickets。races を JOIN)の着順を借りる。
+// アプリで買っていない CSV 取込だけのレースは数えない(finishOrderByRaceId は renderJockeyTable で作る)。
+let finishOrderByRaceId = new Map();
+function computeJockeyTop3(jockey, tickets) {
+  const byRace = groupBy(tickets, (t) => raceKeyOfTicket(t));
+  let judged = 0;
+  let count = 0;
+  for (const raceTickets of byRace.values()) {
+    const t0 = raceTickets[0];
+    if (raceTickets.some((t) => parsePayoutsJson(t.race_payouts)?.race_cancelled === true)) continue;
+    const text = raceTickets.find((t) => hasRaceResult(t.race_finish_order))?.race_finish_order
+      ?? (t0?.race_id != null ? finishOrderByRaceId.get(t0.race_id) : null);
+    let order = null;
+    try { order = JSON.parse(text || "null"); } catch { order = null; }
+    if (!Array.isArray(order) || order.length === 0) continue;
+    const nums = new Set();
+    for (const t of raceTickets) {
+      if (t.bet_type === "wakuren") continue;
+      for (const s of t.selections || []) {
+        const n = Number(s?.horse_number);
+        if (s?.jockey === jockey && Number.isInteger(n) && n > 0) nums.add(n);
+      }
+    }
+    if (nums.size === 0) continue;
+    judged++;
+    const top3 = order.slice(0, 3).map(Number);
+    if (top3.some((n) => nums.has(n))) count++;
+  }
+  return { top3Judged: judged, top3Count: count, top3Rate: judged > 0 ? Math.round((count / judged) * 1000) / 10 : null };
 }
 document.getElementById("jockey-stats-search")?.addEventListener("input", () => renderTable("jockey-table", "jockey", "騎手", "name"));
 
