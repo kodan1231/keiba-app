@@ -19,6 +19,9 @@ let selectedRace = null;
 let excludedComboKeys = new Set();
 // 買い目欄の組み合わせ一覧を展開しているか(初期は要約のみ表示)。
 let previewExpanded = false;
+// 買い目欄の「1点あたり」の金額(2026-12-08 ユーザー要望。入力欄の値〈百の位以上〉の文字列)。
+// 空欄のまま追加してもよい(かご側の既定額 CART_DEFAULT_AMOUNT が入る)。かごへ追加したら空に戻す。
+let previewUnitHundreds = "";
 let predictionMarks = new Map();
 
 const state = {
@@ -79,6 +82,7 @@ function resetState() {
   state.formationSlots = [];
   excludedComboKeys = new Set();
   previewExpanded = false;
+  previewUnitHundreds = "";
 }
 
 // 出走馬に枠番・馬番が未確定(null)の馬が1頭でも含まれていれば true。
@@ -798,6 +802,8 @@ function previewSummaryLines(combos) {
 // 以前は全組み合わせを常時展開し、各行に金額入力欄を置いていたが、金額はかご側で
 // 設定・変更する方式に変更したためモーダルからは金額入力を廃止した
 // (docs/design/screens.md「購入画面」参照)。
+// 2026-12-08 ユーザー要望: 要約の下に「1点あたり」の金額欄を戻した(全点同じ額。空欄のままかごへ追加してもよく、
+// そのときはかごの既定額。組み合わせごとの金額はかごで変える)。
 function renderPreview() {
   if (!selectedRace) return;
   const combos = currentCombos();
@@ -839,6 +845,13 @@ function renderPreview() {
         `).join("")}
       </div>
     </div>
+    <div class="preview-unit-amount">
+      <label for="preview-unit-input">1点あたり</label>
+      <span class="cart-yen-input"><input type="number" min="1" step="1" inputmode="numeric" id="preview-unit-input"
+        value="${escapeAttr(previewUnitHundreds)}" placeholder="${CART_DEFAULT_AMOUNT / 100}"
+        aria-label="1点あたりの金額(百円単位)"><span class="cart-yen-suffix">00円</span></span>
+      <span class="preview-unit-total" id="preview-unit-total"></span>
+    </div>
     <button type="button" class="ghost-btn preview-toggle" id="preview-toggle" aria-expanded="${previewExpanded}">
       ${previewExpanded ? "▾ 組み合わせを閉じる" : "▸ 組み合わせを表示"}
     </button>
@@ -873,6 +886,16 @@ function renderPreview() {
 
   // 個別チェックの切り替えでは一覧を再描画しない(一覧内のスクロール位置を保つため)。
   // 点数表示とボタンの活性だけを更新する。
+  // 金額の入力では一覧を再描画しない(入力中のカーソルを保つため)。合計とボタンの活性だけを更新する
+  const unitInput = document.getElementById("preview-unit-input");
+  unitInput.addEventListener("keydown", (e) => {
+    if ([".", ",", "e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+  });
+  unitInput.oninput = () => {
+    previewUnitHundreds = unitInput.value;
+    updatePreviewCount(combos.length);
+  };
+
   previewArea.querySelectorAll(".preview-combo-check").forEach(input => {
     input.onchange = () => {
       input.checked ? excludedComboKeys.delete(input.dataset.key) : excludedComboKeys.add(input.dataset.key);
@@ -895,7 +918,24 @@ function updatePreviewCount(total) {
     master.checked = selected === total;
     master.indeterminate = selected > 0 && selected < total;
   }
-  submitBtn.disabled = selected === 0;
+  // 1点あたりの金額: 空欄は既定額(かご側で入る)。入っていて1以上の整数でなければ追加できない
+  const unit = previewUnitAmount();
+  const totalEl = document.getElementById("preview-unit-total");
+  if (totalEl) {
+    totalEl.classList.toggle("is-error", unit === undefined);
+    totalEl.textContent = unit === undefined ? "1以上の整数で入力してください"
+      : unit === null ? `(空欄なら各${formatYen(CART_DEFAULT_AMOUNT)})`
+      : `合計 ${formatYen(unit * selected)}`;
+  }
+  submitBtn.disabled = selected === 0 || unit === undefined;
+}
+
+// 入力欄の1点あたりの金額。空欄は null(かごの既定額)、正しくない値は undefined
+function previewUnitAmount() {
+  const v = String(previewUnitHundreds ?? "").trim();
+  if (v === "") return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 ? n * 100 : undefined;
 }
 
 // 購入方式(method)の入力構造をそのままJSONで返す(tickets.structureに保存する値)。
@@ -941,8 +981,8 @@ function buildCurrentStructure() {
 // 引き続き選択状態から送信用ペイロードを組み立てるだけの責務に留める。
 // 組み合わせが1つも無い場合は null を返す。
 //
-// 2026-09-30: 買い目欄で個別に外した組み合わせは含めない。金額はここでは持たせず、
-// かご側(addToCart)で既定額を入れる。一部を外した場合は structure(入力構造)と
+// 2026-09-30: 買い目欄で個別に外した組み合わせは含めない。金額は「1点あたり」が入っていればそれを持たせ
+// (2026-12-08〜)、空欄ならかご側(addToCart)で既定額を入れる。一部を外した場合は structure(入力構造)と
 // 実際の買い目が一致しなくなり、履歴の要約表示が「全点買った」ように見えるため
 // structure を null にする(履歴は実際の買い目からの推定表示にフォールバックする)。
 function buildCurrentPurchasePayload() {
@@ -951,7 +991,9 @@ function buildCurrentPurchasePayload() {
   if (!combos.length) return null;
 
   const map = Object.fromEntries(selectedRace.entries.map(e => [e.horse_number, e]));
+  const unit = previewUnitAmount();
   const payloadCombos = combos.map(c => ({
+    ...(unit ? { amount: unit } : {}),
     selections: c.map(h => {
       // 枠連は c の要素が枠番。horse_number・waku_number の両方に枠番を入れる(上記参照)。
       if (state.betType === "wakuren") return { horse_number:h, waku_number:h, horse_name:"", jockey:"" };
@@ -992,6 +1034,7 @@ submitBtn.onclick = () => {
   if (!purchasePayload) return;
 
   const count = purchasePayload.combos.length;
+  const unit = previewUnitAmount();
   // addToCart() は public/cart.js が公開するグローバル関数。カゴ配列(localStorage)へ
   // 常に新規グループとして追加し、ヘッダーバッジの件数表示も更新する。
   addToCart(purchasePayload);
@@ -1009,7 +1052,7 @@ submitBtn.onclick = () => {
   // submitMessageを非表示に戻すため、確認メッセージは最後に表示する。
   submitMessage.hidden = false;
   submitMessage.className = "submit-message success";
-  submitMessage.innerHTML = `${count}点を馬券かごへ追加しました(各${formatYen(CART_DEFAULT_AMOUNT)}。金額はかごで変更できます)。
+  submitMessage.innerHTML = `${count}点を馬券かごへ追加しました(各${formatYen(unit || CART_DEFAULT_AMOUNT)}。金額はかごで変更できます)。
     <button type="button" class="ghost-btn submit-message-cart-btn" id="submit-message-cart-btn">馬券かごを見る</button>`;
   document.getElementById("submit-message-cart-btn").onclick = openCartFromPurchase;
 };

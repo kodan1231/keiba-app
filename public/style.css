@@ -804,6 +804,16 @@ textarea { resize: vertical; }
   border: 1px solid var(--rule-strong);
   margin-bottom: 10px;
 }
+/* 買い目欄の「1点あたり[ ]00円 合計◯円」(2026-12-08。空欄ならかごの既定額) */
+.preview-unit-amount {
+  display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 8px;
+  margin: 0 0 10px; font-size: 14px;
+}
+.preview-unit-amount label { display: inline; margin: 0; }
+.preview-unit-amount .cart-yen-input { display: inline-flex; align-items: center; gap: 1px; font-family: var(--font-mono, monospace); }
+.preview-unit-amount input { width: 72px; padding: 4px 6px; text-align: right; font-family: var(--font-mono, monospace); }
+.preview-unit-total { font-family: var(--font-mono, monospace); color: var(--ink-soft); font-size: 13px; }
+.preview-unit-total.is-error { color: var(--accent, #b3261e); font-family: inherit; }
 /* 要約左の「かごへ追加する」チェック(一覧の開閉に関係なく常時表示) */
 .preview-master-check { flex: none; padding-top: 3px; cursor: pointer; }
 .preview-master-check input { width: 20px; height: 20px; margin: 0; cursor: pointer; }
