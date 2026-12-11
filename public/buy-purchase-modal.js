@@ -197,8 +197,12 @@ function renderBetTypes() {
 
   betButtons.querySelectorAll("button").forEach(btn => {
     btn.onclick = () => {
+      // 単勝⇔複勝(どちらも1頭を選ぶ券種)の切り替えでは、選んだ馬をそのまま引き継ぐ(2026-12-12 ユーザー要望。
+      // 以前は切り替えで選択を消していたが、チェックが残って見え、買い目に入らず選び直しが要った)
+      const prevSingle = BET_TYPES[state.betType]?.n === 1 ? new Set(state.singleSet) : null;
       state.betType = btn.dataset.value;
       resetBetSelections();
+      if (prevSingle && BET_TYPES[state.betType].n === 1) state.singleSet = prevSingle;
       renderBetTypes();
       if (BET_TYPES[state.betType].n === 1) {
         // 単勝・複勝は「通常」を選ばせず、券種選択後すぐ馬選択へ。
@@ -590,7 +594,7 @@ function renderPicker() {
   if (state.method === "normal") {
     if (BET_TYPES[state.betType].n === 1) {
       html = entries.map(e => horseRow(e,
-        `<label class="check-inline"><input type="checkbox" class="single-check" value="${e.horse_number}" ${state.singleSet.has(e.horse_number)?"checked":""} aria-label="${escapeHtml(e.horse_name||"馬")}を選択"></label>`
+        `<label class="check-inline"><input type="checkbox" class="single-check" value="${e.horse_number}" ${state.singleSet.has(Number(e.horse_number))?"checked":""} aria-label="${escapeHtml(e.horse_name||"馬")}を選択"></label>`
       )).join("");
     } else {
       html = entries.map(e => horseRow(e,
