@@ -300,6 +300,8 @@ export async function onRequestGet(context) {
   const age = AGE_BUCKETS.map((b) => ({ label: b.label, counts: newCounts() }));
   const sex = SEXES.map((s) => ({ label: s, counts: newCounts() }));
   const style = STYLES.map((s) => ({ label: s, counts: newCounts() }));
+  // 斤量別(2026-12-11 ユーザー要望): 0.5kg 単位(半端な値は近い 0.5kg に丸める)。出てきた斤量だけを軽い順に
+  const weightMap = new Map();
   for (const p of fullYears) {
     for (const r of p.rows) {
       if (!RAN_STATUSES.has(r.status)) continue;
@@ -315,8 +317,15 @@ export async function onRequestGet(context) {
       if (si >= 0) addPlacing(sex[si].counts, r.status, r.finish_position);
       const st = STYLES.indexOf(r.running_style);
       if (st >= 0) addPlacing(style[st].counts, r.status, r.finish_position);
+      const wc = Number(r.weight_carried);
+      if (r.weight_carried != null && Number.isFinite(wc) && wc > 0) {
+        const k = Math.round(wc * 2) / 2;
+        if (!weightMap.has(k)) weightMap.set(k, newCounts());
+        addPlacing(weightMap.get(k), r.status, r.finish_position);
+      }
     }
   }
+  const weight = [...weightMap.entries()].sort((a, b) => a[0] - b[0]).map(([k, counts]) => ({ label: `${k.toFixed(1)}kg`, counts }));
 
   // 払戻の代表値は中央値(件数が偶数なら真ん中2つの平均)。2026-10-06に平均から変更
   // (まれな高配当に引っ張られにくくするため。データ検索「レース成績」タブと同じ考え方)。
@@ -365,6 +374,7 @@ export async function onRequestGet(context) {
       age,
       sex,
       style,
+      weight,
       payouts: payoutStats,
       winning_time: { years: winTimes.length, avg_seconds: avgOf(winTimes) },
       winner_last3f: { years: winLast3f.length, avg: avgOf(winLast3f) },

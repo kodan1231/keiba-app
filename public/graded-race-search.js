@@ -627,7 +627,7 @@ function grRenderPast(data) {
 function grRenderTrends(data) {
   const t = data.trends;
   grEls.trendsNote.textContent =
-    `人気別・枠番別・年齢/性別・脚質別は、過去${data.past_years}年のうち全着順を取り込み済みの${t.full_years}年分を集計しています。` +
+    `人気別・枠番別・年齢/性別・脚質別・斤量別は、過去${data.past_years}年のうち全着順を取り込み済みの${t.full_years}年分を集計しています。` +
     `払戻は${t.payout_years}年分。勝ちタイム・上がりは今年と同じ競馬場・芝ダ・距離の年のみ。`;
   if (!t.full_years && !t.payout_years) {
     grEls.trends.innerHTML = `<p class="ticket-sub">集計できる過去の結果がありません。</p>`;
@@ -647,6 +647,7 @@ function grRenderTrends(data) {
       <div><h3 class="stats-subheading">年齢別</h3>${grCountsTableHtml(t.age)}</div>
       <div><h3 class="stats-subheading">性別</h3>${grCountsTableHtml(t.sex)}</div>
       <div><h3 class="stats-subheading">脚質別</h3>${grCountsTableHtml(t.style)}</div>
+      ${t.weight?.length ? `<div><h3 class="stats-subheading">斤量別(0.5kg 単位)</h3>${grCountsTableHtml(t.weight)}</div>` : ""}
       <div>
         <h3 class="stats-subheading">払戻</h3>
         <div class="table-wrap"><table class="stats-table">
