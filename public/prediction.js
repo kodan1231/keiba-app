@@ -600,10 +600,30 @@ let predictionView = "card"; // "card"(出馬表)/"umabashira"(馬柱)/"pace"(�
 const paceEl = document.getElementById("prediction-pace");
 const finishEl = document.getElementById("prediction-finish");
 
+// 2026-12-12: タブを2段に(上の段「出走馬」「情報」、下の段はその中のタブ)。下の段のボタンは以前の1段のタブのまま(data-view)。
+// 上の段を押すと、その中で最後に見ていたタブ(初めは先頭)を開く。上の段の「結果」は結果のあるレースだけ出し、下の段は無い
+const VIEW_GROUP = { card: "horses", umabashira: "horses", pace: "info", finish: "info", result: "result" };
+const lastViewOfGroup = { horses: "card", info: "pace", result: "result" };
 function setupPredictionViewTabs() {
+  document.querySelectorAll(".prediction-group-tab").forEach(tab => {
+    tab.addEventListener("click", () => {
+      const g = tab.dataset.group;
+      const want = document.querySelector(`.prediction-view-tab[data-view="${lastViewOfGroup[g]}"]`);
+      const btn = want && (!want.hidden || g === "result") ? want : document.querySelector(`.prediction-sub-tabs[data-group="${g}"] .prediction-view-tab:not([hidden])`);
+      btn?.click();
+    });
+  });
   document.querySelectorAll(".prediction-view-tab").forEach(tab => {
     tab.addEventListener("click", () => {
       predictionView = tab.dataset.view;
+      const group = VIEW_GROUP[predictionView] || "horses";
+      lastViewOfGroup[group] = predictionView;
+      document.querySelectorAll(".prediction-group-tab").forEach(t => {
+        const active = t.dataset.group === group;
+        t.classList.toggle("active", active);
+        t.setAttribute("aria-selected", String(active));
+      });
+      document.querySelectorAll(".prediction-sub-tabs").forEach(n => { n.hidden = n.dataset.group !== group || n.hasAttribute("data-no-sub"); });
       document.querySelectorAll(".prediction-view-tab").forEach(t => {
         const active = t.dataset.view === predictionView;
         t.classList.toggle("active", active);
@@ -640,6 +660,8 @@ function updateResultTab() {
   if (!tab) return;
   const has = raceHasResult(selectedRace);
   tab.hidden = !has;
+  const groupTab = document.querySelector('.prediction-group-tab[data-group="result"]');
+  if (groupTab) groupTab.hidden = !has;
   if (!has && predictionView === "result") {
     document.querySelector('.prediction-view-tab[data-view="card"]')?.click();
     return;

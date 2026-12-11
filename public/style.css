@@ -3319,6 +3319,7 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
   padding: 8px 12px 0;
   border-bottom: 2px solid var(--rule-strong);
 }
+.prediction-group-tab,
 .prediction-view-tab {
   background: transparent;
   border: 1px solid var(--rule-strong);
@@ -3331,10 +3332,20 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
   position: relative;
   top: 2px;
 }
+.prediction-group-tab.active,
 .prediction-view-tab.active { background: var(--paper-raised); color: var(--ink); font-weight: 700; top: 0; padding-top: 9px; }
+.prediction-group-tab { font-size: 14px; padding: 7px 18px; }
+/* 下の段(2026-12-12): 上の段の中のタブ。小さめの丸いボタン */
+.prediction-sub-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
+.prediction-sub-tabs[hidden] { display: none; }
+.prediction-sub-tabs .prediction-view-tab {
+  border: 1px solid var(--rule-strong); border-radius: 999px; padding: 4px 12px; top: 0; font-size: 12.5px;
+}
+.prediction-sub-tabs .prediction-view-tab.active { background: var(--ink); color: var(--paper); padding-top: 4px; }
 
 .prediction-umabashira { padding: 8px 0; }
-.prediction-view-tab[hidden] { display: none; }
+.prediction-view-tab[hidden],
+.prediction-group-tab[hidden] { display: none; }
 /* 結果タブ(2026-10-14) */
 .prediction-result { padding: 8px 0; }
 .prediction-result[hidden] { display: none; }

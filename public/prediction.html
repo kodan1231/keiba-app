@@ -17,12 +17,23 @@
 <section id="prediction-empty" class="empty-state" hidden></section>
 <section id="prediction-panel" class="prediction-panel" hidden>
 <div id="prediction-race-header" class="prediction-race-header"></div>
-<!-- 出馬表/馬柱の切り替えタブ(2026-10-03追加。docs/design/screens.md「予想登録画面」の「馬柱表示」参照) -->
+<!-- 表示の切り替え(2026-12-12〜2段。docs/design/screens.md「予想登録画面」の「タブの2段化」)。
+     上の段「出走馬」「情報」、下の段はそれぞれの中のタブ(出馬表・馬柱/展開・時計・仮想着順・結果)。下の段のボタンは以前の1段のタブと同じ data-view -->
 <nav class="prediction-view-tabs" role="tablist">
+  <button type="button" class="prediction-group-tab active" data-group="horses" role="tab" aria-selected="true">出走馬</button>
+  <button type="button" class="prediction-group-tab" data-group="info" role="tab" aria-selected="false">情報</button>
+  <button type="button" class="prediction-group-tab" data-group="result" role="tab" aria-selected="false" hidden>結果</button>
+</nav>
+<nav class="prediction-sub-tabs" data-group="horses" role="tablist">
   <button type="button" class="prediction-view-tab active" data-view="card" role="tab" aria-selected="true">出馬表</button>
   <button type="button" class="prediction-view-tab" data-view="umabashira" role="tab" aria-selected="false">馬柱(近5走)</button>
+</nav>
+<nav class="prediction-sub-tabs" data-group="info" role="tablist" hidden>
   <button type="button" class="prediction-view-tab" data-view="pace" role="tab" aria-selected="false">展開・時計</button>
   <button type="button" class="prediction-view-tab" data-view="finish" role="tab" aria-selected="false">仮想着順</button>
+</nav>
+<!-- 結果は上の段の「結果」だけ(下の段は出さない。中のボタンは表示の切り替え用) -->
+<nav class="prediction-sub-tabs" data-group="result" data-no-sub role="tablist" hidden>
   <button type="button" class="prediction-view-tab" data-view="result" role="tab" aria-selected="false" hidden>結果</button>
 </nav>
 <div id="prediction-horses" class="prediction-horses"></div>
