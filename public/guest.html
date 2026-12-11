@@ -28,9 +28,11 @@
 <nav class="prediction-sub-tabs" data-group="horses" role="tablist">
   <button type="button" class="prediction-view-tab active" data-view="card" role="tab" aria-selected="true">出馬表</button>
   <button type="button" class="prediction-view-tab" data-view="umabashira" role="tab" aria-selected="false">馬柱(近5走)</button>
+  <button type="button" class="prediction-view-tab" data-view="umabashira-track" role="tab" aria-selected="false">同競馬場</button>
 </nav>
 <nav class="prediction-sub-tabs" data-group="info" role="tablist" hidden>
-  <button type="button" class="prediction-view-tab" data-view="pace" role="tab" aria-selected="false">展開・時計</button>
+  <button type="button" class="prediction-view-tab" data-view="pace" role="tab" aria-selected="false">実績</button>
+  <button type="button" class="prediction-view-tab" data-view="recommend" role="tab" aria-selected="false">推奨馬</button>
 </nav>
 <!-- 結果は上の段の「結果」だけ(下の段は出さない。中のボタンは表示の切り替え用) -->
 <nav class="prediction-sub-tabs" data-group="result" data-no-sub role="tablist" hidden>
@@ -38,8 +40,12 @@
 </nav>
 <div id="prediction-horses" class="prediction-horses"></div>
 <div id="prediction-umabashira" class="prediction-umabashira" hidden></div>
+<!-- 同競馬場タブ(2026-12-12): 同じ競馬場の走だけの馬柱(最大5走) -->
+<div id="prediction-umabashira-track" class="prediction-umabashira" hidden></div>
 <!-- 展開・時計タブ(2026-10-12追加): 前走の脚質と、同場・同距離の持ちタイム順位 -->
 <div id="prediction-pace" class="prediction-pace" hidden></div>
+<!-- 推奨馬タブ(2026-12-12。以前は展開・時計タブの先頭にあった総合推奨馬) -->
+<div id="prediction-recommend" class="prediction-pace" hidden></div>
 <div id="prediction-result" class="prediction-result" hidden></div>
 <div id="prediction-tickets" class="prediction-tickets" hidden></div>
 </section>

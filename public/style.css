@@ -3344,6 +3344,8 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 .prediction-sub-tabs .prediction-view-tab.active { background: var(--ink); color: var(--paper); padding-top: 4px; }
 
 .prediction-umabashira { padding: 8px 0; }
+/* 同競馬場タブの注記(2026-12-12) */
+.ub-track-note { margin: 0 12px 8px; font-size: 12.5px; color: var(--ink-soft); }
 .prediction-view-tab[hidden],
 .prediction-group-tab[hidden] { display: none; }
 /* 結果タブ(2026-10-14) */

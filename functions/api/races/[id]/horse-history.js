@@ -65,12 +65,21 @@ export async function onRequestGet(context) {
   const { id: raceId, error } = parsePositiveIntId(params.id);
   if (error) return error;
 
-  const race = await env.DB.prepare("SELECT entries, race_date FROM races WHERE id = ?").bind(raceId).first();
+  const race = await env.DB.prepare("SELECT entries, race_date, track FROM races WHERE id = ?").bind(raceId).first();
   if (!race) return jsonError("レースが見つかりません", 404);
 
   // ?debug=1(切り分け用)は race_results の全件を数え、馬ごとに部分一致で全件を探す(1回で数十万〜百万行超の読み取り)ため、
   // 管理者だけに限る(2026-10-16。以前はログインしていれば誰でも呼べた)
-  const debug = new URL(context.request.url).searchParams.get("debug") === "1" && context.data?.isAdmin === true;
+  const url = new URL(context.request.url);
+  const debug = url.searchParams.get("debug") === "1" && context.data?.isAdmin === true;
+  // ?track=1(2026-12-12 ユーザー要望。予想登録画面「出走馬」の「同競馬場」タブ): このレースと同じ競馬場の走だけで、新しい順に最大5走。
+  //   読む行は通常(直近5走)と同じ(出走馬の horse_key の全過去走を読み ROW_NUMBER で絞る。競馬場は JOIN した races の行で判定)。
+  //   タブを開いたときだけ1回呼ぶ。応答の形は通常と同じ
+  const sameTrack = url.searchParams.get("track") === "1" ? String(race.track || "").trim() || null : null;
+  if (sameTrack) {
+    const body = await memoizedKeyed(`horse_history_track:${raceId}:${race.race_date || ""}:${sameTrack}:${textFingerprint(race.entries)}`, async () => (await buildHistory(env, raceId, race, sameTrack)).out, 60 * 1000);
+    return Response.json(body);
+  }
   if (!debug) {
     // 同じ実行環境で60秒、同じレース・同じ出走馬表の結果を使い回す(2026-10-16。D1 の負荷軽減。週末は同じレースを何人も開く)。
     // 出走馬表が変われば名前が変わる。他のレースの結果の取り込みは最大60秒遅れて反映される
@@ -115,7 +124,8 @@ export async function onRequestGet(context) {
 }
 
 // 出走各馬の直近5走を引いて、画面に返す形(out)にする。?debug=1 の切り分け用に途中の値も返す
-async function buildHistory(env, raceId, race) {
+// sameTrack: 競馬場名(?track=1 のとき)。指定するとその競馬場の走だけで直近5走
+async function buildHistory(env, raceId, race, sameTrack = null) {
   let entries = [];
   try { entries = JSON.parse(race.entries || "[]"); } catch {}
 
@@ -159,11 +169,11 @@ async function buildHistory(env, raceId, race) {
            FROM race_results rr
            JOIN races r ON r.id = rr.race_id
           WHERE rr.horse_key IN (${placeholders})
-            AND rr.race_id <> ?${beforeDate ? "\n            AND r.race_date < ?" : ""}
+            AND rr.race_id <> ?${beforeDate ? "\n            AND r.race_date < ?" : ""}${sameTrack ? "\n            AND r.track = ?" : ""}
        )
        SELECT * FROM ranked WHERE rn <= ${MAX_PAST_RACES_PER_HORSE}
        ORDER BY horse_key, race_date DESC, race_number DESC`
-    ).bind(...keysChunk, raceId, ...(beforeDate ? [beforeDate] : [])).all();
+    ).bind(...keysChunk, raceId, ...(beforeDate ? [beforeDate] : []), ...(sameTrack ? [sameTrack] : [])).all();
     rankedRows.push(...(chunkRows || []));
   }
 

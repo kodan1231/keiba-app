@@ -243,6 +243,7 @@ async function selectRace() {
   renderRaceHeader();
   renderHorses();
   updateResultTab();
+  ensureTrackHistory(); // 同競馬場タブを見ていればそのレースの分を取る(2026-12-12)
 
   if (GUEST_VIEW) {
     // ゲストは自分の予想・メモ・購入を持たない。過去成績(馬柱・展開・時計の元)だけ読む
@@ -596,13 +597,19 @@ async function setHorseMark(n, mark) {
 // 仕様は docs/design/screens.md「予想登録画面」の「馬柱表示」。
 const umabashiraEl = document.getElementById("prediction-umabashira");
 const UB_RUNS = 5;
-let predictionView = "card"; // "card"(出馬表)/"umabashira"(馬柱)/"pace"(展開・時計)/"finish"(仮想着順。2026-12-07)。レースを切り替えても保つ
+let predictionView = "card"; // "card"(出馬表)/"umabashira"(馬柱)/"umabashira-track"(同競馬場。2026-12-12)/"pace"(実績)/"recommend"(推奨馬。2026-12-12)/"finish"(仮想着順。2026-12-07)。レースを切り替えても保つ
 const paceEl = document.getElementById("prediction-pace");
+// 2026-12-12: 以前の「展開・時計」タブを「実績」(paceEl: 脚質・補正タイム・騎手)と「推奨馬」(recommendEl: 総合推奨馬)に分けた
+const recommendEl = document.getElementById("prediction-recommend");
+const isPaceView = () => predictionView === "pace" || predictionView === "recommend";
+// 同競馬場タブ(2026-12-12): このレースと同じ競馬場の走だけの馬柱。GET /api/races/:id/horse-history?track=1 をタブを開いたときだけ取る
+const umabashiraTrackEl = document.getElementById("prediction-umabashira-track");
+let trackHistory = null; // { raceId, status: "loading"|"done"|"error", data }
 const finishEl = document.getElementById("prediction-finish");
 
 // 2026-12-12: タブを2段に(上の段「出走馬」「情報」、下の段はその中のタブ)。下の段のボタンは以前の1段のタブのまま(data-view)。
 // 上の段を押すと、その中で最後に見ていたタブ(初めは先頭)を開く。上の段の「結果」は結果のあるレースだけ出し、下の段は無い
-const VIEW_GROUP = { card: "horses", umabashira: "horses", pace: "info", finish: "info", result: "result" };
+const VIEW_GROUP = { card: "horses", umabashira: "horses", "umabashira-track": "horses", pace: "info", recommend: "info", finish: "info", result: "result" };
 const lastViewOfGroup = { horses: "card", info: "pace", result: "result" };
 function setupPredictionViewTabs() {
   document.querySelectorAll(".prediction-group-tab").forEach(tab => {
@@ -631,10 +638,13 @@ function setupPredictionViewTabs() {
       });
       horsesEl.hidden = predictionView !== "card";
       if (umabashiraEl) umabashiraEl.hidden = predictionView !== "umabashira";
+      if (umabashiraTrackEl) umabashiraTrackEl.hidden = predictionView !== "umabashira-track";
       if (paceEl) paceEl.hidden = predictionView !== "pace";
+      if (recommendEl) recommendEl.hidden = predictionView !== "recommend";
       if (finishEl) finishEl.hidden = predictionView !== "finish";
       if (resultEl) resultEl.hidden = predictionView !== "result";
       ensureRaceResults();
+      ensureTrackHistory();
       ensureHorseBest();
       ensureJockeyCourse();
       ensurePaceWeights();
@@ -776,7 +786,7 @@ function renderRaceResults() {
 // 馬柱・展開・時計タブを表示している時だけ、今のレースの持ちタイムを1回取得する(両タブで共用)。
 // 取得後に馬柱を描き直す(renderUmabashira() の中で展開・時計タブも描き直す)。
 function ensureHorseBest() {
-  if (!selectedRace || (predictionView !== "umabashira" && predictionView !== "pace")) return;
+  if (!selectedRace || (predictionView !== "umabashira" && predictionView !== "umabashira-track" && !isPaceView())) return;
   const rid = selectedRace.id;
   if (horseBest && horseBest.raceId === rid) return; // 取得済み・取得中・失敗済み
   horseBest = { raceId: rid, status: "loading", data: null };
@@ -880,20 +890,59 @@ function ubRunCellHtml(r) {
 function renderUmabashira() {
   // 展開・時計タブも同じきっかけ(出走馬・過去走・持ちタイムの更新)で描き直す。
   renderPace();
-  if (!umabashiraEl || !selectedRace) return;
+  renderUmabashiraTrack();
+  renderUmabashiraInto(umabashiraEl, horseHistory, ["前走", "2走前", "3走前", "4走前", "5走前"]);
+}
+
+// 同競馬場タブ(2026-12-12): 同じ競馬場の走だけの直近5走。取得前・取得中は案内だけ
+function renderUmabashiraTrack() {
+  if (!umabashiraTrackEl || !selectedRace) return;
+  const th = trackHistory && trackHistory.raceId === selectedRace.id ? trackHistory : null;
+  const track = selectedRace.track || "同じ競馬場";
+  if (!th || th.status !== "done") {
+    umabashiraTrackEl.innerHTML = `<p class="pace-none">${th && th.status === "error" ? "読み込めませんでした" : `${escapeHtml(track)}での成績を読み込み中…`}</p>`;
+    return;
+  }
+  renderUmabashiraInto(umabashiraTrackEl, th.data, ["1", "2", "3", "4", "5"].map(n => `${track} ${n}`),
+    `<p class="ub-track-note">${escapeHtml(track)}で走ったレースだけを新しい順に最大5走(このレースより前)。${escapeHtml(track)}で走ったことの無い馬は空欄です。</p>`);
+}
+
+function ensureTrackHistory() {
+  if (!selectedRace || predictionView !== "umabashira-track") return;
+  const rid = selectedRace.id;
+  if (trackHistory && trackHistory.raceId === rid) { renderUmabashiraTrack(); return; }
+  trackHistory = { raceId: rid, status: "loading", data: null };
+  renderUmabashiraTrack();
+  authedFetch(`/api/races/${rid}/horse-history?track=1`)
+    .then(res => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+    .then(data => {
+      if (!trackHistory || trackHistory.raceId !== rid) return;
+      trackHistory = { raceId: rid, status: "done", data: data && typeof data === "object" ? data : {} };
+      if (selectedRace && selectedRace.id === rid) renderUmabashiraTrack();
+    })
+    .catch(() => {
+      if (!trackHistory || trackHistory.raceId !== rid) return;
+      trackHistory = { raceId: rid, status: "error", data: null };
+      if (selectedRace && selectedRace.id === rid) renderUmabashiraTrack();
+    });
+}
+
+// el: 描く先、history: 馬名→走の配列(新しい順)、headLabels: 走の列の見出し、note: 表の上の注記(HTML)
+function renderUmabashiraInto(el, history, headLabels, note = "") {
+  if (!el || !selectedRace) return;
   const hasUnconfirmedNumbers = selectedRace.entries.some((e) => e.horse_number === null || e.horse_number === undefined);
   const entries = hasUnconfirmedNumbers
     ? [...selectedRace.entries].sort((a, b) => String(a.horse_name || "").localeCompare(String(b.horse_name || ""), "ja"))
     : [...selectedRace.entries].sort((a, b) => Number(a.horse_number) - Number(b.horse_number));
   if (!entries.length) {
-    umabashiraEl.innerHTML = `<p class="prediction-no-entries">出走馬が登録されていません。</p>`;
+    el.innerHTML = `<p class="prediction-no-entries">出走馬が登録されていません。</p>`;
     return;
   }
-  const head = ["前走", "2走前", "3走前", "4走前", "5走前"].slice(0, UB_RUNS);
+  const head = headLabels.slice(0, UB_RUNS);
   const rows = entries.map(e => {
     const hasNumber = e.horse_number !== null && e.horse_number !== undefined;
     const n = hasNumber ? Number(e.horse_number) : null;
-    const runs = horseHistory[normalizeHorseName(e.horse_name)] || [];
+    const runs = history[normalizeHorseName(e.horse_name)] || [];
     const w = e.weight_carried;
     const meta = [
       e.sex_age ? String(e.sex_age) : null,
@@ -918,7 +967,7 @@ function renderUmabashira() {
         ${Array.from({ length: UB_RUNS }, (_, i) => ubRunCellHtml(runs[i])).join("")}
       </tr>`;
   }).join("");
-  umabashiraEl.innerHTML = `
+  el.innerHTML = `${note}
     <div class="ub-scroll">
       <table class="ub-table">
         <thead><tr><th class="ub-horse">馬名</th><th class="ub-best-head">持ちタイム<br><small>${escapeHtml(formatCourseText(selectedRace.course_type, selectedRace.distance) || "同条件")}</small></th>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead>
@@ -926,7 +975,7 @@ function renderUmabashira() {
       </table>
     </div>`;
 
-  umabashiraEl.querySelectorAll(".ub-mark-select").forEach(select => {
+  el.querySelectorAll(".ub-mark-select").forEach(select => {
     select.addEventListener("change", () => {
       if (!select.dataset.horseNumber) return; // 枠番・馬番未確定(disabled)の二重ガード
       setHorseMark(Number(select.dataset.horseNumber), select.value || "");
@@ -1006,7 +1055,7 @@ let jockeyCourse = null; // { raceId, status: "loading"|"done"|"error"|"paused",
 let paceJockeySort = "number"; // "number" | "rides" | "win" | "show"
 
 function ensureJockeyCourse() {
-  if (!selectedRace || predictionView !== "pace") return;
+  if (!selectedRace || !isPaceView()) return;
   const rid = selectedRace.id;
   if (jockeyCourse && jockeyCourse.raceId === rid) return; // 取得済み・取得中・失敗済み
   jockeyCourse = { raceId: rid, status: "loading", data: null };
@@ -1226,7 +1275,7 @@ function paceWeightsKey() {
 }
 
 function ensurePaceWeights(force = false) {
-  if (!selectedRace || predictionView !== "pace") return;
+  if (!selectedRace || !isPaceView()) return;
   const key = paceWeightsKey();
   if (!force && paceWeights && paceWeights.key === key) return;
   paceWeights = { key, status: "loading", data: null };
@@ -1350,7 +1399,7 @@ function paceTuneHtml(race, tune, num, maxNum) {
 }
 // 調整の操作。値を変えたら保存して描き直す(ドラッグ中は数字だけ変える)
 function setupPaceTune() {
-  const box = paceEl.querySelector(".pace-tune");
+  const box = recommendEl?.querySelector(".pace-tune");
   if (!box || !selectedRace) return;
   const race = selectedRace;
   box.addEventListener("toggle", () => { paceTuneOpen = box.open; });
@@ -1472,7 +1521,7 @@ async function applyRecommendMarks(btn) {
 
 // 総合推奨馬の表の並べ替え(合計〈2026-10-25。2026-11-04〜既定・左端〉 / 軸指数 / 相手指数)
 function setupPaceTotalSort() {
-  paceEl.querySelectorAll(".pace-total-sort-btn").forEach(btn => {
+  recommendEl?.querySelectorAll(".pace-total-sort-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       paceTotalSort = btn.dataset.totalSort;
       renderPace();
@@ -1606,9 +1655,11 @@ function renderPace() {
   const entries = paceEntries();
   if (!entries.length) {
     paceEl.innerHTML = `<p class="prediction-no-entries">出走馬が登録されていません。</p>`;
+    if (recommendEl) recommendEl.innerHTML = paceEl.innerHTML;
     return;
   }
-  paceEl.innerHTML = paceRecommendSectionHtml(entries) + paceStyleSectionHtml(entries) + paceCorrectedSectionHtml(entries) + paceJockeySectionHtml();
+  paceEl.innerHTML = paceStyleSectionHtml(entries) + paceCorrectedSectionHtml(entries) + paceJockeySectionHtml();
+  if (recommendEl) recommendEl.innerHTML = paceRecommendSectionHtml(entries);
   paceEl.querySelectorAll(".pace-sort-btn[data-sort]").forEach(btn => { // 騎手の表だけ(総合推奨馬の表は data-total-sort)
     btn.addEventListener("click", () => {
       paceJockeySort = btn.dataset.sort;
@@ -1617,7 +1668,7 @@ function renderPace() {
   });
   setupPaceTotalSort();
   setupPaceTune();
-  paceEl.querySelector(".pace-apply-marks-btn")?.addEventListener("click", (e) => applyRecommendMarks(e.currentTarget));
+  recommendEl?.querySelector(".pace-apply-marks-btn")?.addEventListener("click", (e) => applyRecommendMarks(e.currentTarget));
   // 展開・時計タブを表示中なら騎手成績・比率を取得する(取得済み・別タブ表示中なら何もしない)。
   ensureJockeyCourse();
   ensurePaceWeights();
@@ -1852,8 +1903,9 @@ function applyPrediction() {
     if (select) select.value = mark;
   });
   // 馬柱タブの印セレクト(2026-10-03追加)も同じ印で揃える。
-  if (umabashiraEl) {
-    umabashiraEl.querySelectorAll(".ub-mark-select").forEach(select => {
+  for (const ubEl of [umabashiraEl, umabashiraTrackEl]) { // 同競馬場タブ(2026-12-12)も同じ
+    if (!ubEl) continue;
+    ubEl.querySelectorAll(".ub-mark-select").forEach(select => {
       if (!select.dataset.horseNumber) return;
       select.value = map.get(Number(select.dataset.horseNumber)) || "";
     });
