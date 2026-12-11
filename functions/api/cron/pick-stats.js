@@ -58,7 +58,8 @@ export async function onRequestPost(context) {
     const okFin = fin == null || (Array.isArray(fin.w) && fin.w.length > 0 && fin.w.every(Number.isFinite)
       && isMap(fin.base) && Object.values(fin.base).every((v) => Array.isArray(v) && Number.isFinite(v[0]))
       && isMap(fin.cls) && Object.values(fin.cls).every(Number.isFinite) && isMap(fin.gap) && Object.values(fin.gap).every(Number.isFinite)
-      && ["ta", "gb", "gc"].every((k) => fin[k] == null || Number.isFinite(fin[k])));
+      && ["ta", "gb", "gc"].every((k) => fin[k] == null || Number.isFinite(fin[k]))
+      && (fin.gm == null || (isMap(fin.gm) && Object.values(fin.gm).every((v) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)))));
     if (pop.v !== POPULARITY_VERSION || !okW || !okOdds || !okOb || !okEnc || !okFin || JSON.stringify(pop).length > 400000) return jsonError("popularity の形が不正です", 400);
   }
   // 予想人気の検証(省略可)。形と大きさだけ確かめる
@@ -69,7 +70,7 @@ export async function onRequestPost(context) {
   try {
     const saved = await savePickStats(context.env.DB, { marker: data.marker ?? null, stats });
     if (conf != null) await saveRaceConfidence(context.env.DB, { v: conf.v, w: conf.w, groups: conf.groups });
-    if (pop != null) await savePopularityModel(context.env.DB, { v: pop.v, w: pop.w, odds: pop.odds, ob: pop.ob || null, enc: pop.enc || null, races: Number(pop.races) || 0, fin: pop.fin ? { w: pop.fin.w, base: pop.fin.base, cls: pop.fin.cls, gap: pop.fin.gap, ta: pop.fin.ta ?? null, gb: pop.fin.gb ?? null, gc: pop.fin.gc ?? null, races: Number(pop.fin.races) || 0 } : null });
+    if (pop != null) await savePopularityModel(context.env.DB, { v: pop.v, w: pop.w, odds: pop.odds, ob: pop.ob || null, enc: pop.enc || null, races: Number(pop.races) || 0, fin: pop.fin ? { w: pop.fin.w, base: pop.fin.base, cls: pop.fin.cls, gap: pop.fin.gap, ta: pop.fin.ta ?? null, gb: pop.fin.gb ?? null, gc: pop.fin.gc ?? null, gm: pop.fin.gm ?? null, races: Number(pop.fin.races) || 0 } : null });
     if (review != null) await savePopularityReview(context.env.DB, review);
     return Response.json({ ok: true, ...saved, confidence: conf != null, popularity: pop != null, popularity_review: review != null });
   } catch (e) {

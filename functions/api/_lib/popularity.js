@@ -306,6 +306,9 @@ const FIN_BASE_MIN = 3;   // 勝ちタイムの平均を使う最低のレース
 const FIN_CLASS_MIN = 5;  // クラスの差を使う最低のレース数
 const FIN_GAP_MIN = 20;   // 着差の平均を使う最低の頭数
 const FIN_GAP_MAX = 10;   // 勝ち馬との差がこれ(秒)を超える馬は着差の平均に入れない(大きく離された馬・記録の誤り)
+// 着差の比の上下限(2026-12-11。仮想 k 位の点の差 ÷ その順位の平均の点の差)
+const FIN_GM_RATIO_MIN = 0.25;
+const FIN_GM_RATIO_MAX = 3;
 const finBand = (n) => (n <= 10 ? 0 : n <= 14 ? 1 : 2);
 const finBaseKey = (track, ct, dist, cond) => (cond ? `${track}|${ct}|${dist}|${cond}` : `${track}|${ct}|${dist}`);
 const dotW = (x, w) => x.reduce((t, v, i) => t + v * (w[i] || 0), 0);
@@ -345,6 +348,12 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
   // クラスの差・着差(仮想の着順ごと)
   const cls = new Map();
   const gap = new Map();
+  // gm(2026-12-11 ユーザー指摘「ほぼ全レースで1着と2着が0.8〜1.0秒以上離れる」で追加):
+  //   "頭数帯|k" → [実際の k+1 着と1着の差の平均(1000mあたり), 仮想 k+1 位と仮想1位の点の差の平均]
+  //   以前の gc + gb ×点の差 は、仮想2位の馬が実際には後ろの着順に来ることが多いため、その馬の実際の着差の平均(約0.95秒)になっていた。
+  //   着順ごとの実際の着差(1着と2着なら約0.3秒)を物差しにし、点の差がその順位の平均より大きければ広げ、小さければ縮める
+  const gmG = new Map();
+  const gmD = new Map();
   for (const { r, i, race, times, dist, wt } of timed) {
     const k = base[finBaseKey(race.track, race.course_type, dist, race.track_condition || null)] ? finBaseKey(race.track, race.course_type, dist, race.track_condition || null) : finBaseKey(race.track, race.course_type, dist, null);
     if (base[k]) add(cls, `${race.course_type}|${raceClassOf(race) || ""}`, (wt - base[k][0]) / (dist / 1000));
@@ -355,6 +364,14 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
       const t = times.get(r.horses[j].hn);
       if (t > 0 && t - wt >= 0 && t - wt < FIN_GAP_MAX) add(gap, `${band}|${rank}`, (t - wt) / (dist / 1000));
     });
+    const act = r.horses.map((h) => times.get(h.hn)).filter((t) => t > 0).sort((a, b) => a - b);
+    if (act.length === r.horses.length && act[0] === wt) {
+      for (let k = 1; k < act.length; k++) {
+        if (act[k] - wt >= FIN_GAP_MAX) break;
+        add(gmG, `${band}|${k}`, (act[k] - wt) / (dist / 1000));
+        add(gmD, `${band}|${k}`, s[order[0]] - s[order[k]]);
+      }
+    }
   }
   const round3 = (x) => Math.round(x * 1000) / 1000;
   const clsOut = Object.fromEntries([...cls].filter(([, [, c]]) => c >= FIN_CLASS_MIN).map(([k, [s, c]]) => [k, round3(s / c)]));
@@ -388,6 +405,8 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
     cls: clsOut,
     gap: Object.fromEntries([...gap].filter(([, [, c]]) => c >= FIN_GAP_MIN).map(([k, [s, c]]) => [k, round3(s / c)])),
     ta: Math.round(ta * 1e5) / 1e5,
+    gm: Object.fromEntries([...gmG].filter(([k, [, c]]) => c >= FIN_GAP_MIN && gmD.get(k)?.[1] === c)
+      .map(([k, [sg, c]]) => [k, [round3(sg / c), round3(gmD.get(k)[0] / c)]])),
     gb: gb === null ? null : round3(gb),
     gc: gc === null ? null : round3(gc),
     races: usable.length,
@@ -429,10 +448,17 @@ export function predictFinish(model, inputs, race) {
   const band = finBand(inputs.length);
   const smax = s[order[0]];
   const horses = new Array(inputs.length);
+  let prevGap = 0;
   order.forEach((i, rank) => {
     let gapSec = 0;
     if (rank > 0) {
-      if (Number.isFinite(fin.gb) && Number.isFinite(fin.gc)) gapSec = Math.max(0, fin.gc + fin.gb * (smax - s[i])) * km;
+      let gm = null;
+      for (let k = rank; k >= 1 && !gm; k--) gm = fin.gm?.[`${band}|${k}`] || null;
+      if (gm) {
+        // 着順ごとの実際の着差の平均 ×(点の差 ÷ その順位の平均の点の差)。前の馬より前には出さない
+        const ratio = gm[1] > 0 ? Math.min(FIN_GM_RATIO_MAX, Math.max(FIN_GM_RATIO_MIN, (smax - s[i]) / gm[1])) : 1;
+        gapSec = Math.max(prevGap, gm[0] * ratio * km);
+      } else if (Number.isFinite(fin.gb) && Number.isFinite(fin.gc)) gapSec = Math.max(0, fin.gc + fin.gb * (smax - s[i])) * km;
       else {
         // 以前の式(gb・gc が無い): 頭数帯×順位の平均。表に無い順位は一つ上の順位の差
         let g = null;
@@ -440,6 +466,7 @@ export function predictFinish(model, inputs, race) {
         gapSec = (g || 0) * km;
       }
     }
+    prevGap = gapSec;
     horses[i] = {
       rank: rank + 1,
       win: Math.round((e[i] / Z) * 1000) / 1000,

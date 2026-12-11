@@ -131,6 +131,17 @@ test("仮想着順: 強い馬を上に並べ、1着のタイムは同じ条件�
   const t0 = predictFinish(withTa, inputs, raceOf()).horses.find((h) => h.rank === 1).time;
   const t1 = predictFinish(withTa, fast, raceOf()).horses.find((h) => h.rank === 1).time;
   assert.ok(t1 < t0);
+  // 着差(gm): 着順ごとの実際の着差(1着と2着は 0.2 秒)が物差し。点の差がその順位の平均と同じならほぼその差になる
+  assert.ok(pm.fin.gm && Math.abs(pm.fin.gm["0|1"][0] - 0.2 / 1.2) < 1e-3);
+  const byRank = (o) => [...o.horses].sort((a, b) => a.rank - b.rank).map((h) => h.time);
+  const tt = byRank(out);
+  assert.ok(tt[1] - tt[0] <= 0.8, `1着と2着の差 ${tt[1] - tt[0]}`);
+  for (let k = 1; k < tt.length; k++) assert.ok(tt[k] >= tt[k - 1]);
+  // 仮想1位と2位の点が近いほど差が小さい(比の下限まで)
+  const close = { ...pm, fin: { ...pm.fin, gm: { "0|1": [0.5, 10], "0|2": [0.8, 10], "0|3": [1, 10] } } };
+  const far = { ...pm, fin: { ...pm.fin, gm: { "0|1": [0.5, 0.01], "0|2": [0.8, 0.01], "0|3": [1, 0.01] } } };
+  const dClose = byRank(predictFinish(close, inputs, raceOf())), dFar = byRank(predictFinish(far, inputs, raceOf()));
+  assert.ok(dClose[1] - dClose[0] < dFar[1] - dFar[0]);
 });
 
 test("オッズの目安: 点の差から出すので、人気の順とオッズの順が逆転せず、拮抗したレースは近いオッズになる", () => {
