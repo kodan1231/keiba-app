@@ -1649,6 +1649,16 @@ body.history-selection-mode .group-detail-actions {
 .stats-tabs::-webkit-scrollbar { display: none; }
 .stats-tab { flex: 0 0 auto; white-space: nowrap; }
 @media (max-width: 600px) { .stats-tab { padding: 8px 12px; } .stats-tab.active { padding-top: 10px; } }
+/* 集計画面の上の段「個人成績」「ランキング」(2026-12-12)は今までのタブの見た目、下の段(今までのタブ)は小さめの丸いボタン */
+.stats-top-tab {
+  background: transparent; border: 1px solid var(--rule-strong); border-bottom: none; padding: 9px 18px;
+  font-family: var(--font-body); font-size: 14px; color: var(--ink-soft); cursor: pointer; position: relative; top: 2px;
+  flex: 0 0 auto; white-space: nowrap;
+}
+.stats-top-tab.active { background: var(--paper-raised); color: var(--ink); font-weight: 700; top: 0; padding-top: 11px; }
+.stats-sub-tabs { border-bottom: none; gap: 6px; flex-wrap: wrap; overflow: visible; }
+.stats-sub-tabs .stats-tab { border: 1px solid var(--rule-strong); border-radius: 999px; padding: 4px 12px; top: 0; font-size: 12.5px; }
+.stats-sub-tabs .stats-tab.active { background: var(--ink); color: var(--paper); padding-top: 4px; }
 
 /* ---------- データ検索ページ ---------- */
 .ds-filters {
@@ -1790,6 +1800,11 @@ body.history-selection-mode .group-detail-actions {
 .gr-year-more summary { cursor: pointer; font-size: 13px; }
 .gr-result-table td, .gr-result-table th { white-space: nowrap; }
 .gr-payout-cell { font-family: var(--font-mono); text-align: left; }
+/* 集計画面のランキング(2026-12-12): 的中率・回収率の2つの表を並べる。自分の行は色付け */
+.ranking-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px 22px; }
+.ranking-grid .stats-subheading { margin-top: 0; }
+.stats-table tr.ranking-me td { background: var(--paper-raised); font-weight: 700; }
+.stats-sub-tabs { margin-top: 6px; }
 .gr-trend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px 22px; }
 .gr-trend-grid .stats-subheading { margin-top: 0; }
 

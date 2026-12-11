@@ -1,3 +1,67 @@
+// ---------- 上の段: 個人成績/ランキング(2026-12-12 ユーザー要望。docs/design/stats-rules.md「ランキング」) ----------
+// 個人成績の中は今までのタブ(下の段)。ランキングは初めて開いたときに1回だけ GET /api/stats/ranking を読む(夜間に数えた1行)
+let rankingData = null; // { status: "loading"|"done"|"error", data }
+let rankingPeriod = "all";
+document.querySelectorAll(".stats-top-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".stats-top-tab").forEach((t) => t.classList.toggle("active", t === tab));
+    const ranking = tab.dataset.top === "ranking";
+    document.getElementById("stats-personal").hidden = ranking;
+    document.getElementById("stats-ranking").hidden = !ranking;
+    if (ranking) loadRanking();
+  });
+});
+document.querySelectorAll("#ranking-period-filter .horse-row-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    rankingPeriod = btn.dataset.value;
+    document.querySelectorAll("#ranking-period-filter .horse-row-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    renderRanking();
+  });
+});
+
+function loadRanking() {
+  if (rankingData) { renderRanking(); return; }
+  rankingData = { status: "loading", data: null };
+  renderRanking();
+  authedFetch("/api/stats/ranking")
+    .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+    .then((data) => { rankingData = { status: "done", data }; renderRanking(); })
+    .catch(() => { rankingData = null; renderRanking(true); });
+}
+
+function renderRanking(failed = false) {
+  const note = document.getElementById("ranking-note");
+  const hitTable = document.getElementById("ranking-hit-table");
+  const rateTable = document.getElementById("ranking-rate-table");
+  if (!note || !hitTable || !rateTable) return;
+  const empty = (msg) => { hitTable.innerHTML = rateTable.innerHTML = `<tr><td class="table-empty">${escapeHtml(msg)}</td></tr>`; };
+  if (failed) { note.textContent = ""; empty("読み込めませんでした(もう一度タブを開くと読み直します)"); return; }
+  if (!rankingData || rankingData.status === "loading") { note.textContent = ""; empty("読み込み中…"); return; }
+  const d = rankingData.data || {};
+  if (d.none) { note.textContent = ""; empty("まだ集計されていません(毎晩の計算で作ります)"); return; }
+  const periodLabel = { all: "通算", year: `${d.year}年`, month: `${String(d.month || "").replace("-", "年")}月` }[rankingPeriod];
+  const at = d.computed_at ? new Date(d.computed_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  note.textContent = `${periodLabel}。結果の出たレースを${d.min_races}レース以上買った人だけ。的中率はレース単位(1枚でも当たれば的中)、` +
+    `回収率は払戻(確定分)÷購入。アプリでの購入とCSV取込の両方を数えます。毎晩まとめて集計(${at}時点)。`;
+  const rows = (d.periods && d.periods[rankingPeriod]) || [];
+  if (!rows.length) { empty("載せられる人がいません"); return; }
+  const table = (sorted, key) => {
+    let rank = 0, prev = null;
+    const body = sorted.map((r, i) => {
+      const v = r[key];
+      if (v !== prev) { rank = i + 1; prev = v; }
+      const mine = r.name === d.me;
+      return `<tr class="${mine ? "ranking-me" : ""}"><td>${rank}</td><td class="table-name">${escapeHtml(r.name)}${mine ? "(自分)" : ""}</td>` +
+        `<td>${key === "hit_rate" ? `<strong>${r.hit_rate}%</strong>` : `${r.hit_rate}%`}</td>` +
+        `<td>${key === "rate" ? `<strong>${r.rate != null ? r.rate + "%" : "-"}</strong>` : (r.rate != null ? r.rate + "%" : "-")}</td>` +
+        `<td>${r.races}</td></tr>`;
+    }).join("");
+    return `<tr><th>順位</th><th>ユーザー</th><th>的中率</th><th>回収率</th><th>レース数</th></tr>${body}`;
+  };
+  hitTable.innerHTML = table([...rows].sort((a, b) => b.hit_rate - a.hit_rate || b.races - a.races), "hit_rate");
+  rateTable.innerHTML = table([...rows].sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1) || b.races - a.races), "rate");
+}
+
 // ---------- タブ切り替え ----------
 document.querySelectorAll(".stats-tab").forEach((tab) => {
   tab.addEventListener("click", () => {

@@ -19,7 +19,13 @@
 
   <main class="stats-main">
 
-    <nav class="stats-tabs">
+    <!-- 上の段(2026-12-12 ユーザー要望): 個人成績(下の段に今までのタブ)/ランキング(登録者全員の的中率・回収率の順位)。stats.js の setupStatsTopTabs -->
+    <nav class="stats-tabs stats-top-tabs">
+      <button type="button" class="stats-top-tab active" data-top="personal">個人成績</button>
+      <button type="button" class="stats-top-tab" data-top="ranking">ランキング</button>
+    </nav>
+    <div id="stats-personal">
+    <nav class="stats-tabs stats-sub-tabs">
       <button type="button" class="stats-tab active" data-tab="overall">総合成績</button>
       <button type="button" class="stats-tab" data-tab="race">レース別</button>
       <button type="button" class="stats-tab" data-tab="track">競馬場別</button>
@@ -114,6 +120,28 @@
       <div class="table-wrap"><table class="stats-table" id="horse-rate-table"></table></div>
       <h3 class="stats-subheading">購入回数の多い順(トップ10)</h3>
       <div class="table-wrap"><table class="stats-table" id="horse-count-table"></table></div>
+    </section>
+    </div>
+
+    <!-- ランキング(2026-12-12。docs/design/stats-rules.md「ランキング」。夜間に数えた順位を GET /api/stats/ranking で読む) -->
+    <section class="stats-section" id="stats-ranking" hidden>
+      <h2 class="stats-heading">ランキング</h2>
+      <div class="horse-index-rows category-filter" id="ranking-period-filter">
+        <button type="button" class="horse-row-btn active" data-value="all">通算</button>
+        <button type="button" class="horse-row-btn" data-value="year">今年</button>
+        <button type="button" class="horse-row-btn" data-value="month">今月</button>
+      </div>
+      <p class="stats-note" id="ranking-note"></p>
+      <div class="ranking-grid">
+        <div>
+          <h3 class="stats-subheading">的中率順位</h3>
+          <div class="table-wrap"><table class="stats-table" id="ranking-hit-table"></table></div>
+        </div>
+        <div>
+          <h3 class="stats-subheading">回収率順位</h3>
+          <div class="table-wrap"><table class="stats-table" id="ranking-rate-table"></table></div>
+        </div>
+      </div>
     </section>
 
   </main>

@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { computeUserRanking, raceInfoOf, USER_RANKING_MIN_RACES } from "../functions/api/_lib/user-ranking.js";
+
+// 1人あたり n レース、各レースで1点100円。hitEvery 回に1回 300円の払戻
+function ticketsOf(userId, n, hitEvery, { date = "2026-12-01", startRace = 1 } = {}) {
+  return Array.from({ length: n }, (_, i) => ({
+    user_id: userId, race_id: startRace + i, race_date: date, track: "中山", race_number: 1,
+    amount: 100, payout: i % hitEvery === 0 ? 300 : 0, refunded: 0,
+  }));
+}
+
+test("ランキング: 的中率はレース単位、回収率は払戻÷購入。最低レース数に足りない人は載せない", () => {
+  const users = [{ id: 1, username: "a" }, { id: 2, username: "b" }, { id: 3, username: "c" }];
+  const tickets = [
+    ...ticketsOf(1, 10, 2),            // 10レース中5的中、払戻1500/購入1000
+    ...ticketsOf(2, 20, 4, { startRace: 100 }), // 20レース中5的中、払戻1500/購入2000
+    ...ticketsOf(3, USER_RANKING_MIN_RACES - 1, 1, { startRace: 200 }), // 足りない
+  ];
+  // 同じレースの2枚目(外れ)は的中率の分母を増やさない
+  tickets.push({ user_id: 1, race_id: 1, race_date: "2026-12-01", track: "中山", race_number: 1, amount: 100, payout: 0, refunded: 0 });
+  const r = computeUserRanking({ users, tickets, imported: [], raceInfo: new Map(), cancelled: new Set(), today: "2026-12-12" });
+  const a = r.periods.all.find((x) => x.name === "a");
+  const b = r.periods.all.find((x) => x.name === "b");
+  assert.equal(r.periods.all.length, 2);
+  assert.equal(a.races, 10);
+  assert.equal(a.hit_rate, 50);
+  assert.equal(a.rate, Math.round((1500 / 1100) * 1000) / 10);
+  assert.equal(b.hit_rate, 25);
+  assert.equal(b.rate, 75);
+  assert.equal(r.year, "2026");
+  assert.equal(r.month, "2026-12");
+});
+
+test("ランキング: 期間で分け、取りやめのレース・結果の出ていない未確定の購入は的中率に数えない。返還は的中ではない", () => {
+  const users = [{ id: 1, username: "a" }];
+  const tickets = [
+    ...ticketsOf(1, 10, 100, { date: "2025-05-01" }), // 去年(1レース目だけ的中)
+    ...ticketsOf(1, 10, 100, { date: "2026-12-05", startRace: 50 }),
+  ];
+  tickets.push({ user_id: 1, race_id: 900, race_date: "2026-12-06", amount: 100, payout: 100, refunded: 1 }); // 取りやめ
+  tickets.push({ user_id: 1, race_id: 901, race_date: "2026-12-06", amount: 100, payout: null, refunded: 0 }); // 未確定・結果なし
+  tickets.push({ user_id: 1, race_id: 902, race_date: "2026-12-06", amount: 100, payout: null, refunded: 0 }); // 未確定・着順あり
+  tickets.push({ user_id: 1, race_id: 903, race_date: "2026-12-06", amount: 100, payout: 100, refunded: 1 }); // 返還
+  const raceInfo = raceInfoOf([{ id: 901, finish_order: null, payouts: '{"refunds":{"horses":[3]}}' }, { id: 902, finish_order: "[3,1,2]", payouts: null }]);
+  const r = computeUserRanking({ users, tickets, imported: [], raceInfo, cancelled: new Set([900]), today: "2026-12-12" });
+  assert.equal(r.periods.all[0].races, 22); // 20 + 902 + 903
+  assert.equal(r.periods.year[0].races, 12);
+  assert.equal(r.periods.year[0].hits, 1);
+  assert.equal(r.periods.month[0].races, 12);
+});
+
+test("ランキング: CSV 取込の明細も数える(払戻は確定)", () => {
+  const users = [{ id: 1, username: "a" }];
+  const imported = Array.from({ length: 10 }, (_, i) => ({ user_id: 1, race_id: null, race_date: "2026-11-01", track: "東京", race_number: i + 1, amount: 200, payout: i < 2 ? 1000 : 0 }));
+  const r = computeUserRanking({ users, tickets: [], imported, raceInfo: new Map(), cancelled: new Set(), today: "2026-12-12" });
+  assert.equal(r.periods.all[0].races, 10);
+  assert.equal(r.periods.all[0].hit_rate, 20);
+  assert.equal(r.periods.all[0].rate, 100);
+  assert.equal(r.periods.month.length, 0);
+});
