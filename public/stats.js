@@ -279,6 +279,32 @@ function renderRatioBreakdowns(items) {
   renderRatioBars("ratio-jockey", jockeyRows, total);
 }
 
+// ---------- 総合成績: 馬券種別の成績(2026-12-11 ユーザー要望。docs/design/stats-rules.md「馬券種別の成績」) ----------
+// 券種ごとに購入・払戻(確定)・収支・回収率・的中率。計算は他の表と同じ computeGroupStats。
+// 的中率はその券種を買ったレースのうち、その券種の馬券が当たったレースの割合(レース単位)。並びは BET_TYPE_ORDER(定義外は末尾)
+function renderBetTypeTable(items) {
+  const table = document.getElementById("bettype-table");
+  if (!table) return;
+  const byType = groupBy(items, (t) => t.bet_type || "不明");
+  const keys = [...BET_TYPE_ORDER.filter((k) => byType.has(k)), ...[...byType.keys()].filter((k) => !BET_TYPE_ORDER.includes(k))];
+  if (!keys.length) {
+    table.innerHTML = `<tr><td class="table-empty">データがありません</td></tr>`;
+    return;
+  }
+  const head = `<tr><th>券種</th>${STAT_COLUMNS.map((c) => `<th>${c.label}</th>`).join("")}</tr>`;
+  const body = keys.map((k) => {
+    const s = computeGroupStats(byType.get(k));
+    return `<tr>
+      <td class="table-name">${escapeHtml(betTypeLabel(k))}</td>
+      <td>${formatYen(s.totalAmount)}</td>
+      <td>${formatYen(s.settledPayout)}</td>
+      <td class="${s.profit >= 0 ? "profit-plus" : "profit-minus"}">${formatSignedYen(s.profit)}</td>
+      <td>${s.rate !== null ? s.rate + "%" : "-"}</td>
+      <td title="${s.judgedRaces ? `${s.judgedRaces}レース中${s.hitRaces}レース的中` : ""}">${s.hitRate !== null ? s.hitRate + "%" : "-"}</td></tr>`;
+  }).join("");
+  table.innerHTML = head + body;
+}
+
 function sortIndicator(tableKey, key) {
   const state = sortState[tableKey];
   if (state.key !== key) return "";
@@ -691,6 +717,7 @@ async function loadAndRender() {
 
   renderOverall(filterByCategory(allTickets, categoryFilterState.overall));
   renderRatioBreakdowns(filterByCategory(allTickets, categoryFilterState.overall));
+  renderBetTypeTable(filterByCategory(allTickets, categoryFilterState.overall));
   renderRaceTable(filterByCategory(allTickets, categoryFilterState.race));
   renderRegionTables();
 }
@@ -722,6 +749,7 @@ setupStatsRegionFilters();
 setupCategoryFilter("overall-category-filter", "overall", () => {
   renderOverall(filterByCategory(allTickets, categoryFilterState.overall));
   renderRatioBreakdowns(filterByCategory(allTickets, categoryFilterState.overall));
+  renderBetTypeTable(filterByCategory(allTickets, categoryFilterState.overall));
 });
 setupCategoryFilter("race-category-filter", "race", () => {
   renderRaceTable(filterByCategory(allTickets, categoryFilterState.race));
