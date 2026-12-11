@@ -2,6 +2,7 @@
 // 個人成績の中は今までのタブ(下の段)。ランキングは初めて開いたときに1回だけ GET /api/stats/ranking を読む(夜間に数えた1行)
 let rankingData = null; // { status: "loading"|"done"|"error", data }
 let rankingPeriod = "all";
+let rankingBetType = "tan"; // 馬券別の券種(2026-12-12)
 document.querySelectorAll(".stats-top-tab").forEach((tab) => {
   tab.addEventListener("click", () => {
     document.querySelectorAll(".stats-top-tab").forEach((t) => t.classList.toggle("active", t === tab));
@@ -34,7 +35,10 @@ function renderRanking(failed = false) {
   const hitTable = document.getElementById("ranking-hit-table");
   const rateTable = document.getElementById("ranking-rate-table");
   if (!note || !hitTable || !rateTable) return;
-  const empty = (msg) => { hitTable.innerHTML = rateTable.innerHTML = `<tr><td class="table-empty">${escapeHtml(msg)}</td></tr>`; };
+  const empty = (msg) => {
+    hitTable.innerHTML = rateTable.innerHTML = `<tr><td class="table-empty">${escapeHtml(msg)}</td></tr>`;
+    for (const id of ["ranking-bt-share-table", "ranking-bt-hit-table", "ranking-bt-rate-table"]) { const t = document.getElementById(id); if (t) t.innerHTML = ""; }
+  };
   if (failed) { note.textContent = ""; empty("読み込めませんでした(もう一度タブを開くと読み直します)"); return; }
   if (!rankingData || rankingData.status === "loading") { note.textContent = ""; empty("読み込み中…"); return; }
   const d = rankingData.data || {};
@@ -60,6 +64,40 @@ function renderRanking(failed = false) {
   };
   hitTable.innerHTML = table([...rows].sort((a, b) => b.hit_rate - a.hit_rate || b.races - a.races), "hit_rate");
   rateTable.innerHTML = table([...rows].sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1) || b.races - a.races), "rate");
+  renderBetTypeRanking(d, rows);
+}
+
+// 馬券別のランキング(2026-12-12 ユーザー要望。docs/design/stats-rules.md「ランキング」)。各行の bt[券種] を使う。
+// 購入比率 = その券種の購入金額 ÷ その人の全購入金額(その券種を買った人だけ)。的中率・回収率はその券種で結果の出たレースが min_races 以上の人だけ
+function renderBetTypeRanking(d, rows) {
+  const filter = document.getElementById("ranking-bettype-filter");
+  const note = document.getElementById("ranking-bettype-note");
+  const ids = { share: "ranking-bt-share-table", hit_rate: "ranking-bt-hit-table", rate: "ranking-bt-rate-table" };
+  const tables = Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, document.getElementById(id)]));
+  if (!filter || !note || Object.values(tables).some((t) => !t)) return;
+  filter.innerHTML = BET_TYPE_ORDER.map((k) => `<button type="button" class="horse-row-btn${k === rankingBetType ? " active" : ""}" data-value="${k}">${escapeHtml(betTypeLabel(k))}</button>`).join("");
+  filter.querySelectorAll(".horse-row-btn").forEach((btn) => btn.addEventListener("click", () => {
+    rankingBetType = btn.dataset.value;
+    renderBetTypeRanking(d, rows);
+  }));
+  const label = betTypeLabel(rankingBetType);
+  note.textContent = `購入比率は${label}の購入金額 ÷ その人の全購入金額(${label}を買った人だけ)。的中率・回収率は${label}で結果の出たレースを${d.min_races}レース以上買った人だけ(的中率は${label}の馬券が当たったレースの割合)。レース数は${label}を買ったレース。`;
+  const items = rows.filter((r) => r.bt && r.bt[rankingBetType]).map((r) => ({ name: r.name, ...r.bt[rankingBetType] }));
+  const pct = (v) => (v != null ? v + "%" : "-");
+  const render = (key) => {
+    const list = items.filter((x) => x[key] != null).sort((a, b) => b[key] - a[key] || b.races - a.races);
+    if (!list.length) return `<tr><td class="table-empty">載せられる人がいません</td></tr>`;
+    let rank = 0, prev = null;
+    const body = list.map((x, i) => {
+      if (x[key] !== prev) { rank = i + 1; prev = x[key]; }
+      const mine = x.name === d.me;
+      const cell = (k) => (k === key ? `<strong>${pct(x[k])}</strong>` : pct(x[k]));
+      return `<tr class="${mine ? "ranking-me" : ""}"><td>${rank}</td><td class="table-name">${escapeHtml(x.name)}${mine ? "(自分)" : ""}</td>` +
+        `<td>${cell("share")}</td><td>${cell("hit_rate")}</td><td>${cell("rate")}</td><td>${x.races}</td></tr>`;
+    }).join("");
+    return `<tr><th>順位</th><th>ユーザー</th><th>購入比率</th><th>的中率</th><th>回収率</th><th>レース数</th></tr>${body}`;
+  };
+  for (const [key, t] of Object.entries(tables)) t.innerHTML = render(key);
 }
 
 // ---------- タブ切り替え ----------

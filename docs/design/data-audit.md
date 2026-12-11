@@ -1,0 +1,48 @@
+# データ点検(2026-12-12)
+
+過去の初期に取り込んだデータの不整合・不足を見つけて補う仕組み。夜間に数え、管理画面「取り込み」タブの「データ点検」に件数と
+開催(日付×競馬場)ごとの netkeiba のレース一覧へのリンクを出す。管理者はブックマークレットの「まとめて取り込み」で取り直す。
+
+## 点検の項目(`functions/api/_lib/data-audit.js` の `AUDIT_CHECKS`)
+
+対象は**今日(日本時間)より前のレース**。海外(競馬場名に括弧があるもの)は除く。
+
+| code | 内容 | 直し方 |
+|---|---|---|
+| no_result | 結果(着順・払戻・全着順)が何も無い | netkeiba から取り直す |
+| no_full_result | 着順か払戻はあるが全着順(race_results)が無い | 同上 |
+| no_payout / no_finish | 着順と払戻の片方だけ | 同上 |
+| missing_jockey | 全着順に騎手が空の馬がいる(全馬) | 同上 |
+| missing_time / missing_corner / missing_last3f / missing_popularity / missing_body | 完走した馬(status=finished)のタイム・通過順・上がり3F・人気・馬体重が空 | 同上 |
+| missing_course / missing_condition / missing_weather | レースの芝ダ・距離 / 馬場 / 天候が無い | 同上 |
+| missing_odds | 完走した馬の単勝オッズが空 | 同上(下記) |
+| pending_payout | レースの払戻があるのに購入(tickets)の払戻が未確定 | 管理画面の「払戻を計算し直す」 |
+
+- 騎手名の頭の ▲☆△★◇(減量の印)は仕様どおり残しているもので、点検の対象ではない(エイリアスで直さない)。
+- **単勝オッズ・血統(馬情報)は「これから取り込む分で埋まればよい」方針**(2026-12-12 ユーザー判断)。単勝オッズは netkeiba の結果だけが持ち、
+  JRA 公式の結果には無いので、JRA 公式で取り込んだ分は増え続ける。一覧は参考で、必要な開催だけ netkeiba で取り直す。
+- 馬情報(horses)の不足は数えない(方針どおり今後の取り込みで埋める)。
+
+## 数え方・保存
+
+- レースの点検: 夜間の計算 `scripts/pace-nightly.mjs` の 2a が、もともと読んでいる races・race_results(全件)のついでに `computeRaceAudit` で数える。
+  races の SELECT に `weather`・`finish_order` を足しただけで、**読む行は増えない**。2a が読まない晩(換算の比が新しい・他の保存も済み)は数えない。
+  まだ一度も保存していなければ、2a の読み取りを起こす(`auditMissing`)。
+- 購入の点検: 「3. ランキング」(1晩1回)が読む tickets と、払戻が未確定の購入のレース(90件ずつ。SELECT に race_date・track・race_number を足した)から
+  `computeTicketAudit` で数える。追加の読み取りは無い。
+- 保存: `POST /api/cron/data-audit`(X-Cron-Secret)`{ part: "races" | "tickets", data: { counts, lists, race_ids? } }` → app_settings の1行(key `data_audit`)に
+  部分ごとに重ねて保存(`{ v, races: {..., computed_at}, tickets: {..., computed_at} }`)。
+- 1行の大きさ: 一覧は点検ごとに新しい開催から最大 `AUDIT_LIST_MAX`(400)件。各要素は `[日付, 競馬場, 地方0/1, [R...]]`。件数(races / jra / local / kaisai)は全部数える。
+  手元の写しで約27KB。
+
+## 画面(管理画面「取り込み」タブ)
+
+- `GET /api/admin/data-audit`(管理者)→ `{ checks, audit }`。
+- 点検ごとの件数の表(レース・中央・地方・開催)。「一覧」で開催の一覧(新しい順。表示を すべて/中央/地方 で切り替え)。
+- 各開催に netkeiba のレース一覧へのリンク:
+  - 中央 `https://race.netkeiba.com/top/race_list.html?kaisai_date=YYYYMMDD`
+  - 地方 `https://nar.netkeiba.com/top/race_list.html?kaisai_date=YYYYMMDD&kaisai_id=YYYY{競馬場コード}MMDD`(コードが分からない競馬場は kaisai_id なし)
+- まとめて取り込みの画面は、すでに結果があるレースのチェックを最初は外しているので、一覧の R を見て手でチェックする(画面に注記)。
+- 「払戻を計算し直す」: `POST /api/admin/data-audit/recompute`。点検が控えたレース(`tickets.race_ids`。最大500)を90件ずつ読み、
+  `recomputeTicketPayoutsForRaces` で購入の払戻を計算し直し、点検の購入の部分を空にする(次の晩に数え直す)。
+- 取り直した結果は、次に 2a が読む晩に点検から消える。

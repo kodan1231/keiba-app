@@ -1,0 +1,83 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { computeRaceAudit, computeTicketAudit, AUDIT_LIST_MAX } from "../functions/api/_lib/data-audit.js";
+
+const PAY = JSON.stringify({ win: [{ combo: "1", payout: 300 }] });
+const FO = JSON.stringify([1, 2, 3]);
+const race = (id, o = {}) => ({ id, race_date: "2026-12-01", track: "中山", race_number: id, course_type: "芝", distance: 1600, track_condition: "良", weather: "晴", finish_order: FO, payouts: PAY, ...o });
+const full = (race_id, o = {}) => ({ race_id, status: "finished", jockey: "騎手", time_text: "1:34.5", corner_positions: "1-1", final_furlong_time: 34.5, win_popularity: 1, body_weight: 480, win_odds: 2.5, ...o });
+
+test("不足の無いレースは数えない", () => {
+  const a = computeRaceAudit(new Map([[1, race(1)]]), [full(1)], "2026-12-12");
+  assert.deepEqual(a.counts, {});
+  assert.deepEqual(a.lists, {});
+});
+
+test("結果の有無・全着順の有無・払戻と着順の片方だけ", () => {
+  const races = new Map([
+    [1, race(1, { finish_order: null, payouts: null })], // 何も無い
+    [2, race(2)], // 着順・払戻はあるが全着順なし
+    [3, race(3, { payouts: null })], // 着順だけ
+    [4, race(4, { finish_order: "[]" })], // 払戻だけ
+  ]);
+  const a = computeRaceAudit(races, [full(3), full(4)], "2026-12-12");
+  assert.equal(a.counts.no_result.races, 1);
+  assert.equal(a.counts.no_full_result.races, 1);
+  assert.equal(a.counts.no_payout.races, 1);
+  assert.equal(a.counts.no_finish.races, 1);
+});
+
+test("今日以降と海外は見ない", () => {
+  const races = new Map([
+    [1, race(1, { race_date: "2026-12-12", finish_order: null, payouts: null })],
+    [2, race(2, { track: "シャティン(香港)", finish_order: null, payouts: null })],
+  ]);
+  assert.deepEqual(computeRaceAudit(races, [], "2026-12-12").counts, {});
+});
+
+test("全着順の空欄は完走した馬だけ(騎手は全馬)", () => {
+  const races = new Map([[1, race(1)], [2, race(2, { track: "大井" })]]);
+  const results = [
+    full(1, { status: "cancelled", time_text: null, corner_positions: null, win_odds: null }),
+    full(1, { win_odds: null }),
+    full(2, { jockey: "" }),
+  ];
+  const a = computeRaceAudit(races, results, "2026-12-12");
+  assert.deepEqual(Object.keys(a.counts).sort(), ["missing_jockey", "missing_odds"]);
+  assert.deepEqual(a.counts.missing_odds, { races: 1, jra: 1, local: 0, kaisai: 1 });
+  assert.deepEqual(a.counts.missing_jockey, { races: 1, jra: 0, local: 1, kaisai: 1 });
+  assert.deepEqual(a.lists.missing_jockey, [["2026-12-01", "大井", 1, [2]]]);
+});
+
+test("一覧は開催ごと・新しい順・上限まで", () => {
+  const races = new Map();
+  let id = 1;
+  for (let d = 0; d < AUDIT_LIST_MAX + 5; d++) {
+    const date = new Date(Date.UTC(2024, 0, 1) + d * 86400000).toISOString().slice(0, 10);
+    for (const r of [3, 1]) { races.set(id, race(id, { race_date: date, race_number: r, weather: null })); id++; }
+  }
+  const a = computeRaceAudit(races, [], "2026-12-12");
+  const l = a.lists.missing_weather;
+  assert.equal(a.counts.missing_weather.races, (AUDIT_LIST_MAX + 5) * 2);
+  assert.equal(a.counts.missing_weather.kaisai, AUDIT_LIST_MAX + 5);
+  assert.equal(l.length, AUDIT_LIST_MAX);
+  assert.ok(l[0][0] > l[1][0]);
+  assert.deepEqual(l[0][3], [1, 3]);
+});
+
+test("払戻が未確定の購入: レースの払戻があるものだけ・開催ごと", () => {
+  const tickets = [
+    { race_id: 10, payout: null }, { race_id: 10, payout: null }, { race_id: 11, payout: null },
+    { race_id: 12, payout: 0 }, { race_id: 13, payout: null },
+  ];
+  const raceRows = [
+    { id: 10, race_date: "2026-08-16", track: "大井", race_number: 7, payouts: PAY },
+    { id: 11, race_date: "2026-08-16", track: "大井", race_number: 3, payouts: PAY },
+    { id: 13, race_date: "2026-08-17", track: "中山", race_number: 1, payouts: null }, // 結果待ち
+  ];
+  const t = computeTicketAudit(tickets, raceRows);
+  assert.deepEqual(t.counts.pending_payout, { races: 2, jra: 0, local: 2, kaisai: 1, tickets: 3 });
+  assert.deepEqual(t.lists.pending_payout, [["2026-08-16", "大井", 1, [3, 7]]]);
+  assert.deepEqual(t.race_ids.sort(), [10, 11]);
+  assert.deepEqual(computeTicketAudit([], raceRows), { counts: {}, lists: {}, race_ids: [] });
+});

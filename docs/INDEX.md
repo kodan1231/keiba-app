@@ -72,6 +72,7 @@ DESIGN.md(索引)は各ファイルへのポインタのみ。経緯説明(「�
 | race-edit-lock.md | レース登録・編集 / ロック仕様 |
 | payout-refund.md | 払戻確定時のticket反映(全ユーザー対応) / 払戻確定バッジ・的中率集計の判定 / 返還(refund)処理 |
 | stats-rules.md | 集計ルール(収支・回収率・的中率の考え方) |
+| data-audit.md | 点検の項目 / 数え方・保存(夜間の 2a・3 のついで。app_settings の1行) / 画面(管理画面「取り込み」タブ・netkeiba のリンク・払戻の再計算) |
 | ops.md | CSSのキャッシュ対策 / DBマイグレーションの運用 / DBファイルの役割 / 自動テスト / バックアップ |
 
 ## docs/testing/ ファイル索引(2026-09-07に TESTING.md を機能単位で分割)

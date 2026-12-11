@@ -56,6 +56,7 @@ Cloudflare Pages + Pages Functions + D1 で動く、疑似馬券購入・収支�
 | 出走馬entriesマージ・バックフィル・枠番自動計算 | `functions/api/_lib/entries-merge.js` |
 | race_results 詳細記録 | `functions/api/_lib/race-results.js` |
 | 管理画面(先頭に「D1の使用量(今日)」。`functions/api/admin/d1-usage.js`。秘密情報 `CF_ANALYTICS_TOKEN` が必要) | `public/admin.js`, `public/admin.html`, `functions/api/admin/*` |
+| データ点検(過去のレース・全着順の不足を夜間に数え、管理画面「取り込み」タブで開催ごとの netkeiba のリンクと払戻の再計算。2026-12-12。`docs/design/data-audit.md`) | `functions/api/_lib/data-audit.js`(点検の項目・数え方), `functions/api/cron/data-audit.js`(保存), `functions/api/admin/data-audit/*`(読み取り・払戻の再計算), `public/admin.js`(`loadDataAudit`), `scripts/pace-nightly.mjs`(2a と「3.」で数える) |
 | DBスキーマ変更 | `schema.sql`, `migration.sql`(`archive/migrations` は不要) |
 | 自動テスト・push 時のチェック・週1回のバックアップ(2026-11-27。`docs/design/ops.md`) | `tests/*.test.mjs`, `scripts/check-syntax.mjs`, `.github/workflows/ci.yml`, `scripts/backup.mjs`(**作り直せない表を足したら `BACKUP_TABLES` に足す**), `scripts/backup-restore-sql.mjs`, `.github/workflows/backup.yml` |
 

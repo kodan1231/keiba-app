@@ -59,3 +59,16 @@ test("ランキング: CSV 取込の明細も数える(払戻は確定)", () => 
   assert.equal(r.periods.all[0].rate, 100);
   assert.equal(r.periods.month.length, 0);
 });
+
+test("ランキング: 馬券別の購入比率・的中率・回収率(的中率・回収率はその券種で最低レース数以上のときだけ)", () => {
+  const users = [{ id: 1, username: "a" }];
+  const tan = ticketsOf(1, 10, 2).map((t) => ({ ...t, bet_type: "tan" })); // 単勝 10レース・5的中・払戻1500/購入1000
+  // 同じレースで三連単 3レースだけ(外れ。1枚300円)
+  const san = [1, 2, 3].map((id) => ({ user_id: 1, race_id: id, race_date: "2026-12-01", track: "中山", race_number: 1, bet_type: "sanrentan", amount: 300, payout: 0, refunded: 0 }));
+  const imported = [{ user_id: 1, race_id: 4, race_date: "2026-12-01", track: "中山", race_number: 1, bet_type: "sanrentan", amount: 100, payout: 0 }];
+  const r = computeUserRanking({ users, tickets: [...tan, ...san], imported, raceInfo: new Map(), cancelled: new Set(), today: "2026-12-12" });
+  const a = r.periods.all[0];
+  assert.equal(a.races, 10);
+  assert.deepEqual(a.bt.tan, { share: 50, races: 10, hits: 5, hit_rate: 50, rate: 150 });
+  assert.deepEqual(a.bt.sanrentan, { share: 50, races: 4, hits: 0, hit_rate: null, rate: null });
+});

@@ -17,6 +17,8 @@
 //   2a'''.(2026-11-10)同じ読み取りで、結果のあるレースの推奨馬の印(結果登録の直前に記録した印。無ければ今の比率で採点し直した印)から、
 //      データ検索「推奨馬比較」タブの印ごとの的中・回収を
 //      POST /api/cron/pick-stats で保存する(同じ条件)。
+//   2a''''.(2026-12-12)同じ読み取りで、データ点検(過去のレース・全着順の不足)を数えて POST /api/cron/data-audit で保存する(同じ条件。docs/design/data-audit.md)。
+//   3.(2026-12-12)集計画面のランキング。同じ読み取りで、データ点検の「払戻が未確定の購入」も数える。
 // 失敗した条件は計算待ちに残し、最後に1分待ってもう一度やり直す。それでも残ったものを一覧に出し、終了コード1(GitHub のメールで分かる)。
 // 環境変数: KEIBA_BASE_URL(管理者用アプリ)、KEIBA_CRON_SECRET(管理者用アプリの秘密情報 PACE_CRON_SECRET と同じ値。ヘッダー X-Cron-Secret)
 //   CF_D1_TOKEN(D1 を読める Cloudflare の API トークン)、CF_ACCOUNT_ID・CF_D1_DATABASE_ID(省略時は本番の値)
@@ -166,6 +168,7 @@ let conversionFailed = null;
 let rankingFailed = null;
 let historyFailed = null;
 let pickStatsFailed = null;
+let auditFailed = null;
 if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await withinBudget("換算の比と偏り(2a)"))) {
   try {
     const { distanceRatiosState, computeConversionTables } = await import("../functions/api/_lib/distance-ratios.js");
@@ -194,6 +197,9 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     // BACKFILL_SIGNALS=true(手動実行の backfill_signals。2026-12-01)は過去のレースの目印を書くため、同じ採点をする
     const backfillSignals = process.env.BACKFILL_SIGNALS === "true";
     const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals;
+    // データ点検(2026-12-12。_lib/data-audit.js)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
+    const { computeRaceAudit, loadDataAudit } = await import("../functions/api/_lib/data-audit.js");
+    const auditMissing = !(await loadDataAudit(d1).catch(() => null))?.races;
     const doConversion = !st.running && (st.stale || process.env.FORCE_CONVERSION === "1");
     if (st.running) {
       console.log("換算の比と偏り: Cloudflare 側の距離の比の計算の途中なので、今夜はそちらに任せる");
@@ -202,7 +208,7 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     }
     const started = Date.now();
     let races = null, results = null, marker = 0;
-    if (doConversion || rankingMissing || historyMissing || pickStatsMissing) {
+    if (doConversion || rankingMissing || historyMissing || pickStatsMissing || auditMissing) {
       const readAll = async (sql, page) => {
         const out = [];
         for (let last = 0; ;) {
@@ -213,7 +219,8 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
         }
       };
       // race_name・class_flags・payouts(2026-11-10)は推奨馬比較用(読む行は同じ。払戻の JSON で1行が大きいので1回1000行)
-      races = new Map((await readAll("SELECT id, race_date, race_number, track, course_type, distance, track_condition, race_name, class_flags, payouts FROM races", 1000)).map((r) => [r.id, r]));
+      // weather・finish_order(2026-12-12)はデータ点検用(読む行は同じ)
+      races = new Map((await readAll("SELECT id, race_date, race_number, track, course_type, distance, track_condition, weather, finish_order, race_name, class_flags, payouts FROM races", 1000)).map((r) => [r.id, r]));
       // corner_positions・final_furlong_time(2026-11-07)は展開・同コースの物差し用(読む行は同じ)
       // horse_number・jockey・sex_age・weight_carried・body_weight(2026-11-10)は推奨馬比較の採点用(読む行は同じ)
       // win_popularity(2026-12-07)は予想人気の式の材料、win_odds(同日。@STEP: race_results_win_odds)は予想人気の検証用(読む行は同じ)
@@ -238,6 +245,16 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
       } catch (e) {
         historyFailed = `失敗(次の晩にやり直す) ${e.message}`;
         console.error(`展開・同コースの物差し: ${historyFailed}`);
+      }
+      // データ点検(2026-12-12。失敗しても続ける): 読んだ races・race_results で不足を数え、開催ごとの一覧と一緒に保存する
+      try {
+        const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); // 日本時間
+        const audit = computeRaceAudit(races, results, today);
+        await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "races", data: audit }) });
+        console.log(`データ点検: ${Object.entries(audit.counts).map(([k, c]) => `${k} ${c.races}`).join("・") || "不足なし"}(${(JSON.stringify(audit).length / 1024).toFixed(0)}KB)を保存`);
+      } catch (e) {
+        auditFailed = `失敗(次の晩にやり直す) ${e.message}`;
+        console.error(`データ点検: ${auditFailed}`);
       }
       // 推奨馬比較タブ(2026-11-10。失敗しても換算の比は続ける): 結果を登録する直前に記録した印(race_pick_records)があるレースはその印、
       // 無いレースはそのレースより前のデータだけ・今の比率で採点し直した印で、◎〇▲☆ごとの単勝・複勝の的中と払戻を
@@ -476,12 +493,12 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング"))) {
         }
       };
       const users = await pageAll("SELECT id, username FROM users");
-      const tickets = await pageAll("SELECT id, user_id, race_id, race_date, track, race_number, amount, payout, refunded FROM tickets");
+      const tickets = await pageAll("SELECT id, user_id, race_id, race_date, track, race_number, bet_type, amount, payout, refunded FROM tickets");
       const groups = new Map((await pageAll("SELECT id, user_id, race_id, race_date, track, race_number FROM imported_ticket_groups")).map((g) => [g.id, g]));
       const imported = [];
-      for (const it of await pageAll("SELECT id, group_id, amount, payout FROM imported_ticket_items")) {
+      for (const it of await pageAll("SELECT id, group_id, bet_type, amount, payout FROM imported_ticket_items")) {
         const g = groups.get(it.group_id);
-        if (g) imported.push({ user_id: g.user_id, race_id: g.race_id, race_date: g.race_date, track: g.track, race_number: g.race_number, amount: it.amount, payout: it.payout });
+        if (g) imported.push({ user_id: g.user_id, race_id: g.race_id, race_date: g.race_date, track: g.track, race_number: g.race_number, bet_type: it.bet_type, amount: it.amount, payout: it.payout });
       }
       const cancelled = new Set((await pageAll("SELECT id, json_extract(payouts, '$.race_cancelled') AS c FROM races", 5000)).filter((r) => Number(r.c) === 1).map((r) => Number(r.id)));
       // 払戻が未確定の購入のレースだけ、結果(着順か払戻レート)が出ているかを見る(90件ずつ。100バインド上限)
@@ -489,13 +506,23 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング"))) {
       const raceRows = [];
       for (let i = 0; i < pendingIds.length; i += 90) {
         const ids = pendingIds.slice(i, i + 90);
-        const { results } = await d1.prepare(`SELECT id, finish_order, payouts FROM races WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
+        const { results } = await d1.prepare(`SELECT id, race_date, track, race_number, finish_order, payouts FROM races WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
         raceRows.push(...results);
       }
       const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); // 日本時間
       const ranking = computeUserRanking({ users, tickets, imported, raceInfo: raceInfoOf(raceRows), cancelled, today });
       await api("/api/cron/user-ranking", { method: "POST", body: JSON.stringify({ ranking }) });
       const n = (p) => ranking.periods[p].length;
+      // データ点検の「払戻が未確定の購入」(2026-12-12)も同じ読み取りで数える(失敗してもランキングは保存済み)
+      try {
+        const { computeTicketAudit } = await import("../functions/api/_lib/data-audit.js");
+        const ta = computeTicketAudit(tickets, raceRows);
+        await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "tickets", data: ta }) });
+        console.log(`データ点検(購入): 払戻が未確定のまま ${ta.counts.pending_payout?.races || 0}レース`);
+      } catch (e) {
+        auditFailed = `購入の点検 失敗 ${e.message}`;
+        console.error(`データ点検: ${auditFailed}`);
+      }
       console.log(`ランキング: 購入 ${tickets.length}件・CSV 取込 ${imported.length}件から 通算${n("all")}人・今年${n("year")}人・今月${n("month")}人 を保存`);
     }
   } catch (e) {
@@ -507,6 +534,6 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング"))) {
 // ---- まとめ ----
 if (d1) console.log(`D1 の読み取り: ${d1.stats().rowsRead}行(${d1.stats().queries}回)`);
 if (budgetStopped) console.log(`打ち切り: ${budgetStopped}`);
-console.log(`まとめ: 比率 ${doneKeys.size}/${items.length}件 完了${failures.size ? ` / 失敗 ${failures.size}件` : ""}${items.length - doneKeys.size - failures.size > 0 ? ` / 次の回へ ${items.length - doneKeys.size - failures.size}件` : ""}${distanceFailed ? " / 距離の換算の比 失敗" : ""}${conversionFailed ? " / 換算の比と偏り 失敗" : ""}${rankingFailed ? " / 出走回数・勝利回数のトップ10 失敗" : ""}${historyFailed ? " / 展開・同コースの物差し 失敗" : ""}${pickStatsFailed ? " / 推奨馬比較 失敗" : ""}${adjustFailed ? " / 評価点の既定値 失敗" : ""}${userRankingFailed ? " / ランキング 失敗" : ""}`);
+console.log(`まとめ: 比率 ${doneKeys.size}/${items.length}件 完了${failures.size ? ` / 失敗 ${failures.size}件` : ""}${items.length - doneKeys.size - failures.size > 0 ? ` / 次の回へ ${items.length - doneKeys.size - failures.size}件` : ""}${distanceFailed ? " / 距離の換算の比 失敗" : ""}${conversionFailed ? " / 換算の比と偏り 失敗" : ""}${rankingFailed ? " / 出走回数・勝利回数のトップ10 失敗" : ""}${historyFailed ? " / 展開・同コースの物差し 失敗" : ""}${pickStatsFailed ? " / 推奨馬比較 失敗" : ""}${adjustFailed ? " / 評価点の既定値 失敗" : ""}${userRankingFailed ? " / ランキング 失敗" : ""}${auditFailed ? " / データ点検 失敗" : ""}`);
 for (const [k, msg] of failures) console.log(`  残り: ${k} … ${msg}`);
-if (failures.size || distanceFailed || conversionFailed || rankingFailed || historyFailed || pickStatsFailed || adjustFailed || userRankingFailed) process.exit(1);
+if (failures.size || distanceFailed || conversionFailed || rankingFailed || historyFailed || pickStatsFailed || adjustFailed || userRankingFailed || auditFailed) process.exit(1);

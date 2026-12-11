@@ -1,0 +1,147 @@
+// データ点検(2026-12-12 ユーザー要望。docs/design/data-audit.md)。
+// 過去に取り込んだレース・全着順の不足(結果が無い・全着順が無い・騎手や通過順や単勝オッズが空など)を数え、
+// 取り直しが要るレースを「開催日×競馬場」ごとにまとめる。管理画面「取り込み」タブの「データ点検」に、件数と、
+// 開催ごとの netkeiba のレース一覧へのリンク(一括取り込みのブックマークレットで取り直す)を出す。
+//
+// 数えるのは夜間の計算(scripts/pace-nightly.mjs の 2a)。2a がもともと読んでいる races・race_results のついでに数えるので
+// 追加の読み取りは無い。払戻が未確定のまま残った購入(T1)は「3. ランキング」の読み取りのついでに数える。
+// どちらも POST /api/cron/data-audit で app_settings の1行(key: data_audit)に部分ごとに保存する(races / tickets)。
+// 1行の大きさ: 一覧は点検ごとに新しい開催から最大 AUDIT_LIST_MAX 件だけ持つ(レースが増えても上限で止まる)
+
+import { JRA_TRACKS } from "./guest.js";
+
+export const DATA_AUDIT_KEY = "data_audit";
+export const DATA_AUDIT_VERSION = 1;
+export const AUDIT_LIST_MAX = 400;
+
+// 点検の一覧(画面の並び)。fix: 直し方の種類(refetch: netkeiba から取り直す / recompute: 払戻の再計算 / info: 参考)
+export const AUDIT_CHECKS = [
+  { code: "no_result", label: "過去のレースなのに結果(着順・払戻・全着順)が無い", fix: "refetch" },
+  { code: "no_full_result", label: "着順か払戻はあるが全着順が無い", fix: "refetch" },
+  { code: "no_payout", label: "着順はあるが払戻が無い", fix: "refetch" },
+  { code: "no_finish", label: "払戻はあるが着順が無い", fix: "refetch" },
+  { code: "missing_jockey", label: "全着順に騎手が空の馬がいる", fix: "refetch" },
+  { code: "missing_time", label: "完走した馬のタイムが空", fix: "refetch" },
+  { code: "missing_corner", label: "完走した馬の通過順が空", fix: "refetch" },
+  { code: "missing_last3f", label: "完走した馬の上がり3Fが空", fix: "refetch" },
+  { code: "missing_popularity", label: "完走した馬の人気が空", fix: "refetch" },
+  { code: "missing_body", label: "完走した馬の馬体重が空", fix: "refetch" },
+  { code: "missing_course", label: "芝ダ・距離が無い", fix: "refetch" },
+  { code: "missing_condition", label: "馬場状態が無い", fix: "refetch" },
+  { code: "missing_weather", label: "天候が無い", fix: "refetch" },
+  { code: "missing_odds", label: "単勝オッズが空(2026-12-07 に足した項目。netkeiba の結果だけが持つ)", fix: "refetch" },
+  { code: "pending_payout", label: "レースの払戻があるのに購入の払戻が未確定", fix: "recompute" },
+];
+
+const isOverseas = (track) => /[（(]/.test(String(track || ""));
+const isLocalTrack = (track) => { const t = String(track || "").trim(); return Boolean(t) && !JRA_TRACKS.includes(t); };
+const hasFinishOrder = (v) => v != null && !["", "[]", "{}", "null"].includes(String(v));
+function hasPayoutRates(payouts) {
+  let p = payouts;
+  if (typeof p === "string") { try { p = JSON.parse(p); } catch { return false; } }
+  if (!p || typeof p !== "object") return false;
+  return Object.entries(p).some(([k, v]) => k !== "refunds" && Array.isArray(v) && v.length > 0);
+}
+
+// races: Map(id → { id, race_date, track, race_number, course_type, distance, track_condition, weather, finish_order, payouts })
+// results: [{ race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, win_odds }]
+// today: "YYYY-MM-DD"(日本時間。これより前のレースだけを見る)
+export function computeRaceAudit(races, results, today) {
+  const byRace = new Map();
+  for (const x of results) {
+    const id = Number(x.race_id);
+    let a = byRace.get(id);
+    if (!a) byRace.set(id, (a = { n: 0, codes: new Set() }));
+    a.n++;
+    if (!x.jockey) a.codes.add("missing_jockey");
+    if (x.status === "finished") {
+      if (!x.time_text) a.codes.add("missing_time");
+      if (!x.corner_positions) a.codes.add("missing_corner");
+      if (x.final_furlong_time == null) a.codes.add("missing_last3f");
+      if (x.win_popularity == null) a.codes.add("missing_popularity");
+      if (x.body_weight == null) a.codes.add("missing_body");
+      if (x.win_odds == null) a.codes.add("missing_odds");
+    }
+  }
+  const counts = new Map();
+  const lists = new Map(); // code → Map("date|track" → { date, track, local, rs: Set })
+  const hit = (code, r) => {
+    const c = counts.get(code) || { races: 0, jra: 0, local: 0 };
+    const local = isLocalTrack(r.track);
+    c.races++; local ? c.local++ : c.jra++;
+    counts.set(code, c);
+    let m = lists.get(code);
+    if (!m) lists.set(code, (m = new Map()));
+    const k = `${r.race_date}|${r.track}`;
+    let g = m.get(k);
+    if (!g) m.set(k, (g = { date: r.race_date, track: r.track, local, rs: new Set() }));
+    g.rs.add(Number(r.race_number) || 0);
+  };
+  for (const r of races.values()) {
+    if (!r || !(String(r.race_date || "") < today) || isOverseas(r.track)) continue;
+    const fo = hasFinishOrder(r.finish_order), rates = hasPayoutRates(r.payouts);
+    const a = byRace.get(Number(r.id));
+    if (!fo && !rates && !a) hit("no_result", r);
+    if ((fo || rates) && !a) hit("no_full_result", r);
+    if (fo && !rates) hit("no_payout", r);
+    if (rates && !fo) hit("no_finish", r);
+    if (!r.course_type || !r.distance) hit("missing_course", r);
+    if (!r.track_condition) hit("missing_condition", r);
+    if (!r.weather) hit("missing_weather", r);
+    if (a) for (const code of a.codes) hit(code, r);
+  }
+  const outCounts = {};
+  const outLists = {};
+  for (const [code, c] of counts) outCounts[code] = c;
+  for (const [code, m] of lists) {
+    outCounts[code].kaisai = m.size; // 開催(日×競馬場)の数。一覧は新しい方から AUDIT_LIST_MAX 件まで
+    outLists[code] = [...m.values()]
+      .sort((x, y) => (x.date === y.date ? String(x.track).localeCompare(String(y.track), "ja") : x.date < y.date ? 1 : -1))
+      .slice(0, AUDIT_LIST_MAX)
+      .map((g) => [g.date, g.track, g.local ? 1 : 0, [...g.rs].sort((x, y) => x - y)]);
+  }
+  return { counts: outCounts, lists: outLists };
+}
+
+// 払戻が未確定のまま残った購入(T1)。tickets: [{ race_id, payout }]、raceRows: [{ id, race_date, track, race_number, payouts }]
+// → { counts: { pending_payout }, lists: { pending_payout }, race_ids: [再計算するレースの id] }
+export function computeTicketAudit(tickets, raceRows) {
+  const pendingByRace = new Map();
+  for (const t of tickets) if (t.payout == null && t.race_id != null) pendingByRace.set(Number(t.race_id), (pendingByRace.get(Number(t.race_id)) || 0) + 1);
+  const targets = raceRows.filter((r) => pendingByRace.has(Number(r.id)) && hasPayoutRates(r.payouts));
+  const local = targets.filter((r) => isLocalTrack(r.track)).length;
+  const groups = new Map(); // "date|track" → [date, track, local, [R...]]
+  for (const r of targets) {
+    const k = `${r.race_date}|${r.track}`;
+    if (!groups.has(k)) groups.set(k, [r.race_date, r.track, isLocalTrack(r.track) ? 1 : 0, []]);
+    groups.get(k)[3].push(Number(r.race_number) || 0);
+  }
+  const list = [...groups.values()]
+    .sort((x, y) => (x[0] === y[0] ? String(x[1]).localeCompare(String(y[1]), "ja") : x[0] < y[0] ? 1 : -1))
+    .slice(0, AUDIT_LIST_MAX);
+  for (const g of list) g[3].sort((x, y) => x - y);
+  return {
+    counts: targets.length ? { pending_payout: { races: targets.length, jra: targets.length - local, local, kaisai: groups.size, tickets: targets.reduce((s, r) => s + pendingByRace.get(Number(r.id)), 0) } } : {},
+    lists: targets.length ? { pending_payout: list } : {},
+    // 再計算するレースの id(管理画面のボタン。1回で最大500レース)
+    race_ids: targets.map((r) => Number(r.id)).slice(0, 500),
+  };
+}
+
+export async function loadDataAudit(db) {
+  const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(DATA_AUDIT_KEY).first();
+  if (!row?.value) return null;
+  try { return JSON.parse(row.value); } catch { return null; }
+}
+
+// part: "races" | "tickets"。保存済みの行に部分を重ねて保存する(夜間の別々の段から来るため)
+export async function saveDataAuditPart(db, part, data) {
+  const cur = (await loadDataAudit(db)) || { v: DATA_AUDIT_VERSION };
+  const now = new Date().toISOString();
+  const next = { ...cur, v: DATA_AUDIT_VERSION, [part]: { ...data, computed_at: now } };
+  await db.prepare(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).bind(DATA_AUDIT_KEY, JSON.stringify(next), now).run();
+  return { computed_at: now };
+}

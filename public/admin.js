@@ -2098,12 +2098,109 @@ async function loadPopularityReview() {
         <tbody>${misses}</tbody></table></div></details>`;
 }
 
+// ---------- データ点検(2026-12-12。docs/design/data-audit.md) ----------
+// 夜間の計算が数えた不足(GET /api/admin/data-audit)を表にし、選んだ点検の開催(日付×競馬場)ごとに netkeiba のレース一覧へのリンクを出す。
+// 払戻が未確定の購入は「払戻を計算し直す」(POST /api/admin/data-audit/recompute)
+const AUDIT_NAR_CODES = {
+  門別: "30", 盛岡: "35", 水沢: "36", 浦和: "42", 船橋: "43", 大井: "44", 川崎: "45", 金沢: "46",
+  笠松: "47", 名古屋: "48", 園田: "50", 姫路: "51", 高知: "54", 佐賀: "55", 帯広: "65",
+};
+function auditNetkeibaUrl(date, track, local) {
+  const d = String(date || "").replace(/-/g, "");
+  if (!local) return "https://race.netkeiba.com/top/race_list.html?kaisai_date=" + d;
+  const code = AUDIT_NAR_CODES[String(track || "").replace(/[（(].*$/, "").trim()];
+  return "https://nar.netkeiba.com/top/race_list.html?kaisai_date=" + d + (code ? "&kaisai_id=" + d.slice(0, 4) + code + d.slice(4) : "");
+}
+let dataAuditState = null; // { checks, audit, selected, region }
+async function loadDataAudit() {
+  const box = document.getElementById("data-audit");
+  if (!box) return;
+  const res = await authedFetch("/api/admin/data-audit");
+  if (!res.ok) { box.innerHTML = '<p class="ticket-sub">読み込みに失敗しました</p>'; return; }
+  const data = await res.json();
+  dataAuditState = { checks: data.checks || [], audit: data.audit || null, selected: dataAuditState?.selected || null, region: dataAuditState?.region || "all" };
+  renderDataAudit();
+}
+function dataAuditPartOf(code) {
+  const a = dataAuditState?.audit;
+  return code === "pending_payout" ? a?.tickets : a?.races;
+}
+function renderDataAudit() {
+  const box = document.getElementById("data-audit");
+  if (!box || !dataAuditState) return;
+  const { checks, audit } = dataAuditState;
+  if (!audit || (!audit.races && !audit.tickets)) {
+    box.innerHTML = '<p class="ticket-sub">まだ数えていません(夜間の計算で数えます)。</p>';
+    return;
+  }
+  const when = (p) => (p?.computed_at ? formatDateTime(p.computed_at) : "未計算");
+  const rows = checks.map((c) => {
+    const n = dataAuditPartOf(c.code)?.counts?.[c.code];
+    const sel = dataAuditState.selected === c.code;
+    const cell = (v) => (n ? (v || 0).toLocaleString() : "-");
+    return "<tr" + (sel ? ' style="font-weight:bold"' : "") + ">"
+      + "<td>" + escapeHtml(c.label) + "</td>"
+      + '<td style="text-align:right">' + cell(n?.races) + "</td>"
+      + '<td style="text-align:right">' + cell(n?.jra) + "</td>"
+      + '<td style="text-align:right">' + cell(n?.local) + "</td>"
+      + '<td style="text-align:right">' + cell(n?.kaisai) + "</td>"
+      + "<td>" + (n ? '<button type="button" class="ghost-btn data-audit-show" data-code="' + c.code + '">' + (sel ? "閉じる" : "一覧") + "</button>" : "")
+      + (n && c.fix === "recompute" ? ' <button type="button" class="ghost-btn" id="data-audit-recompute">払戻を計算し直す</button>' : "")
+      + "</td></tr>";
+  }).join("");
+  let detail = "";
+  const code = dataAuditState.selected;
+  if (code) {
+    const part = dataAuditPartOf(code);
+    const n = part?.counts?.[code];
+    const region = dataAuditState.region;
+    const list = (part?.lists?.[code] || []).filter((g) => region === "all" || (region === "local" ? g[2] : !g[2]));
+    const label = checks.find((c) => c.code === code)?.label || code;
+    const items = list.map(([date, track, local, rs]) =>
+      "<tr><td>" + formatDateMdW(date) + "<span class=\"ticket-sub\"> " + escapeHtml(String(date).slice(0, 4)) + "</span></td>"
+      + "<td>" + escapeHtml(track) + (local ? '<span class="ticket-sub">(地方)</span>' : "") + "</td>"
+      + "<td>" + rs.map((r) => r + "R").join(" ") + "</td>"
+      + '<td><a class="ghost-btn" href="' + auditNetkeibaUrl(date, track, local) + '" target="_blank" rel="noopener">netkeiba</a></td></tr>').join("");
+    const more = n?.kaisai > (part?.lists?.[code] || []).length ? '<p class="ticket-sub">開催 ' + n.kaisai.toLocaleString() + " 件のうち、新しい " + (part.lists[code] || []).length + " 件だけ出しています(取り直すと次の夜間の計算で減ります)。</p>" : "";
+    const opt = (v, t) => '<option value="' + v + '"' + (region === v ? " selected" : "") + ">" + t + "</option>";
+    detail = '<h3 class="pace-w-list-title">' + escapeHtml(label) + "</h3>"
+      + '<p><label>表示 <select id="data-audit-region">' + opt("all", "すべて") + opt("jra", "中央") + opt("local", "地方") + "</select></label></p>"
+      + more
+      + '<div class="table-wrap"><table class="stats-table"><thead><tr><th>日付</th><th>競馬場</th><th>R</th><th></th></tr></thead><tbody>'
+      + (items || '<tr><td colspan="4">該当なし</td></tr>') + "</tbody></table></div>";
+  }
+  box.innerHTML = '<p class="ticket-sub">レースの点検: ' + when(audit.races) + " / 購入の点検: " + when(audit.tickets) + "</p>"
+    + '<div class="table-wrap"><table class="stats-table"><thead><tr><th>点検</th><th>レース</th><th>中央</th><th>地方</th><th>開催</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>"
+    + detail;
+  box.querySelectorAll(".data-audit-show").forEach((btn) => btn.addEventListener("click", () => {
+    dataAuditState.selected = dataAuditState.selected === btn.dataset.code ? null : btn.dataset.code;
+    renderDataAudit();
+  }));
+  box.querySelector("#data-audit-region")?.addEventListener("change", (e) => { dataAuditState.region = e.target.value; renderDataAudit(); });
+  box.querySelector("#data-audit-recompute")?.addEventListener("click", recomputeAuditPayouts);
+}
+async function recomputeAuditPayouts() {
+  const msg = document.getElementById("data-audit-message");
+  const btn = document.getElementById("data-audit-recompute");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await authedFetch("/api/admin/data-audit/recompute", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+    if (msg) { msg.hidden = false; msg.textContent = data.races + "レースの購入の払戻を計算し直しました。"; }
+    await loadDataAudit();
+  } catch (e) {
+    if (msg) { msg.hidden = false; msg.textContent = "計算し直せませんでした: " + e.message; }
+    if (btn) btn.disabled = false;
+  }
+}
+
 // ---------- タブ(2026-10-14。docs/design/screens.md「管理画面」) ----------
 // 開いたタブの欄だけ表示し、データはそのタブを初めて開いたときに読む(以前は画面を開くと全部の欄を読んでいた)。
 // 開くタブ: URL の #タブ名 → 前回開いたタブ(この端末の localStorage)→ 状況。
 const ADMIN_TAB_LOADERS = {
   status: () => [loadD1Usage(false), loadServiceGuard()],
-  import: () => [loadUnregisteredRaces(), loadApiTokenStatus()], // 未登録レース一覧は取り込みタブ(2026-10-14)
+  import: () => [loadUnregisteredRaces(), loadDataAudit(), loadApiTokenStatus()], // 未登録レース一覧は取り込みタブ(2026-10-14)。データ点検(2026-12-12)
   alias: () => [loadJockeyAliases(), loadHorseAliases(), setupHorseIndex(), loadTrainerAliases()],
   graded: () => [loadGradedRaces(), loadPaceWeights(), loadPopularityReview()],
   users: () => [loadUsers(), loadGuestAdmin()], // ゲスト閲覧もユーザータブ(2026-10-14。当初は「ゲスト」タブ)
