@@ -80,6 +80,45 @@ function jraResultHtmlParseWakuNumber(imgEl) {
   return m ? Number(m[1]) : null;
 }
 
+// レーティング(Rt。2026-12-12 ユーザー要望。一部のレースの結果に載る)。列のクラス名が分からないため、
+// 実ページ(2026-11-08 東京11R の保存版で確認)は見出し th.rating「Rt」・各行 td.rat。td.rat / td.rating / td.rt を読み、
+// 無ければ(クラス名が変わったとき)表の見出し(th)が「Rt」「レーティング」の列を、colspan を数えて同じ位置の td から読む。
+// 数字(小数も可。1〜200)以外は null
+const JRA_RESULT_HTML_RATING_HEAD = /^(rt|ﾚｰﾃｨﾝｸﾞ|レーティング)$/i;
+function jraResultHtmlRatingColumn(table) {
+  if (!table) return -1;
+  if (table.__jraRatingCol !== undefined) return table.__jraRatingCol;
+  let col = -1;
+  for (const row of Array.from(table.querySelectorAll("thead tr, tr")).slice(0, 3)) {
+    let pos = 0;
+    for (const cell of Array.from(row.children)) {
+      if (cell.tagName === "TH" && JRA_RESULT_HTML_RATING_HEAD.test(jraResultHtmlText(cell).replace(/\s+/g, ""))) { col = pos; break; }
+      pos += Number(cell.getAttribute("colspan")) || 1;
+    }
+    if (col >= 0) break;
+  }
+  table.__jraRatingCol = col;
+  return col;
+}
+function jraResultHtmlParseRating(tr) {
+  let cell = tr.querySelector("td.rat, td.rating, td.rt");
+  if (!cell) {
+    const col = jraResultHtmlRatingColumn(tr.closest("table"));
+    if (col >= 0) {
+      let pos = 0;
+      for (const c of Array.from(tr.children)) {
+        if (pos === col) { cell = c; break; }
+        pos += Number(c.getAttribute("colspan")) || 1;
+        if (pos > col) break;
+      }
+    }
+  }
+  const t = jraResultHtmlText(cell).normalize("NFKC").trim();
+  if (!/^\d{1,3}(\.\d+)?$/.test(t)) return null;
+  const n = Number(t);
+  return n >= 1 && n <= 200 ? n : null;
+}
+
 // 1頭分の<tr>を解析する。見出し崩れ等で馬番が取れない場合はnull。
 function jraResultHtmlParseRow(tr) {
   const placeText = jraResultHtmlText(tr.querySelector("td.place"));
@@ -142,6 +181,7 @@ function jraResultHtmlParseRow(tr) {
       body_weight_change,
       trainer,
       win_popularity: winPopularity,
+      rating: jraResultHtmlParseRating(tr),
     },
   };
 }

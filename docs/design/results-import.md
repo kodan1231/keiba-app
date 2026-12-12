@@ -209,6 +209,11 @@ U+F900–FAFF・CJK互換漢字補助、U+2F800–2FA1F)とは別のブロック
 
 ### ユーザースクリプトによるHTML取込み(2026-09-13追加)
 
+- **レーティング(Rt。2026-12-12 ユーザー要望)**: JRA公式PC版の結果は一部のレースに Rt が載る。`jra-result-html.js` の `jraResultHtmlParseRating` が、
+  `td.rat`(実ページで確認。見出しは `th.rating`「Rt」)・`td.rating`/`td.rt`、無ければ表の見出しが「Rt」「レーティング」の列(colspan を数えた同じ位置の td)の数字(1〜200)を `race_results.rating` に入れる
+  (@STEP: race_results_rating)。Rt の無い取り込み(スマホ版・netkeiba・Rt の無いレース)は null で、取り込み直しでも今の値を残す。
+  ユーザースクリプトは 1.3.3 に上げた(@require の読み直し。iOS の Userscripts は入れ直しが要る)
+
 JRAレース結果PDFインポート(上記)は「JRA公式サイトで結果ページを開く→印刷してPDF保存する→
 このアプリでアップロードする」という手作業を伴う。この最後の2手順(PDF保存・アップロード)を
 省くため、JRA公式サイトの結果ページ上で動くユーザースクリプト(Tampermonkey等。

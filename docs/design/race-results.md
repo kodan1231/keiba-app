@@ -40,6 +40,7 @@ CREATE TABLE race_results (
   body_weight INTEGER,         -- 馬体重
   body_weight_change TEXT,     -- 増減 例:"+2" "-2" "初出走" "計不"(数値以外もあるためTEXT)
   win_popularity INTEGER,      -- 単勝人気
+  rating REAL,                 -- レーティング(Rt。2026-12-12。JRA公式PC版の結果の一部のレースだけ。無い取り込みでは今の値を残す。@STEP: race_results_rating)
   win_odds REAL,               -- 確定単勝オッズ(2026-12-07。netkeiba の結果の取り込みだけ。JRA公式の結果ページには無いので null のまま〈取り込み直しでも今の値を残す〉。@STEP: race_results_win_odds)
   incident_note TEXT,          -- 競走中の出来事(該当時に自動転記)。管理者が編集可
   created_at TEXT DEFAULT (datetime('now')),

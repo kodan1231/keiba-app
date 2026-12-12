@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS race_results (
   body_weight INTEGER,           -- 馬体重
   body_weight_change TEXT,       -- 増減 例:"+2" "-2" "初出走" "計不"(数値以外もあるためTEXT)
   win_popularity INTEGER,        -- 単勝人気
+  rating REAL,                   -- レーティング(Rt。2026-12-12。JRA公式PC版の結果の一部のレースに載る。@STEP: race_results_rating)
   win_odds REAL,                 -- 確定単勝オッズ(2026-12-07。netkeiba の結果の取り込みから。JRA公式の結果ページには無い。@STEP: race_results_win_odds)
   incident_note TEXT,            -- 競走中の出来事(該当時に自動転記)。管理者が編集可
   horse_key TEXT,                -- horseAliasKeyOf(horse_name)。予想画面の過去成績検索用の突き合わせキー(docs/design/horse-aliases.md)

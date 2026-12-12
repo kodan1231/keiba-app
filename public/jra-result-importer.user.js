@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         馬券帳 - JRAレース結果インポート
 // @namespace    keiba-yosou-app
-// @version      1.3.2
+// @version      1.3.3
 // @description  JRAのレース結果・出走馬一覧のページを開いたら、ボタン1つで馬券帳へ送信する。docs/design/results-import.md「ユーザースクリプトによるHTML取込み」参照。
 // @match        https://www.jra.go.jp/JRADB/accessS.html*
 // @match        https://sp.jra.jp/JRADB/accessS.html*

@@ -1542,6 +1542,46 @@ function paceRecommendSectionHtml(entries) {
 
 // ⑤ 補正タイム順位(2026-10-12追加。docs/design/data-search.md「競馬場傾向タブ」): 全場・同距離の走を、競馬場と馬場の
 //    補正値で「今回の競馬場・良馬場」に換算したタイム(horse-best の corrected)の速い順。補正値の元はデータ検索「競馬場傾向」。
+// Rt順(2026-12-12 ユーザー要望。docs/design/screens.md「Rt順」): 近5走(このレースより前・取消/除外を除く)のレーティングの最高の高い順。
+// 前走のRt・Rtのある走の数も出す。Rt は JRA公式PC版の結果の一部のレースだけに載る(race_results.rating)。horseHistory を使う(追加の通信なし)
+function paceRatingSectionHtml(entries) {
+  const heading = `<h3 class="pace-heading">Rt順(近5走の最高)</h3>`;
+  const date = String(selectedRace.race_date || "");
+  const ranked = [];
+  const none = [];
+  for (const e of entries) {
+    const runs = (horseHistory[normalizeHorseName(e.horse_name)] || [])
+      .filter(r => r && (!date || String(r.race_date || "") < date) && r.status !== "scratched" && r.status !== "excluded")
+      .slice(0, 5);
+    const rated = runs.filter(r => r.rating != null && Number.isFinite(Number(r.rating)));
+    if (!rated.length) { none.push(e); continue; }
+    const best = rated.reduce((a, b) => (Number(b.rating) > Number(a.rating) ? b : a));
+    const last = runs[0] && runs[0].rating != null ? Number(runs[0].rating) : null;
+    ranked.push({ e, best, max: Number(best.rating), last, n: rated.length, runs: runs.length });
+  }
+  const sorted = paceRanked(ranked, x => -x.max).sort((a, b) => a.rank - b.rank || (b.last ?? -1) - (a.last ?? -1) || paceNumberOf(a.e) - paceNumberOf(b.e));
+  const rtText = (v) => (Number.isInteger(v) ? String(v) : Number(v).toFixed(1));
+  const rows = sorted.map(x => `
+      <tr>
+        <td>${x.rank}</td>
+        <td class="pace-time-horse">${paceHorseLabelHtml(x.e)}</td>
+        <td><strong>${rtText(x.max)}</strong></td>
+        <td title="${escapeAttr(x.best.race_name || "")}">${escapeHtml([formatDateMd(x.best.race_date), x.best.track, x.best.race_name, x.best.finish_position != null ? `${x.best.finish_position}着` : null].filter(Boolean).join(" "))}</td>
+        <td>${x.last != null ? rtText(x.last) : "—"}</td>
+        <td>${x.n}/${x.runs}</td>
+      </tr>`).join("");
+  none.sort((a, b) => paceNumberOf(a) - paceNumberOf(b));
+  return `${heading}
+    ${sorted.length ? `
+      <div class="table-wrap">
+        <table class="horse-history-table pace-time-table">
+          <thead><tr><th>順位</th><th>馬</th><th>最高Rt</th><th>その走</th><th>前走Rt</th><th title="近5走のうちRtのある走の数">Rtのある走</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>` : `<p class="pace-none">近5走にRtのある馬はいません(Rt は JRA公式の結果の一部のレースだけに載ります)</p>`}
+    ${sorted.length && none.length ? `<p class="pace-time-none"><span>Rtなし</span>${none.map(e => `<span class="pace-chip">${paceHorseLabelHtml(e)}</span>`).join("")}</p>` : ""}`;
+}
+
 function paceCorrectedSectionHtml(entries) {
   const course = formatCourseText(selectedRace.course_type, selectedRace.distance);
   // 2026-10-16: 全場の同じ距離に加えて、同じ競馬場の ±200m の走も距離を換算して使う
@@ -1658,7 +1698,7 @@ function renderPace() {
     if (recommendEl) recommendEl.innerHTML = paceEl.innerHTML;
     return;
   }
-  paceEl.innerHTML = paceStyleSectionHtml(entries) + paceCorrectedSectionHtml(entries) + paceJockeySectionHtml();
+  paceEl.innerHTML = paceStyleSectionHtml(entries) + paceCorrectedSectionHtml(entries) + paceRatingSectionHtml(entries) + paceJockeySectionHtml();
   if (recommendEl) recommendEl.innerHTML = paceRecommendSectionHtml(entries);
   paceEl.querySelectorAll(".pace-sort-btn[data-sort]").forEach(btn => { // 騎手の表だけ(総合推奨馬の表は data-total-sort)
     btn.addEventListener("click", () => {

@@ -584,3 +584,8 @@ INSERT INTO schema_migrations (name) VALUES ('key_race_types');
 -- 確定単勝オッズ(2026-12-07。予想人気の検証用。netkeiba の結果の取り込みで入る。列を足すだけで既存の行は書き換えない)
 ALTER TABLE race_results ADD COLUMN win_odds REAL;
 INSERT INTO schema_migrations (name) VALUES ('race_results_win_odds');
+
+-- @STEP: race_results_rating
+-- レーティング(Rt。2026-12-12。JRA公式PC版の結果の一部のレースに載る。列を足すだけで既存の行は書き換えない)
+ALTER TABLE race_results ADD COLUMN rating REAL;
+INSERT INTO schema_migrations (name) VALUES ('race_results_rating');

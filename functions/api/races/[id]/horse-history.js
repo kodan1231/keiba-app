@@ -159,7 +159,7 @@ async function buildHistory(env, raceId, race, sameTrack = null) {
          SELECT rr.horse_key, rr.horse_name, rr.status, rr.finish_position, rr.win_popularity,
                 rr.jockey, rr.weight_carried, rr.body_weight, rr.body_weight_change,
                 rr.time_text, rr.margin, rr.final_furlong_time, rr.corner_positions, rr.sex_age, rr.race_id,
-                rr.horse_number,
+                rr.horse_number, rr.rating,
                 r.race_date, r.track, r.race_number, r.race_name, r.course_type, r.distance,
                 r.track_condition, r.weather,
                 ROW_NUMBER() OVER (
@@ -238,6 +238,8 @@ async function buildHistory(env, raceId, race, sameTrack = null) {
       corner_positions: row.corner_positions || null,
       // 以下は馬柱表示(近5走)用に2026-10-03追加。
       horse_number: row.horse_number ?? null,
+      // レーティング(Rt。2026-12-12。JRA公式PC版の結果の一部のレースだけ。実績タブの「Rt順」)
+      rating: row.rating ?? null,
       track_condition: row.track_condition || null,
       weather: row.weather || null,
       // 相手馬: 自分が1着なら2着馬(着差は2着馬側の着差)、それ以外は勝ち馬(着差は自分の着差)。
