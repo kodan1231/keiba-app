@@ -1536,8 +1536,12 @@ body.history-selection-mode .group-detail-actions {
 .ticket-star { font-size: 0.85em; letter-spacing: 0px; }
 
 .ticket-box-row { display: flex; flex-wrap: wrap; }
-.ticket-formation-row { display: flex; align-items: flex-start; flex-wrap: wrap; }
-.ticket-formation-col { display: flex; flex-wrap: wrap; max-width: 68px; }
+/* フォーメーションは着順の列を必ず横一列に並べ、各列は残りの幅を等分してその中で折り返す
+   (2026-12-13。以前は行ごと折り返していたため、3列目が次の行へ落ちて1列目の下に並んでいた)。 */
+.ticket-formation-row { display: flex; align-items: flex-start; flex-wrap: nowrap; }
+.ticket-formation-col { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-content: flex-start; }
+.ticket-formation-row > .ticket-sep-dash,
+.ticket-formation-row > .ticket-sep-arrow { flex: 0 0 auto; }
 
 /* 軸/相手(ながし)。実物の三連単「軸1頭ながし」が軸列・2着相手列・3着相手列の
    3分割になっているのに合わせ、軸の頭数+相手の列数ぶんを横に均等分割する
