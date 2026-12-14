@@ -169,7 +169,10 @@ let rankingFailed = null;
 let historyFailed = null;
 let pickStatsFailed = null;
 let auditFailed = null;
-if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await withinBudget("換算の比と偏り(2a)"))) {
+// FORCE_AUDIT=1(2026-12-14。管理画面「データ点検」の「点検し直す」。手動実行の force_audit): skip_distance でも 2a の読み取りをして点検を数え直す
+// (換算の比の計算はしない)。3. の購入の点検も12時間を待たずに数え直す
+const FORCE_AUDIT = process.env.FORCE_AUDIT === "1";
+if (d1 && SECRET && !DRY_RUN && (process.env.SKIP_DISTANCE !== "true" || FORCE_AUDIT) && (await withinBudget("換算の比と偏り(2a)"))) {
   try {
     const { distanceRatiosState, computeConversionTables } = await import("../functions/api/_lib/distance-ratios.js");
     const { computeHorseRanking, loadHorseRanking } = await import("../functions/api/_lib/horse-ranking.js");
@@ -199,8 +202,8 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals;
     // データ点検(2026-12-12。_lib/data-audit.js)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
     const { computeRaceAudit, loadDataAudit } = await import("../functions/api/_lib/data-audit.js");
-    const auditMissing = !(await loadDataAudit(d1).catch(() => null))?.races;
-    const doConversion = !st.running && (st.stale || process.env.FORCE_CONVERSION === "1");
+    const auditMissing = FORCE_AUDIT || !(await loadDataAudit(d1).catch(() => null))?.races;
+    const doConversion = process.env.SKIP_DISTANCE !== "true" && !st.running && (st.stale || process.env.FORCE_CONVERSION === "1");
     if (st.running) {
       console.log("換算の比と偏り: Cloudflare 側の距離の比の計算の途中なので、今夜はそちらに任せる");
     } else if (!doConversion) {
@@ -480,7 +483,7 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング"))) {
     const { computeUserRanking, raceInfoOf, loadUserRanking } = await import("../functions/api/_lib/user-ranking.js");
     const saved = await loadUserRanking(d1).catch(() => null);
     const ageH = saved?.computed_at ? (Date.now() - Date.parse(saved.computed_at)) / 3600000 : Infinity;
-    if (ageH < 12 && process.env.FORCE_USER_RANKING !== "1") {
+    if (ageH < 12 && process.env.FORCE_USER_RANKING !== "1" && !FORCE_AUDIT) {
       console.log(`ランキング: 計算しない(前回 ${saved.computed_at})`);
     } else {
       const pageAll = async (sql, page = 5000) => {

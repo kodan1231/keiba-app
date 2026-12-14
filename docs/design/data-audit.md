@@ -28,6 +28,7 @@
 - レースの点検: 夜間の計算 `scripts/pace-nightly.mjs` の 2a が、もともと読んでいる races・race_results(全件)のついでに `computeRaceAudit` で数える。
   races の SELECT に `weather`・`finish_order` を足しただけで、**読む行は増えない**。2a が読まない晩(換算の比が新しい・他の保存も済み)は数えない。
   まだ一度も保存していなければ、2a の読み取りを起こす(`auditMissing`)。
+  2a が読むのは換算の比を計算し直す晩(前回から新しい結果があり20時間たった回)なので、結果を取り込んだ日はだいたい1日1回数え直される。
 - 購入の点検: 「3. ランキング」(1晩1回)が読む tickets と、払戻が未確定の購入のレース(90件ずつ。SELECT に race_date・track・race_number を足した)から
   `computeTicketAudit` で数える。追加の読み取りは無い。
 - 保存: `POST /api/cron/data-audit`(X-Cron-Secret)`{ part: "races" | "tickets", data: { counts, lists, race_ids? } }` → app_settings の1行(key `data_audit`)に
@@ -46,3 +47,7 @@
 - 「払戻を計算し直す」: `POST /api/admin/data-audit/recompute`。点検が控えたレース(`tickets.race_ids`。最大500)を90件ずつ読み、
   `recomputeTicketPayoutsForRaces` で購入の払戻を計算し直し、点検の購入の部分を空にする(次の晩に数え直す)。
 - 取り直した結果は、次に 2a が読む晩に点検から消える。
+- 「点検し直す」(2026-12-14): `POST /api/admin/pace-dispatch { job: "audit" }` が夜間の計算を手動実行する(入力 `skip_distance=true`・`force_audit=true`)。
+  `FORCE_AUDIT=1` のとき、2a は skip_distance でも races・race_results を読んで点検を数え直し(換算の比の計算はしない。
+  同じ読み取りのついでに出走回数トップ10・物差し・推奨馬比較も保存し直す)、「3.」は12時間を待たずにランキングと購入の点検を数え直す。
+  D1 の読み取りは約27万行(1日の上限 500万行)。画面は確認のダイアログを出し、終わったら一覧を読み直す(`refreshDataAudit`)。

@@ -2130,7 +2130,8 @@ function renderDataAudit() {
   if (!box || !dataAuditState) return;
   const { checks, audit } = dataAuditState;
   if (!audit || (!audit.races && !audit.tickets)) {
-    box.innerHTML = '<p class="ticket-sub">まだ数えていません(夜間の計算で数えます)。</p>';
+    box.innerHTML = '<p class="ticket-sub">まだ数えていません(夜間の計算で数えます)。 <button type="button" class="ghost-btn" id="data-audit-refresh">点検し直す</button></p>';
+    box.querySelector("#data-audit-refresh")?.addEventListener("click", refreshDataAudit);
     return;
   }
   const when = (p) => (p?.computed_at ? formatDateTime(p.computed_at) : "未計算");
@@ -2169,7 +2170,8 @@ function renderDataAudit() {
       + '<div class="table-wrap"><table class="stats-table"><thead><tr><th>日付</th><th>競馬場</th><th>R</th><th></th></tr></thead><tbody>'
       + (items || '<tr><td colspan="4">該当なし</td></tr>') + "</tbody></table></div>";
   }
-  box.innerHTML = '<p class="ticket-sub">レースの点検: ' + when(audit.races) + " / 購入の点検: " + when(audit.tickets) + "</p>"
+  box.innerHTML = '<p class="ticket-sub">レースの点検: ' + when(audit.races) + " / 購入の点検: " + when(audit.tickets)
+    + ' <button type="button" class="ghost-btn" id="data-audit-refresh">点検し直す</button></p>'
     + '<div class="table-wrap"><table class="stats-table"><thead><tr><th>点検</th><th>レース</th><th>中央</th><th>地方</th><th>開催</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>"
     + detail;
   box.querySelectorAll(".data-audit-show").forEach((btn) => btn.addEventListener("click", () => {
@@ -2178,6 +2180,30 @@ function renderDataAudit() {
   }));
   box.querySelector("#data-audit-region")?.addEventListener("change", (e) => { dataAuditState.region = e.target.value; renderDataAudit(); });
   box.querySelector("#data-audit-recompute")?.addEventListener("click", recomputeAuditPayouts);
+  box.querySelector("#data-audit-refresh")?.addEventListener("click", refreshDataAudit);
+}
+// 「点検し直す」(2026-12-14): 夜間の計算(GitHub Actions の scripts/pace-nightly.mjs)を force_audit=true で手動実行し、
+// レースと購入の点検を今すぐ数え直す。D1 の読み取りは夜間の 2a と同じ約27万行(1日の上限は500万行)。終わったら読み直す
+async function refreshDataAudit() {
+  const msg = document.getElementById("data-audit-message");
+  const btn = document.getElementById("data-audit-refresh");
+  const say = (t) => { if (msg) { msg.hidden = false; msg.textContent = t; } };
+  if (!confirm("データ点検を今すぐ数え直します。全レースを読むため D1 を約27万行読みます(数分かかります)。よろしいですか?")) return;
+  if (btn) btn.disabled = true;
+  const prev = (dataAuditState?.audit?.races?.computed_at || "") + "|" + (dataAuditState?.audit?.tickets?.computed_at || "");
+  try {
+    const g = await runPaceViaGithub({ job: "audit" }, (text) => say(text.replace(/計算待ち 残り[^・)]*件・?/, "") + " 点検を数え直しています(数分かかります)"));
+    if (g.via === "error") { say("頼めませんでした: " + g.message); return; }
+    if (g.via === "fallback") { say("GitHub で計算できませんでした: " + g.reason); return; }
+    await loadDataAudit();
+    const now = (dataAuditState?.audit?.races?.computed_at || "") + "|" + (dataAuditState?.audit?.tickets?.computed_at || "");
+    say(now !== prev ? "点検を数え直しました。" : "数え直せませんでした(" + (g.conclusion || "保存されていません") + ")。" + (g.url ? "記録: " + g.url : ""));
+  } catch (e) {
+    say("数え直せませんでした: " + e.message);
+  } finally {
+    const b = document.getElementById("data-audit-refresh");
+    if (b) b.disabled = false;
+  }
 }
 async function recomputeAuditPayouts() {
   const msg = document.getElementById("data-audit-message");
