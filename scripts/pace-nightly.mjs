@@ -475,6 +475,7 @@ if (SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true") {
 // ---- 3. 集計画面「ランキング」タブの的中率・回収率の順位(2026-12-12。_lib/user-ranking.js) ----
 // 登録者全員の購入(tickets・CSV 取込の明細)を主キーの順に読み、Node で数えて POST /api/cron/user-ranking で保存する。
 // 1晩1回(前回の保存から12時間たっていれば。22:17 の回で数え、0:47・3:17 の回は何もしない)。まだ無ければ必ず数える。
+// selections(2026-12-14)は騎手・馬のランキング用(読む行は同じ)
 // D1 の読み取り: users(数件)+ tickets 全件 + CSV 取込のグループ・明細 全件 + 取りやめのレースを探す races 全件(約1.5万行)
 //   + 払戻が未確定の購入のレースだけ races(90件ずつ)。1晩で数万〜十万行程度(上限 500万行/日)
 let userRankingFailed = null;
@@ -496,12 +497,12 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング"))) {
         }
       };
       const users = await pageAll("SELECT id, username FROM users");
-      const tickets = await pageAll("SELECT id, user_id, race_id, race_date, track, race_number, bet_type, amount, payout, refunded FROM tickets");
+      const tickets = await pageAll("SELECT id, user_id, race_id, race_date, track, race_number, bet_type, amount, payout, refunded, selections FROM tickets");
       const groups = new Map((await pageAll("SELECT id, user_id, race_id, race_date, track, race_number FROM imported_ticket_groups")).map((g) => [g.id, g]));
       const imported = [];
-      for (const it of await pageAll("SELECT id, group_id, bet_type, amount, payout FROM imported_ticket_items")) {
+      for (const it of await pageAll("SELECT id, group_id, bet_type, amount, payout, selections FROM imported_ticket_items")) {
         const g = groups.get(it.group_id);
-        if (g) imported.push({ user_id: g.user_id, race_id: g.race_id, race_date: g.race_date, track: g.track, race_number: g.race_number, bet_type: it.bet_type, amount: it.amount, payout: it.payout });
+        if (g) imported.push({ user_id: g.user_id, race_id: g.race_id, race_date: g.race_date, track: g.track, race_number: g.race_number, bet_type: it.bet_type, amount: it.amount, payout: it.payout, selections: it.selections });
       }
       const cancelled = new Set((await pageAll("SELECT id, json_extract(payouts, '$.race_cancelled') AS c FROM races", 5000)).filter((r) => Number(r.c) === 1).map((r) => Number(r.id)));
       // 払戻が未確定の購入のレースだけ、結果(着順か払戻レート)が出ているかを見る(90件ずつ。100バインド上限)

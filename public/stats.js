@@ -37,7 +37,8 @@ function renderRanking(failed = false) {
   if (!note || !hitTable || !rateTable) return;
   const empty = (msg) => {
     hitTable.innerHTML = rateTable.innerHTML = `<tr><td class="table-empty">${escapeHtml(msg)}</td></tr>`;
-    for (const id of ["ranking-bt-share-table", "ranking-bt-hit-table", "ranking-bt-rate-table"]) { const t = document.getElementById(id); if (t) t.innerHTML = ""; }
+    for (const id of ["ranking-bt-share-table", "ranking-bt-hit-table", "ranking-bt-rate-table", ...POPULAR_TABLES.map((x) => x[1])]) { const t = document.getElementById(id); if (t) t.innerHTML = ""; }
+    const pn = document.getElementById("ranking-popular-note"); if (pn) pn.textContent = "";
   };
   if (failed) { note.textContent = ""; empty("読み込めませんでした(もう一度タブを開くと読み直します)"); return; }
   if (!rankingData || rankingData.status === "loading") { note.textContent = ""; empty("読み込み中…"); return; }
@@ -48,7 +49,7 @@ function renderRanking(failed = false) {
   note.textContent = `${periodLabel}。結果の出たレースを${d.min_races}レース以上買った人だけ。的中率はレース単位(1枚でも当たれば的中)、` +
     `回収率は払戻(確定分)÷購入。アプリでの購入とCSV取込の両方を数えます。毎晩まとめて集計(${at}時点)。`;
   const rows = (d.periods && d.periods[rankingPeriod]) || [];
-  if (!rows.length) { empty("載せられる人がいません"); return; }
+  if (!rows.length) { empty("載せられる人がいません"); renderPopularRanking(d); return; }
   const table = (sorted, key) => {
     let rank = 0, prev = null;
     const body = sorted.map((r, i) => {
@@ -65,6 +66,39 @@ function renderRanking(failed = false) {
   hitTable.innerHTML = table([...rows].sort((a, b) => b.hit_rate - a.hit_rate || b.races - a.races), "hit_rate");
   rateTable.innerHTML = table([...rows].sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1) || b.races - a.races), "rate");
   renderBetTypeRanking(d, rows);
+  renderPopularRanking(d);
+}
+
+// よく買われた騎手・馬(2026-12-14 ユーザー要望。docs/design/stats-rules.md「ランキング」)。登録者全員の購入の合計で、夜間に数えた popular[期間]。
+// 購入額 = その騎手・馬を含む馬券の購入金額の合計(複数の馬・騎手が絡む馬券はそれぞれに全額)。購入回数 = 買われたレースの数(何人・何点でも1レース1回)
+const POPULAR_TABLES = [
+  ["jockey_amount", "ranking-pop-jockey-amount", "騎手", "amount"],
+  ["jockey_races", "ranking-pop-jockey-races", "騎手", "races"],
+  ["horse_amount", "ranking-pop-horse-amount", "馬", "amount"],
+  ["horse_races", "ranking-pop-horse-races", "馬", "races"],
+];
+function renderPopularRanking(d) {
+  const note = document.getElementById("ranking-popular-note");
+  const pop = d.popular && d.popular[rankingPeriod];
+  if (note) {
+    note.textContent = pop
+      ? "登録者全員の購入(アプリでの購入とCSV取込)の合計。購入額はその騎手・馬を含む馬券の金額の合計(複数の馬・騎手が絡む馬券はそれぞれに全額)、購入回数は買われたレースの数(何人が何点買っても1レース1回)。枠連は数えません。"
+      : "次の集計から出ます。";
+  }
+  for (const [key, id, label, sortKey] of POPULAR_TABLES) {
+    const t = document.getElementById(id);
+    if (!t) continue;
+    const list = (pop && pop[key]) || [];
+    if (!list.length) { t.innerHTML = pop ? `<tr><td class="table-empty">データがありません</td></tr>` : ""; continue; }
+    let rank = 0, prev = null;
+    const body = list.map((x, i) => {
+      if (x[sortKey] !== prev) { rank = i + 1; prev = x[sortKey]; }
+      const amount = sortKey === "amount" ? `<strong>${formatYen(x.amount)}</strong>` : formatYen(x.amount);
+      const races = sortKey === "races" ? `<strong>${x.races}</strong>` : x.races;
+      return `<tr><td>${rank}</td><td class="table-name">${escapeHtml(x.name)}</td><td>${amount}</td><td>${races}</td></tr>`;
+    }).join("");
+    t.innerHTML = `<tr><th>順位</th><th>${label}</th><th>購入額</th><th>購入回数</th></tr>${body}`;
+  }
 }
 
 // 馬券別のランキング(2026-12-12 ユーザー要望。docs/design/stats-rules.md「ランキング」)。各行の bt[券種] を使う。

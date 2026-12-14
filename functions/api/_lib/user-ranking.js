@@ -12,9 +12,23 @@
 // 馬券別(2026-12-12 ユーザー要望): 各行の bt に券種ごとの { share: 購入金額の割合(%), races, hits, hit_rate, rate }。
 //   share はその券種を買っていれば必ず出す。hit_rate・rate はその券種の的中率の分母のレースが MIN_RACES 以上のときだけ(足りなければ null)。
 //   券種の的中率は「その券種を買ったレースのうち、その券種の馬券が当たったレース」(個人成績の馬券種別の表と同じ)
+// 騎手・馬(2026-12-14 ユーザー要望): popular[期間] = { jockey_amount, jockey_races, horse_amount, horse_races }(各トップ POPULAR_TOP_N。
+//   要素は { name, amount, races })。登録者全員の購入の合計。
+//   amount = その騎手・馬を含む馬券の購入金額の合計(1枚に複数の馬・騎手が絡めば、それぞれに全額。個人成績の騎手別・馬別と同じ)。
+//   races = その騎手・馬を含む馬券が買われたレースの数(何人が何点買っても1レースは1回)。
+//   馬は馬名を NFKC にして空白を除いた値、騎手は頭の減量の印(▲△☆★◇)を外して同じようにした値で突き合わせ、表示名は一番新しい購入の表記。
+//   枠連(番号が枠番)と、馬名・騎手の無い選択は数えない。取りやめのレースも数える(購入はされたため)。登録者(users にいる人)の購入だけ
 
 export const USER_RANKING_KEY = "user_ranking";
 export const USER_RANKING_MIN_RACES = 10;
+export const POPULAR_TOP_N = 10;
+const JOCKEY_MARK_RE = /^[▲△☆★◇]+/;
+const popKeyOf = (s) => String(s || "").normalize("NFKC").replace(/\s/g, "");
+function selectionsOf(v) {
+  if (Array.isArray(v)) return v;
+  if (typeof v !== "string" || !v) return [];
+  try { const a = JSON.parse(v); return Array.isArray(a) ? a : []; } catch { return []; }
+}
 
 // payouts(JSON 文字列 or オブジェクト)に実際の払戻レートが1件以上あるか(public/utils.js の hasSettledPayoutRates と同じ考え方)
 function hasPayoutRates(payouts) {
@@ -29,8 +43,9 @@ function hasFinishOrder(v) {
 
 // raceInfo: Map(race_id → { result: レースの結果が出ているか }) — 払戻が未確定の購入のレースだけでよい
 // cancelled: Set(取りやめのレースの id)
-// tickets: [{ user_id, race_id, race_date, track, race_number, bet_type, amount, payout, refunded }]
-// imported: [{ user_id, race_id, race_date, track, race_number, bet_type, amount, payout }](CSV 取込の明細にグループの項目を付けたもの)
+// tickets: [{ user_id, race_id, race_date, track, race_number, bet_type, amount, payout, refunded, selections? }]
+// imported: [{ user_id, race_id, race_date, track, race_number, bet_type, amount, payout, selections? }](CSV 取込の明細にグループの項目を付けたもの)
+// selections(JSON 文字列か配列。[{ horse_name, jockey, ... }])は騎手・馬のランキング用
 // users: [{ id, username }]、today: "YYYY-MM-DD"(日本時間)
 export function computeUserRanking({ users, tickets, imported, raceInfo, cancelled, today }) {
   const year = today.slice(0, 4);
@@ -48,6 +63,15 @@ export function computeUserRanking({ users, tickets, imported, raceInfo, cancell
     if (!x) b.types.set(type, (x = { amount: 0, payout: 0, races: new Map() }));
     return x;
   };
+  // period → { jockey: Map, horse: Map }(key → { name, date, amount, races: Set })
+  const pop = { all: { jockey: new Map(), horse: new Map() }, year: { jockey: new Map(), horse: new Map() }, month: { jockey: new Map(), horse: new Map() } };
+  const addPop = (map, key, name, date, amount, raceKey) => {
+    let x = map.get(key);
+    if (!x) map.set(key, (x = { name, date, amount: 0, races: new Set() }));
+    if (date >= x.date) { x.date = date; x.name = name; }
+    x.amount += amount;
+    x.races.add(raceKey);
+  };
   const addRace = (races, key, resultKnown, hit) => {
     const r = races.get(key) || { judged: false, hit: false };
     if (resultKnown) r.judged = true;
@@ -56,7 +80,7 @@ export function computeUserRanking({ users, tickets, imported, raceInfo, cancell
   };
   const add = (t, isImported) => {
     const uid = Number(t.user_id);
-    if (!nameOf.has(uid)) return;
+    if (!nameOf.has(uid)) return; // 登録者(users にいる人)だけ
     const rid = t.race_id != null ? Number(t.race_id) : null;
     const date = String(t.race_date || "");
     const periods = ["all"];
@@ -69,6 +93,23 @@ export function computeUserRanking({ users, tickets, imported, raceInfo, cancell
     const resultKnown = isImported || settled || (rid != null && raceInfo.get(rid)?.result === true);
     const hit = settled && payout > 0 && !t.refunded;
     const type = String(t.bet_type || "") || "不明";
+    // 騎手・馬(枠連は番号が枠番なので数えない)
+    const jockeys = new Map();
+    const horses = new Map();
+    if (type !== "wakuren") {
+      for (const s of selectionsOf(t.selections)) {
+        const h = String(s?.horse_name || "").trim();
+        const hk = popKeyOf(h);
+        if (hk) horses.set(hk, h);
+        const j = String(s?.jockey || "").trim().replace(JOCKEY_MARK_RE, "").trim();
+        const jk = popKeyOf(j);
+        if (jk) jockeys.set(jk, j);
+      }
+    }
+    for (const p of periods) {
+      for (const [k, n] of jockeys) addPop(pop[p].jockey, k, n, date, amount, key);
+      for (const [k, n] of horses) addPop(pop[p].horse, k, n, date, amount, key);
+    }
     for (const p of periods) {
       const b = bucket(uid, p);
       const tb = typeBucket(b, type);
@@ -117,7 +158,16 @@ export function computeUserRanking({ users, tickets, imported, raceInfo, cancell
     }
     out[period] = rows;
   }
-  return { year, month, min_races: USER_RANKING_MIN_RACES, periods: out };
+  const popular = {};
+  for (const period of ["all", "year", "month"]) {
+    const top = (map, byAmount) => [...map.values()]
+      .map((x) => ({ name: x.name, amount: x.amount, races: x.races.size }))
+      .sort((a, b) => (byAmount ? b.amount - a.amount || b.races - a.races : b.races - a.races || b.amount - a.amount) || a.name.localeCompare(b.name, "ja"))
+      .slice(0, POPULAR_TOP_N);
+    const p = pop[period];
+    popular[period] = { jockey_amount: top(p.jockey, true), jockey_races: top(p.jockey, false), horse_amount: top(p.horse, true), horse_races: top(p.horse, false) };
+  }
+  return { year, month, min_races: USER_RANKING_MIN_RACES, periods: out, popular };
 }
 
 function countRaces(races) {

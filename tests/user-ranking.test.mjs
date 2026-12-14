@@ -72,3 +72,27 @@ test("ランキング: 馬券別の購入比率・的中率・回収率(的中�
   assert.deepEqual(a.bt.tan, { share: 50, races: 10, hits: 5, hit_rate: 50, rate: 150 });
   assert.deepEqual(a.bt.sanrentan, { share: 50, races: 4, hits: 0, hit_rate: null, rate: null });
 });
+
+test("ランキング: よく買われた騎手・馬(購入額はそれぞれに全額、購入回数はレース数。減量の印・空白・全角はそろえる。枠連は数えない)", () => {
+  const users = [{ id: 1, username: "a" }, { id: 2, username: "b" }];
+  const sel = (...xs) => JSON.stringify(xs.map(([horse_name, jockey]) => ({ horse_name, jockey })));
+  const tickets = [
+    // 同じレースを2人が買う → 購入回数は1
+    { user_id: 1, race_id: 1, race_date: "2026-12-01", bet_type: "umaren", amount: 200, payout: null, selections: sel(["アルファ", "▲山田"], ["ベータ", "佐藤"]) },
+    { user_id: 2, race_id: 1, race_date: "2026-12-01", bet_type: "tan", amount: 100, payout: null, selections: sel(["アルファ", "山田"]) },
+    // 別のレース。全角・空白の表記ゆれ
+    { user_id: 1, race_id: 2, race_date: "2026-11-01", bet_type: "tan", amount: 500, payout: null, selections: sel(["ベータ ", "佐　藤"]) },
+    // 枠連は数えない
+    { user_id: 1, race_id: 3, race_date: "2026-12-02", bet_type: "wakuren", amount: 1000, payout: null, selections: sel(["アルファ", "山田"]) },
+    // 登録者でない人は数えない
+    { user_id: 9, race_id: 4, race_date: "2026-12-02", bet_type: "tan", amount: 9999, payout: null, selections: sel(["ガンマ", "鈴木"]) },
+  ];
+  const imported = [{ user_id: 2, race_id: 5, race_date: "2026-12-03", bet_type: "tan", amount: 300, payout: 0, selections: [{ horse_name: "アルファ", jockey: "☆山田" }] }];
+  const r = computeUserRanking({ users, tickets, imported, raceInfo: new Map(), cancelled: new Set(), today: "2026-12-12" });
+  const p = r.popular.all;
+  assert.deepEqual(p.horse_amount.map((x) => [x.name, x.amount, x.races]), [["ベータ", 700, 2], ["アルファ", 600, 2]]);
+  assert.deepEqual(p.jockey_amount.map((x) => [x.name, x.amount, x.races]), [["佐藤", 700, 2], ["山田", 600, 2]]);
+  assert.equal(p.jockey_races.length, 2);
+  // 今月は 11/1 のレースを含まない
+  assert.deepEqual(r.popular.month.horse_amount.map((x) => [x.name, x.amount, x.races]), [["アルファ", 600, 2], ["ベータ", 200, 1]]);
+});
