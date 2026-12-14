@@ -687,8 +687,16 @@ document.getElementById("jockey-stats-search")?.addEventListener("input", () => 
 // 出走馬表〈馬名エイリアスを通して保存〉から入るため、エイリアスは画面では通さない)。表示名はその馬の一番新しい購入の馬名。
 // 枠連(selections の馬番は枠番)と、馬名の無い選択は対象外。購入回数 = その馬を含む馬券を買ったレースの数(BOX等の組数で増えないように)。
 const HORSE_TOP_N = 10;
-// 回収率の順位に入れる最低の購入回数。2026-10-15: 当初3回以上にしたが、1回だけの大当たりの馬も見たいとのユーザー要望で1にした
-const HORSE_RATE_MIN_RACES = 1;
+// 回収率の順位に入れる最低の購入回数。2026-10-15: 当初3回以上にしたが、1回だけの大当たりの馬も見たいとのユーザー要望で1にした。
+// 2026-12-14〜 画面で選べる(1・2・3・5・10回以上。既定は2回以上。選んだ値はこの端末に覚える)
+const HORSE_RATE_MIN_DEFAULT = 2;
+const HORSE_RATE_MIN_OPTIONS = [1, 2, 3, 5, 10];
+const HORSE_RATE_MIN_STORAGE_KEY = "stats_horse_rate_min";
+function horseRateMinRaces() {
+  let v = HORSE_RATE_MIN_DEFAULT;
+  try { v = Number(localStorage.getItem(HORSE_RATE_MIN_STORAGE_KEY)) || v; } catch { /* 使えない環境は既定値 */ }
+  return HORSE_RATE_MIN_OPTIONS.includes(v) ? v : HORSE_RATE_MIN_DEFAULT;
+}
 const HORSE_SEARCH_MAX = 50;
 let horseGroups = []; // [{ key, name, stats, races }]
 
@@ -721,16 +729,28 @@ function renderHorseTables(items) {
   horseGroups = [...byKey.entries()].map(([key, g]) => ({ key, name: g.name, stats: computeGroupStats(g.tickets), races: g.races.size }));
 
   const byAmount = [...horseGroups].sort((a, b) => b.stats.totalAmount - a.stats.totalAmount || b.races - a.races);
-  const byRate = horseGroups.filter((g) => g.races >= HORSE_RATE_MIN_RACES && g.stats.rate !== null)
-    .sort((a, b) => b.stats.rate - a.stats.rate || b.stats.totalAmount - a.stats.totalAmount);
   const byCount = [...horseGroups].sort((a, b) => b.races - a.races || b.stats.totalAmount - a.stats.totalAmount);
   renderHorseTable("horse-amount-table", byAmount.slice(0, HORSE_TOP_N), true);
-  renderHorseTable("horse-rate-table", byRate.slice(0, HORSE_TOP_N), true);
+  renderHorseRateTable();
   renderHorseTable("horse-count-table", byCount.slice(0, HORSE_TOP_N), true);
-  const note = document.getElementById("horse-rate-note");
-  if (note) note.textContent = "購入1回だけの馬も含みます(購入回数の列で確かめてください)。回収率が同じなら購入額の多い順。";
   renderHorseSearch();
 }
+
+// 回収率の高い順(購入回数の下限は画面で選ぶ)
+function renderHorseRateTable() {
+  const min = horseRateMinRaces();
+  const sel = document.getElementById("horse-rate-min");
+  if (sel) sel.value = String(min);
+  const byRate = horseGroups.filter((g) => g.races >= min && g.stats.rate !== null)
+    .sort((a, b) => b.stats.rate - a.stats.rate || b.stats.totalAmount - a.stats.totalAmount);
+  renderHorseTable("horse-rate-table", byRate.slice(0, HORSE_TOP_N), true);
+  const note = document.getElementById("horse-rate-note");
+  if (note) note.textContent = `購入${min}回以上の馬だけ。回収率が同じなら購入額の多い順。`;
+}
+document.getElementById("horse-rate-min")?.addEventListener("change", (e) => {
+  try { localStorage.setItem(HORSE_RATE_MIN_STORAGE_KEY, e.target.value); } catch { /* 覚えられなくても表示は変える */ }
+  renderHorseRateTable();
+});
 
 // withRank: 先頭に順位の列を付ける
 function renderHorseTable(elId, rows, withRank) {
