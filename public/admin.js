@@ -312,6 +312,7 @@ async function loadD1Usage(fresh) {
 
 function setupD1UsageButton() {
   document.getElementById("d1-usage-refresh-btn")?.addEventListener("click", () => loadD1Usage(true));
+  document.getElementById("app-version-refresh-btn")?.addEventListener("click", () => loadAppVersion());
 }
 
 // 一括補正など、D1 の読み取り・書き込みを大きく消費する操作の前の確認。今日の使用量を添え、
@@ -2221,11 +2222,70 @@ async function recomputeAuditPayouts() {
   }
 }
 
+// ---------- 今の版(2026-12-16 ユーザー要望。docs/design/ops.md「今の版の確認」) ----------
+// GitHub の main の最新のコミットと、Cloudflare がそのコミットに付ける「Cloudflare Pages: <プロジェクト>」(公開の結果と時刻)を、
+// ブラウザから GitHub の API で直接読む(リポジトリは公開。ログイン不要。1回の表示で2回。IP ごとに1時間60回まで)。D1 は使わない。
+const VERSION_REPO = "kodan1231/keiba-app";
+const VERSION_APPS = [
+  { project: "keiba-yosou-app", label: "予想・擬似購入" },
+  { project: "keiba-search", label: "データ検索" },
+  { project: "keiba-admin", label: "管理者用(この画面)", self: true },
+];
+
+function jstDateTimeText(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+async function loadAppVersion() {
+  const box = document.getElementById("app-version");
+  if (!box) return;
+  box.innerHTML = '<p class="ticket-sub">読み込み中…</p>';
+  const gh = async (path) => {
+    const res = await fetch(`https://api.github.com/repos/${VERSION_REPO}${path}`, { headers: { Accept: "application/vnd.github+json" }, cache: "no-store" });
+    if (res.status === 403 || res.status === 429) throw new Error("GitHub への問い合わせが多すぎます(1時間に60回まで)。しばらくしてから「最新にする」を押してください");
+    if (!res.ok) throw new Error(`GitHub から読めませんでした(HTTP ${res.status})`);
+    return res.json();
+  };
+  try {
+    const commits = await gh("/commits?sha=main&per_page=1");
+    const c = commits?.[0];
+    if (!c) throw new Error("コミットが見つかりません");
+    const checks = await gh(`/commits/${c.sha}/check-runs?per_page=50`);
+    const runs = (checks?.check_runs || []).filter((r) => String(r.name || "").startsWith("Cloudflare Pages: "));
+    const loadedAt = performance.timeOrigin; // この画面を開いた時刻
+    const rows = VERSION_APPS.map((app) => {
+      const r = runs.find((x) => x.name === `Cloudflare Pages: ${app.project}`);
+      let state;
+      if (!r) state = '<span class="version-wait">反映待ち(まだ始まっていない)</span>';
+      else if (r.status !== "completed") state = '<span class="version-wait">反映中</span>';
+      else if (r.conclusion === "success") {
+        state = `<span class="version-ok">反映済み</span> ${escapeHtml(jstDateTimeText(r.completed_at))}`;
+        if (app.self) {
+          state += Date.parse(r.completed_at) > loadedAt
+            ? ' <span class="version-ng">この画面は古い版です。</span><button type="button" class="ghost-btn" id="app-version-reload-btn">再読み込み</button>'
+            : ' (この画面は最新の版です)';
+        }
+      } else state = `<span class="version-ng">失敗(${escapeHtml(r.conclusion || "")})</span>`;
+      return `<tr><td>${escapeHtml(app.label)}</td><td>${state}</td></tr>`;
+    }).join("");
+    const msg = String(c.commit?.message || "").split("\n")[0];
+    box.innerHTML = `<p>最新のコミット: <b>${escapeHtml(jstDateTimeText(c.commit?.committer?.date))}</b>
+        <a href="${escapeAttr(c.html_url || "")}" target="_blank" rel="noopener"><code>${escapeHtml(c.sha.slice(0, 7))}</code></a><br>
+        <span class="ticket-sub">${escapeHtml(msg.length > 120 ? msg.slice(0, 120) + "…" : msg)}</span></p>
+      <div class="table-wrap"><table class="stats-table"><thead><tr><th>アプリ</th><th>反映</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    document.getElementById("app-version-reload-btn")?.addEventListener("click", () => location.reload());
+  } catch (e) {
+    box.innerHTML = `<p class="ticket-sub">${escapeHtml(e.message || String(e))}</p>`;
+  }
+}
+
 // ---------- タブ(2026-10-14。docs/design/screens.md「管理画面」) ----------
 // 開いたタブの欄だけ表示し、データはそのタブを初めて開いたときに読む(以前は画面を開くと全部の欄を読んでいた)。
 // 開くタブ: URL の #タブ名 → 前回開いたタブ(この端末の localStorage)→ 状況。
 const ADMIN_TAB_LOADERS = {
-  status: () => [loadD1Usage(false), loadServiceGuard()],
+  status: () => [loadAppVersion(), loadD1Usage(false), loadServiceGuard()],
   import: () => [loadUnregisteredRaces(), loadDataAudit(), loadApiTokenStatus()], // 未登録レース一覧は取り込みタブ(2026-10-14)。データ点検(2026-12-12)
   alias: () => [loadJockeyAliases(), loadHorseAliases(), setupHorseIndex(), loadTrainerAliases()],
   graded: () => [loadGradedRaces(), loadPaceWeights(), loadPopularityReview()],

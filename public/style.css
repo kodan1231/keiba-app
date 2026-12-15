@@ -3750,3 +3750,8 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .nk-audit-ok { color: #2e7d32; font-weight: bold; }
 .nk-audit-ng { color: #b03a2e; font-weight: bold; }
 .nk-audit-note { color: #888; font-size: 0.85em; }
+
+/* 管理画面「状況」タブの今の版(2026-12-16) */
+.version-ok { color: #2e7d32; font-weight: bold; }
+.version-wait { color: #b26a00; font-weight: bold; }
+.version-ng { color: #b03a2e; font-weight: bold; }
