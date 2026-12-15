@@ -570,8 +570,62 @@ function nkNarFindRace(info) {
   return nkFindRace({ race_date: info.race_date, track: info.track, race_number: info.race_number });
 }
 
-// 選ぶ画面。結果を選んだときは、結果が登録済みのレースは最初からチェックを外す
+// 「結果」の欄に出す不足の短い名前(データ点検と同じ項目。functions/api/_lib/data-audit.js の AUDIT_CHECKS。2026-12-16)
+const NK_AUDIT_SHORT = {
+  no_full_result: "全着順", no_payout: "払戻", no_finish: "着順", missing_jockey: "騎手", missing_time: "タイム",
+  missing_corner: "通過順", missing_last3f: "上がり", missing_popularity: "人気", missing_body: "馬体重",
+  missing_course: "芝ダ・距離", missing_condition: "馬場", missing_weather: "天候", missing_odds: "単勝オッズ",
+};
+
+// 登録済みのレースの不足を、データ点検と同じ規則でその場で調べる(POST /api/admin/data-audit/races)。
+// 結果は nkNar.audits(Map: race id → 点検コードの配列)に控え、種類を選び直して描き直しても使い回す
+async function nkLoadNarAudits() {
+  if (!nkNar || nkNar.audits || nkNar.auditLoading) return;
+  const ids = [...new Set(nkNar.infos.map((info) => nkNarFindRace(info)?.id).filter((id) => id != null).map(Number))];
+  if (!ids.length) { nkNar.audits = new Map(); return; }
+  nkNar.auditLoading = true;
+  const target = nkNar;
+  try {
+    const audits = new Map();
+    for (let i = 0; i < ids.length; i += 120) { // API は1回 120 件まで
+      const res = await authedFetch("/api/admin/data-audit/races", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ race_ids: ids.slice(i, i + 120) }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const d = await res.json();
+      for (const [id, codes] of Object.entries(d.audits || {})) audits.set(Number(id), Array.isArray(codes) ? codes : []);
+    }
+    target.audits = audits;
+  } catch (e) {
+    console.warn("不足の確認に失敗:", e);
+    target.audits = null;
+    target.auditFailed = true;
+  } finally {
+    target.auditLoading = false;
+  }
+  // まだ同じ選ぶ画面を開いているときだけ描き直す(チェックは描き直しで初期値に戻る)
+  if (nkNar === target && nkBatch?.kind === "nar-select") nkRenderNarSelect();
+}
+
+// 「結果」の欄の表示と、結果を選んだときのチェックの初期値(OK 以外は最初からチェック)
+function nkNarResultCell(race) {
+  if (!race) return { html: "—", ok: false };
+  const codes = nkNar.audits?.get(Number(race.id));
+  if (!codes) {
+    // 確認中・確認に失敗: 今までどおり着順の有無だけで出す
+    const hasResult = !!race.has_finish_order;
+    const note = nkNar.auditLoading ? "(確認中…)" : nkNar.auditFailed ? "(不足の確認に失敗)" : "";
+    return { html: `${hasResult ? "結果あり" : "結果なし"}<span class="nk-audit-note">${note}</span>`, ok: hasResult };
+  }
+  if (!codes.length) return { html: '<span class="nk-audit-ok">結果OK</span>', ok: true };
+  if (codes.includes("no_result")) return { html: "結果なし", ok: false };
+  const names = codes.map((c) => NK_AUDIT_SHORT[c]).filter(Boolean);
+  return { html: `<span class="nk-audit-ng">再取込</span>(${escapeHtml(names.join("・"))})`, ok: false };
+}
+
+// 選ぶ画面。結果を選んだときは、結果に不足の無いレース(結果OK)は最初からチェックを外す
 function nkRenderNarSelect() {
+  nkLoadNarAudits();
   nkBatch = { kind: "nar-select" };
   const kind = nkNar.kind;
   const groups = new Map();
@@ -587,14 +641,14 @@ function nkRenderNarSelect() {
   const groupHtml = [...groups.entries()].map(([key, list]) => {
     const rows = list.map((info) => {
       const race = nkNarFindRace(info);
-      const hasResult = !!race?.has_finish_order;
-      const checked = kind === "result" ? !hasResult : true;
+      const cell = nkNarResultCell(race);
+      const checked = kind === "result" ? !cell.ok : true;
       return `<tr>
         <td><input type="checkbox" class="nk-nar-race" data-id="${escapeAttr(info.id)}" data-group="${escapeAttr(key)}" ${checked ? "checked" : ""}></td>
         <td>${info.race_number}R</td>
         <td>${escapeHtml(race?.race_name || "")}</td>
         <td>${race ? "登録済み" : info.race_date ? "新規" : "—"}</td>
-        <td>${race ? (hasResult ? "結果あり" : "結果なし") : "—"}</td>
+        <td>${cell.html}</td>
       </tr>`;
     }).join("");
     return `<h3><label><input type="checkbox" class="nk-nar-group" data-group="${escapeAttr(key)}"> ${escapeHtml(list[0].label)}(${list.length}レース)</label></h3>

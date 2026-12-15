@@ -3745,3 +3745,8 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .race-class-change { display: inline-block; margin-left: 4px; padding: 0 4px; font-size: 10px; font-weight: 700; color: #fff; line-height: 1.5; vertical-align: 1px; }
 .race-class-change.up { background: #b03a2e; }
 .race-class-change.down { background: #2e6db0; }
+
+/* netkeiba まとめて取り込みの選ぶ画面の「結果」の欄(2026-12-16。データ点検と同じ項目の不足) */
+.nk-audit-ok { color: #2e7d32; font-weight: bold; }
+.nk-audit-ng { color: #b03a2e; font-weight: bold; }
+.nk-audit-note { color: #888; font-size: 0.85em; }

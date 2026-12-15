@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { computeRaceAudit, computeTicketAudit, AUDIT_LIST_MAX } from "../functions/api/_lib/data-audit.js";
+import { raceAuditCodes, computeRaceAudit, computeTicketAudit, AUDIT_LIST_MAX } from "../functions/api/_lib/data-audit.js";
 
 const PAY = JSON.stringify({ win: [{ combo: "1", payout: 300 }] });
 const FO = JSON.stringify([1, 2, 3]);
@@ -80,4 +80,25 @@ test("払戻が未確定の購入: レースの払戻があるものだけ・開
   assert.deepEqual(t.lists.pending_payout, [["2026-08-16", "大井", 1, [3, 7]]]);
   assert.deepEqual(t.race_ids.sort(), [10, 11]);
   assert.deepEqual(computeTicketAudit([], raceRows), { counts: {}, lists: {}, race_ids: [] });
+});
+
+test("データ点検: レースごとの不足(まとめて取り込みの結果の欄。夜間の点検と同じ規則・AUDIT_CHECKS の並び)", () => {
+  const payouts = JSON.stringify({ win: [{ combo: "1", payout: 200 }] });
+  const ok = { id: 1, track: "大井", course_type: "ダート", distance: 1200, track_condition: "良", weather: "晴", finish_order: "[1,2,3]", payouts };
+  const races = [
+    ok,
+    { ...ok, id: 2, weather: null },
+    { id: 3, track: "大井", course_type: "ダート", distance: 1200, track_condition: null, weather: null, finish_order: null, payouts: null },
+    { ...ok, id: 4 },
+  ];
+  const row = { status: "finished", jockey: "森泰斗", time_text: "1:12.3", corner_positions: "1-1", final_furlong_time: 37.0, win_popularity: 1, body_weight: 480, win_odds: 2.1 };
+  const results = [
+    { ...row, race_id: 1 }, { ...row, race_id: 1, status: "scratched", time_text: null, body_weight: null },
+    { ...row, race_id: 2, body_weight: null },
+  ];
+  const a = raceAuditCodes(races, results);
+  assert.deepEqual(a[1], []);
+  assert.deepEqual(a[2], ["missing_body", "missing_weather"]);
+  assert.deepEqual(a[3], ["no_result", "missing_condition", "missing_weather"]);
+  assert.deepEqual(a[4], ["no_full_result"]);
 });

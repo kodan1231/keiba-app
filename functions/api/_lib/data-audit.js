@@ -43,10 +43,8 @@ function hasPayoutRates(payouts) {
   return Object.entries(p).some(([k, v]) => k !== "refunds" && Array.isArray(v) && v.length > 0);
 }
 
-// races: Map(id → { id, race_date, track, race_number, course_type, distance, track_condition, weather, finish_order, payouts })
-// results: [{ race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, win_odds }]
-// today: "YYYY-MM-DD"(日本時間。これより前のレースだけを見る)
-export function computeRaceAudit(races, results, today) {
+// 全着順の行をレースごとにまとめ、空の項目の点検コードを集める。results: [{ race_id, status, jockey, ... }] → Map(race_id → { n, codes: Set })
+function auditResultsByRace(results) {
   const byRace = new Map();
   for (const x of results) {
     const id = Number(x.race_id);
@@ -63,6 +61,39 @@ export function computeRaceAudit(races, results, today) {
       if (x.win_odds == null) a.codes.add("missing_odds");
     }
   }
+  return byRace;
+}
+
+// 1レースの不足(点検コードの配列。AUDIT_CHECKS の並び)。a: auditResultsByRace の1件(全着順が無ければ undefined)
+function raceAuditCodesOf(r, a) {
+  const out = new Set();
+  const fo = hasFinishOrder(r.finish_order), rates = hasPayoutRates(r.payouts);
+  if (!fo && !rates && !a) out.add("no_result");
+  if ((fo || rates) && !a) out.add("no_full_result");
+  if (fo && !rates) out.add("no_payout");
+  if (rates && !fo) out.add("no_finish");
+  if (!r.course_type || !r.distance) out.add("missing_course");
+  if (!r.track_condition) out.add("missing_condition");
+  if (!r.weather) out.add("missing_weather");
+  if (a) for (const code of a.codes) out.add(code);
+  return AUDIT_CHECKS.map((c) => c.code).filter((code) => out.has(code));
+}
+
+// 取り込みの画面(まとめて取り込み)の「結果」の欄用(2026-12-16)。夜間の点検と同じ規則で、レースごとの不足を返す。
+// races: [{ id, track, course_type, distance, track_condition, weather, finish_order, payouts }]、results: 全着順の行
+// → { [race_id]: 点検コードの配列(空なら不足なし) }。開催日・海外は見ない(画面が過去のレースだけ使う)
+export function raceAuditCodes(races, results) {
+  const byRace = auditResultsByRace(results);
+  const out = {};
+  for (const r of races) out[Number(r.id)] = raceAuditCodesOf(r, byRace.get(Number(r.id)));
+  return out;
+}
+
+// races: Map(id → { id, race_date, track, race_number, course_type, distance, track_condition, weather, finish_order, payouts })
+// results: [{ race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, win_odds }]
+// today: "YYYY-MM-DD"(日本時間。これより前のレースだけを見る)
+export function computeRaceAudit(races, results, today) {
+  const byRace = auditResultsByRace(results);
   const counts = new Map();
   const lists = new Map(); // code → Map("date|track" → { date, track, local, rs: Set })
   const hit = (code, r) => {
@@ -79,16 +110,7 @@ export function computeRaceAudit(races, results, today) {
   };
   for (const r of races.values()) {
     if (!r || !(String(r.race_date || "") < today) || isOverseas(r.track)) continue;
-    const fo = hasFinishOrder(r.finish_order), rates = hasPayoutRates(r.payouts);
-    const a = byRace.get(Number(r.id));
-    if (!fo && !rates && !a) hit("no_result", r);
-    if ((fo || rates) && !a) hit("no_full_result", r);
-    if (fo && !rates) hit("no_payout", r);
-    if (rates && !fo) hit("no_finish", r);
-    if (!r.course_type || !r.distance) hit("missing_course", r);
-    if (!r.track_condition) hit("missing_condition", r);
-    if (!r.weather) hit("missing_weather", r);
-    if (a) for (const code of a.codes) hit(code, r);
+    for (const code of raceAuditCodesOf(r, byRace.get(Number(r.id)))) hit(code, r);
   }
   const outCounts = {};
   const outLists = {};
