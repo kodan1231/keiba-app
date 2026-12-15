@@ -76,6 +76,8 @@ function nkParseRaceMeta(doc) {
   let race_name = nameEl
     ? Array.from(nameEl.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").replace(/\s+/g, " ").trim()
     : "";
+  // 地方の重賞の格(2026-12-15。docs/design/race-class.md): レース名の末尾の「Jpn1」「G1」「(S1)」等を条件の末尾に残す(中央は nkGradeToken)
+  const narGrade = NK_JRA_TRACKS.includes(track) ? "" : nkNarGradeToken(race_name);
   race_name = race_name.replace(/\s*(Jpn|J・?G|G)[1-3IⅠⅡⅢ]+$/i, "").trim() || null;
 
   // 例: "15:45発走 / 芝1800m (左 A) / 天候:曇 / 馬場:良"(地方は「ダ2000m (右)」)
@@ -93,7 +95,11 @@ function nkParseRaceMeta(doc) {
   const weight_type = d2.find((s) => /^(馬齢|定量|別定|ハンデ)$/.test(s)) || null;
   const classParts = d2.slice(3).filter((s) => s && s !== weight_type && !/^\d+頭$/.test(s) && !/^本賞金/.test(s));
   // 地方は「サラ系３歳 3歳」のように同じ語が重なるので重複を除く
-  const class_flags = [...new Set([...classParts.join(" ").replace(/^サラ系/, "").split(/\s+/), nkGradeToken(doc, track, "")].filter(Boolean))].join(" ") || null;
+  const class_flags = [...new Set([...classParts.join(" ").replace(/^サラ系/, "").split(/\s+/), nkGradeToken(doc, track, ""), narGrade].filter(Boolean))].join(" ") || null;
+  // 1着の本賞金(万円。2026-12-15。例「本賞金:150.0、60.0、37.5、22.5、15.0万円」・中央「本賞金:4400,1800,…万円」の先頭)。
+  // 競馬場をまたいだ格の強さの目安(docs/design/race-class.md)
+  const prizeM = (d2.find((s) => /^本賞金/.test(s)) || "").match(/^本賞金\s*[:：]\s*([\d.]+)/);
+  const prize_1st = prizeM && Number(prizeM[1]) > 0 ? Number(prizeM[1]) : null;
 
   return {
     race_date,
@@ -108,7 +114,17 @@ function nkParseRaceMeta(doc) {
     post_time: timeM ? `${timeM[1].padStart(2, "0")}:${timeM[2]}` : null,
     weight_type,
     class_flags,
+    prize_1st,
   };
+}
+
+// 地方のレース名の末尾のグレード → "Jpn1"〜"Jpn3" / "G1"〜"G3" / "S1"〜"S3"・"M1"・"H1"・"SP1" 等。無ければ ""
+function nkNarGradeToken(name) {
+  const s = String(name || "").normalize("NFKC");
+  const m = s.match(/[(（]?\s*(Jpn|JPN|G|SP|S|M|H)\s*([1-3]|I{1,3})\s*[)）]?\s*$/);
+  if (!m) return "";
+  const n = /^\d$/.test(m[2]) ? m[2] : String(m[2].length);
+  return `${m[1] === "JPN" ? "Jpn" : m[1]}${n}`;
 }
 
 // 騎手のセルから騎手名を取る。中央は <a>、地方はリンク無しの文字(性齢・斤量の span の間)。

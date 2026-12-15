@@ -161,7 +161,7 @@ async function buildHistory(env, raceId, race, sameTrack = null) {
                 rr.time_text, rr.margin, rr.final_furlong_time, rr.corner_positions, rr.sex_age, rr.race_id,
                 rr.horse_number, rr.rating,
                 r.race_date, r.track, r.race_number, r.race_name, r.course_type, r.distance,
-                r.track_condition, r.weather,
+                r.track_condition, r.weather, r.class_flags,
                 ROW_NUMBER() OVER (
                   PARTITION BY rr.horse_key
                   ORDER BY r.race_date DESC, r.race_number DESC
@@ -221,6 +221,7 @@ async function buildHistory(env, raceId, race, sameTrack = null) {
       track: row.track,
       race_number: row.race_number,
       race_name: row.race_name || null,
+      class_flags: row.class_flags || null, // レースの格の表示・昇級/降級(2026-12-15。public/race-class.js。読む行は同じ)
       course_type: row.course_type || null,
       distance: row.distance ?? null,
       status: row.status || "finished",

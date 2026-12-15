@@ -3739,3 +3739,9 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .popularity-review-table { font-size: 12px; }
 .popularity-review-table td { vertical-align: top; }
 .popularity-review-table td:last-child { min-width: 16em; white-space: normal; }
+
+/* レースの格(2026-12-15。public/race-class.js。予想登録画面の馬柱・過去成績) */
+.race-class-label { display: inline-block; margin-right: 3px; padding: 0 3px; border: 1px solid var(--rule-strong, #888); font-size: 10px; font-weight: 600; line-height: 1.4; vertical-align: 1px; }
+.race-class-change { display: inline-block; margin-left: 4px; padding: 0 4px; font-size: 10px; font-weight: 700; color: #fff; line-height: 1.5; vertical-align: 1px; }
+.race-class-change.up { background: #b03a2e; }
+.race-class-change.down { background: #2e6db0; }

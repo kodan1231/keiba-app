@@ -18,6 +18,7 @@ import {
   raceCourseTypeOf,
   courseTypeToUpdate,
   classFlagsToSave,
+  prizeOf,
   addResultRefunds,
 } from "../_shared.js";
 
@@ -154,8 +155,8 @@ export async function onRequestPost(context) {
       db.prepare(
         `INSERT INTO races (race_date, track, race_number, race_name, race_base_name, course_type, distance,
           weight_type, class_flags, course_direction, weather, track_condition, post_time,
-          entries, finish_order, payouts)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          entries, finish_order, payouts, prize_1st)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         it.raceDate, it.track, it.raceNumber, it.item.race_name || null, raceBaseNameOf(it.item.race_name),
         it.item.course_type || null,
@@ -164,7 +165,8 @@ export async function onRequestPost(context) {
         it.item.weather || null, it.item.track_condition || null, it.item.post_time || null,
         JSON.stringify(it.entries),
         it.finishOrder ? JSON.stringify(it.finishOrder) : null,
-        Object.keys(it.payouts).length ? JSON.stringify(it.payouts) : null
+        Object.keys(it.payouts).length ? JSON.stringify(it.payouts) : null,
+        prizeOf(it.item.prize_1st)
       )
     );
     const batchResults = await db.batch(stmts);
@@ -226,6 +228,8 @@ export async function onRequestPost(context) {
       // 条件: グレード(G1〜G3・リステッド。2026-12-15)は netkeiba の取り込みでも足し、JRA公式の取り込みでグレードの無い値が来ても残す
       const flagsToSave = classFlagsToSave(it.existing.class_flags, it.item.class_flags, fromJra);
       if (flagsToSave) pairs.push(["class_flags", flagsToSave]);
+      const prize = prizeOf(it.item.prize_1st); // 1着の本賞金(万円。2026-12-15。取り込み元によらず値があれば書く)
+      if (prize != null) pairs.push(["prize_1st", prize]);
       if (takeRaceInfo("course_direction", it.item.course_direction)) pairs.push(["course_direction", it.item.course_direction]);
       if (it.item.weather) pairs.push(["weather", it.item.weather]);
       if (it.item.track_condition) pairs.push(["track_condition", it.item.track_condition]);

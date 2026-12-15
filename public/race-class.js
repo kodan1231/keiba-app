@@ -1,0 +1,100 @@
+// レースの格(クラス)の読み取りと昇級・降級(2026-12-15 ユーザー要望。docs/design/race-class.md)。ES モジュール・依存なし。
+// 予想登録画面(prediction.js が動的 import)と、これから作る夜間の計算(格の強さの推定)で共用する。
+// 格は races の条件(class_flags)の文字の中の語で持つ(新しい列は作らない)。条件に無ければレース名から読む(古い取り込みの地方のレース)。
+//
+// 戻り値 raceClassInfo(race) = { sys: "jra"|"nar", label, level, fine } | null
+//   label … 画面に出す短い表記(中央「未勝利」「2勝」「OP」「L」「G1」、地方「Jpn1」「S2」「重賞」「A1」「C2」「B」「2歳」「3歳」)
+//   level … 競馬場をまたいで比べる段(大きいほど上)。中央: 新馬・未勝利 1 / 1勝 2 / 2勝 3 / 3勝 4 / OP 5 / L 6 / G3 7 / G2 8 / G1 9。
+//           地方: C級 10 / B級 20 / A級 30 / 地区の重賞(S・M・H・SP 等・「重賞」) 40〜43 / 交流重賞(Jpn・G) 50〜53。
+//           2歳・3歳の限定戦(A・B・C の無いもの)・新馬・未格付は null(比べない)
+//   fine  … 同じ競馬場の中だけで比べる細かい段(地方の A1>A2>…、C1>C2>…)。数字の無い格は null
+// 地方の格の付け方は競馬場ごとに違う(南関東 C1〜C3・組、名古屋・笠松・佐賀・高知は A・B・C だけ、門別 A1〜A4・C1〜C4 等)ので、
+// 競馬場をまたぐ比較は A・B・C の段だけにする(賞金の水準の違いは反映しない)。
+
+export const JRA_TRACKS = ["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"];
+
+const romanToNum = (s) => (/^\d$/.test(s) ? Number(s) : String(s).length);
+
+function jraClassInfo(s) {
+  let m = s.match(/(J・)?G([1-3])(?![0-9])/);
+  if (m) return { label: `${m[1] ? "J・" : ""}G${m[2]}`, level: 10 - Number(m[2]) };
+  if (/リステッド|\(L\)/.test(s)) return { label: "L", level: 6 };
+  if (/新馬/.test(s)) return { label: "新馬", level: 1 };
+  if (/未勝利|未出走/.test(s)) return { label: "未勝利", level: 1 };
+  if (/1勝クラス|500万/.test(s)) return { label: "1勝", level: 2 };
+  if (/2勝クラス|1000万/.test(s)) return { label: "2勝", level: 3 };
+  if (/3勝クラス|1600万/.test(s)) return { label: "3勝", level: 4 };
+  if (/オープン|\bOP\b/.test(s)) return { label: "OP", level: 5 };
+  return null;
+}
+
+// 地方の重賞の格。Jpn・G は交流重賞、S(南関東)・M(岩手)・H(北海道)・SP(東海)等は地区の重賞
+function narGradeInfo(s) {
+  let m = s.match(/Jpn\s*([1-3]|I{1,3})(?![0-9I])/i);
+  if (m) { const n = romanToNum(m[1]); return { label: `Jpn${n}`, level: 54 - n }; }
+  m = s.match(/(?:^|[^A-Za-z])G([1-3]|I{1,3})(?![0-9I])/);
+  if (m) { const n = romanToNum(m[1]); return { label: `G${n}`, level: 54 - n }; }
+  m = s.match(/(?:^|[^A-Za-z])(SP|S|M|H)([1-3])(?![0-9])/);
+  if (m) return { label: `${m[1]}${m[2]}`, level: 44 - Number(m[2]) };
+  if (/重賞/.test(s)) return { label: "重賞", level: 40 };
+  return null;
+}
+
+// 地方の A・B・C。いちばん上の級を取る(「A2B1」は A2、「B2B3」は B2、「C213」〈C2 の13組〉は C2)
+function narLetterInfo(s) {
+  const t = s.replace(/Jpn\s*\S*|(?:^|[^A-Za-z])(?:SP|S|M|H|G)[1-3]/gi, " ");
+  const m = t.match(/(?:^|[^A-Za-z])([ABC])(?:級)?\s*[ー\-－]?\s*([1-4])?/);
+  if (!m) return null;
+  const base = { A: 30, B: 20, C: 10 }[m[1]];
+  const num = m[2] ? Number(m[2]) : null;
+  return { label: `${m[1]}${num ?? ""}`, level: base, fine: num ? base + 10 - num : null };
+}
+
+function narClassInfo(s) {
+  const g = narGradeInfo(s);
+  if (g) return { ...g, fine: null };
+  const l = narLetterInfo(s);
+  if (l) return l;
+  if (/新馬/.test(s)) return { label: "新馬", level: null, fine: null };
+  const age = s.match(/([23])歳(?!以上)/);
+  if (age) return { label: `${age[1]}歳`, level: null, fine: null };
+  return null;
+}
+
+function narNameText(name) {
+  // 「かわさきジャズ2026開催記念(B1B2)」の括弧の中・「C1六 七」「Bー3」のように頭にある格・「〔H1(重賞)」
+  const s = String(name || "");
+  const paren = [...s.matchAll(/[(（〔]([^)）〕]*)[)）〕]?/g)].map((m) => m[1]).join(" ");
+  const head = (s.match(/^\s*([ABC][ー\-－]?[1-4]?)/) || [])[1] || "";
+  return `${paren} ${head}`;
+}
+
+export function raceClassInfo(race) {
+  if (!race) return null;
+  const track = String(race.track || "").replace(/[（(].*$/, "").trim();
+  const flags = String(race.class_flags || "").normalize("NFKC");
+  const name = String(race.race_name || "").normalize("NFKC");
+  if (JRA_TRACKS.includes(track)) {
+    const info = jraClassInfo(flags) || jraClassInfo(name.replace(/\s/g, ""));
+    return info ? { sys: "jra", ...info, fine: null } : null;
+  }
+  if (!track || /[（(]/.test(String(race.track || ""))) return null; // 海外(競馬場名に括弧)は扱わない
+  // 条件の文字が先、無い・年齢だけのときはレース名も見る
+  const a = narClassInfo(flags);
+  if (a && a.level != null) return { sys: "nar", ...a };
+  const b = narClassInfo(narNameText(name)) || narGradeInfo(name);
+  if (b && b.level != null) return { sys: "nar", fine: null, ...b };
+  return a ? { sys: "nar", ...a } : b ? { sys: "nar", fine: null, ...b } : null;
+}
+
+// 今回のレース cur と過去の走 past の格を比べる。"up"(昇級)| "down"(降級)| null(同じ・比べられない)。
+// 中央と地方はまたがない。地方は同じ競馬場で両方に数字があれば細かい段(C1>C2)、それ以外は A・B・C・重賞の段だけで比べる
+export function classChange(cur, past) {
+  const a = raceClassInfo(cur);
+  const b = raceClassInfo(past);
+  if (!a || !b || a.sys !== b.sys || a.level == null || b.level == null) return null;
+  const sameTrack = String(cur.track || "") === String(past.track || "");
+  const x = sameTrack && a.fine != null && b.fine != null ? a.fine : a.level;
+  const y = sameTrack && a.fine != null && b.fine != null ? b.fine : b.level;
+  return x > y ? "up" : x < y ? "down" : null;
+}

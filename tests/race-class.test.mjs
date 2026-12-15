@@ -1,0 +1,57 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { raceClassInfo, classChange } from "../public/race-class.js";
+
+// レースの格(2026-12-15。docs/design/race-class.md)
+const info = (track, class_flags, race_name) => {
+  const x = raceClassInfo({ track, class_flags, race_name });
+  return x && [x.label, x.level, x.fine];
+};
+
+test("中央: 条件の文字から格", () => {
+  assert.deepEqual(info("東京", "2歳 未勝利 (混合)[指定]"), ["未勝利", 1, null]);
+  assert.deepEqual(info("東京", "3歳以上 2勝クラス"), ["2勝", 3, null]);
+  assert.deepEqual(info("東京", "3歳以上 オープン (国際)牝(指) G2"), ["G2", 8, null]);
+  assert.deepEqual(info("中山", "障害3歳以上 オープン J・G1"), ["J・G1", 9, null]);
+  assert.deepEqual(info("京都", "3歳以上 オープン リステッド"), ["L", 6, null]);
+  assert.equal(info("東京", null, null), null);
+});
+
+test("地方: A・B・C と数字、重賞、年齢の限定戦", () => {
+  assert.deepEqual(info("大井", "一般 C2"), ["C2", 10, 18]);
+  assert.deepEqual(info("大井", "一般 C1三"), ["C1", 10, 19]);
+  assert.deepEqual(info("大井", "一般 C213"), ["C2", 10, 18]);
+  assert.deepEqual(info("川崎", "一般 A2B1"), ["A2", 30, 38]);
+  assert.deepEqual(info("川崎", "一般 B2B3"), ["B2", 20, 28]);
+  assert.deepEqual(info("名古屋", "一般 B"), ["B", 20, null]);
+  assert.deepEqual(info("金沢", "一般 B2特別"), ["B2", 20, 28]);
+  assert.deepEqual(info("金沢", "一般 B級"), ["B", 20, null]);
+  assert.deepEqual(info("水沢", "3歳 3歳C2"), ["C2", 10, 18]);
+  assert.deepEqual(info("川崎", "4歳以上 A14歳"), ["A1", 30, 39]);
+  assert.deepEqual(info("園田", "3歳以上 重賞"), ["重賞", 40, null]);
+  assert.deepEqual(info("大井", "3歳以上 オープン Jpn1"), ["Jpn1", 53, null]);
+  assert.deepEqual(info("大井", "3歳 3歳二"), ["3歳", null, null]);
+  assert.deepEqual(info("大井", "2歳"), ["2歳", null, null]);
+  assert.equal(info("高知", "(見込)"), null);
+});
+
+test("地方: 条件が空ならレース名から", () => {
+  assert.deepEqual(info("大井", null, "C1六 七"), ["C1", 10, 19]);
+  assert.deepEqual(info("大井", null, "C217 18"), ["C2", 10, 18]);
+  assert.deepEqual(info("高知", "(見込)", "Bー3"), ["B3", 20, 27]);
+  assert.deepEqual(info("川崎", null, "かわさきジャズ2026開催記念(B1B2)"), ["B1", 20, 29]);
+  assert.deepEqual(info("門別", null, "第21回道営スプリント〔H1(重賞)"), ["H1", 43, null]);
+  assert.equal(info("大井", null, "桧坂賞競走"), null);
+  assert.equal(info("パリロンシャン（フランス）", "G1"), null);
+});
+
+test("昇級・降級: 同じ競馬場は数字まで、またぐときは A・B・C の段だけ。中央と地方はまたがない", () => {
+  const r = (track, class_flags) => ({ track, class_flags });
+  assert.equal(classChange(r("大井", "一般 C1"), r("大井", "一般 C2")), "up");
+  assert.equal(classChange(r("大井", "一般 C2"), r("大井", "一般 C1")), "down");
+  assert.equal(classChange(r("大井", "一般 C1"), r("高知", "一般 C")), null); // 段が同じ
+  assert.equal(classChange(r("大井", "一般 B3"), r("高知", "一般 C")), "up");
+  assert.equal(classChange(r("東京", "3歳以上 2勝クラス"), r("東京", "3歳以上 1勝クラス")), "up");
+  assert.equal(classChange(r("東京", "3歳以上 1勝クラス"), r("大井", "一般 C1")), null);
+  assert.equal(classChange(r("大井", "2歳"), r("大井", "一般 C1")), null);
+});

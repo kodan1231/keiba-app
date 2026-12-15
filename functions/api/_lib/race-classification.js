@@ -178,6 +178,12 @@ export function classFlagsToSave(existing, incoming, fromJra) {
   return inGrade && !curGrade ? `${cur} ${inGrade}` : null;
 }
 
+// 1着の本賞金(万円。2026-12-15。races.prize_1st)。取り込みで送られた値を数にする。0以下・10万万円以上・数でないものは null
+export function prizeOf(v) {
+  const n = Number(v);
+  return v != null && v !== "" && Number.isFinite(n) && n > 0 && n < 100000 ? Math.round(n * 100) / 100 : null;
+}
+
 export function isConditionRace(classFlags) {
   const s = String(classFlags ?? "");
   return CONDITION_KEYWORDS.some((k) => s.includes(k));

@@ -853,6 +853,24 @@ function ubBestCellHtml(name) {
     </td>`;
 }
 
+// レースの格(2026-12-15。public/race-class.js。docs/design/race-class.md)。読み込みは裏で行い、読めたら馬柱を描き直す
+let raceClassModule = null;
+import("./race-class.js").then((m) => {
+  raceClassModule = m;
+  if (typeof selectedRace !== "undefined" && selectedRace) { renderUmabashira(); if (horseHistory) applyHorseHistory(); }
+}).catch(() => {});
+function raceClassLabelHtml(r) {
+  const info = raceClassModule && raceClassModule.raceClassInfo(r);
+  return info ? `<span class="race-class-label">${escapeHtml(info.label)}</span>` : "";
+}
+// 今回のレースと前走の格の比較(昇級・降級)
+function raceClassChangeHtml(prev) {
+  if (!raceClassModule || !prev || !selectedRace) return "";
+  const c = raceClassModule.classChange(selectedRace, prev);
+  return c === "up" ? `<span class="race-class-change up" title="前走より上の格">昇級</span>`
+    : c === "down" ? `<span class="race-class-change down" title="前走より下の格">降級</span>` : "";
+}
+
 function ubRunCellHtml(r) {
   if (!r) return `<td class="ub-run ub-run-empty"></td>`;
   const statusLabel = { scratched: "取消", excluded: "除外", stopped: "中止" }[r.status];
@@ -876,7 +894,7 @@ function ubRunCellHtml(r) {
   return `
     <td class="ub-run ${placeClass}" title="${escapeAttr(r.race_name || "")}">
       <div class="ub-line ub-run-head">${escapeHtml(formatDateMdW(r.race_date))} ${escapeHtml(`${r.track || ""}${r.race_number ? `${r.race_number}R` : ""}`)}</div>
-      <div class="ub-line ub-race-name">${escapeHtml(r.race_name || "—")}</div>
+      <div class="ub-line ub-race-name">${raceClassLabelHtml(r)}${escapeHtml(r.race_name || "—")}</div>
       ${line(formatCourseText(r.course_type, r.distance), r.track_condition, r.weather)}
       <div class="ub-place">${escapeHtml(place)}</div>
       ${line(num(r.field_size, "頭"), num(r.horse_number, "番"), num(r.win_popularity, "人"))}
@@ -959,7 +977,7 @@ function renderUmabashiraInto(el, history, headLabels, note = "") {
               ${MARKS.map(m => `<option value="${m}">${m}</option>`).join("")}
             </select>`}
           </div>
-          <strong class="ub-horse-name">${escapeHtml(e.horse_name || "馬名未登録")}</strong>${e.scratched ? `<span class="scratched-badge">取消</span>` : ""}
+          <strong class="ub-horse-name">${escapeHtml(e.horse_name || "馬名未登録")}</strong>${e.scratched ? `<span class="scratched-badge">取消</span>` : ""}${raceClassChangeHtml(runs[0])}
           ${meta ? `<small class="ub-horse-meta">${meta}</small>` : ""}
           ${ubPedigreeHtml(normalizeHorseName(e.horse_name))}
         </th>
@@ -2021,7 +2039,7 @@ function renderHorseHistory(rows) {
       <tr title="${escapeAttr(r.race_name || "")}">
         <td>${escapeHtml(formatDateMdW(r.race_date))}</td>
         <td>${escapeHtml(`${r.track || ""}${r.race_number ? `${r.race_number}R` : ""}`)}</td>
-        <td>${escapeHtml(r.race_name || "—")}</td>
+        <td>${raceClassLabelHtml(r)}${escapeHtml(r.race_name || "—")}</td>
         <td>${escapeHtml(course)}</td>
         <td class="hh-place">${escapeHtml(historyPlaceText(r))}</td>
         <td>${escapeHtml(pop)}</td>

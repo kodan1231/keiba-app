@@ -862,6 +862,7 @@ function nkNarEntriesRecord(x) {
     course_direction: m.course_direction,
     weight_type: m.weight_type,
     class_flags: m.class_flags,
+    prize_1st: m.prize_1st ?? null, // 1着の本賞金(万円。2026-12-15)
     post_time: m.post_time,
     entries: x.horses.map((h) => ({
       waku_number: h.waku_number,

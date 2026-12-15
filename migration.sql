@@ -589,3 +589,8 @@ INSERT INTO schema_migrations (name) VALUES ('race_results_win_odds');
 -- レーティング(Rt。2026-12-12。JRA公式PC版の結果の一部のレースに載る。列を足すだけで既存の行は書き換えない)
 ALTER TABLE race_results ADD COLUMN rating REAL;
 INSERT INTO schema_migrations (name) VALUES ('race_results_rating');
+
+-- @STEP: races_prize_1st
+-- 1着の本賞金(万円。2026-12-15。netkeiba の取り込みで入る。競馬場をまたいだ格の強さの目安。docs/design/race-class.md。列を足すだけで既存の行は書き換えない)
+ALTER TABLE races ADD COLUMN prize_1st REAL;
+INSERT INTO schema_migrations (name) VALUES ('races_prize_1st');

@@ -16,6 +16,7 @@ import {
   raceCourseTypeOf,
   courseTypeToUpdate,
   classFlagsToSave,
+  prizeOf,
 } from "../_shared.js";
 
 // 出走馬一覧PDF(枠番・馬番なし/あり 共通)からの一括登録・更新。管理者専用。
@@ -108,6 +109,7 @@ export async function onRequestPost(context) {
       distance: item.distance ? Number(item.distance) : null,
       weight_type: item.weight_type || null,
       class_flags: item.class_flags || null,
+      prize_1st: prizeOf(item.prize_1st), // 1着の本賞金(万円。2026-12-15)
       course_direction: item.course_direction || null,
       // 発走時刻("HH:MM")。出走馬一覧PDFには無く、JRA公式の出走馬一覧ページ(ブックマークレット。2026-10-10〜)から入る
       post_time: /^\d{2}:\d{2}$/.test(String(item.post_time || "")) ? item.post_time : null,
@@ -163,8 +165,8 @@ export async function onRequestPost(context) {
       db
         .prepare(
           `INSERT INTO races (race_date, track, race_number, race_name, race_base_name, course_type, distance,
-            weight_type, class_flags, course_direction, post_time, entries)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            weight_type, class_flags, course_direction, post_time, entries, prize_1st)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           it.raceDate,
@@ -178,7 +180,8 @@ export async function onRequestPost(context) {
           it.class_flags,
           it.course_direction,
           it.post_time,
-          JSON.stringify(it.entries)
+          JSON.stringify(it.entries),
+          it.prize_1st
         )
     );
     const batchResults = await db.batch(stmts);
@@ -213,6 +216,7 @@ export async function onRequestPost(context) {
       // 条件: グレード(G1〜G3・リステッド。2026-12-15)は netkeiba の取り込みでも足し、JRA公式の取り込みでグレードの無い値が来ても残す
       const flagsToSave = classFlagsToSave(it.existing.class_flags, it.class_flags, fromJra);
       if (flagsToSave) pairs.push(["class_flags", flagsToSave]);
+      if (it.prize_1st != null) pairs.push(["prize_1st", it.prize_1st]); // 賞金は取り込み元によらず値があれば書く(2026-12-15)
       if (takeRaceInfo("course_direction", it.course_direction)) pairs.push(["course_direction", it.course_direction]);
       // 発走時刻は公式ページの値を正とする(繰り下げ等で変わることがあるため、違えば置き換える。2026-10-10)
       if (it.post_time) pairs.push(["post_time", it.post_time]);

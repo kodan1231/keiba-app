@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS races (
                                    -- 値が入る(2026-08-30〜。同ドキュメント参照)
   finish_order TEXT,              -- JSON配列 [horse_number, ...] 着順順(1着から)。未確定はNULL
   payouts TEXT,                   -- JSON { 馬券式: [{combo:[馬番...], rate:100円あたり払戻}, ...] }
+  prize_1st REAL,                 -- 1着の本賞金(万円。2026-12-15。netkeiba の取り込みで入る。docs/design/race-class.md)
   post_time TEXT,                 -- 発走時刻 "HH:MM"(2026-09-13追加。JRAレース結果ページ由来。
                                    -- 出走馬一覧PDF・結果PDFには無いため従来は保持していなかった。
                                    -- 詳細はdocs/design/results-import.md参照)

@@ -43,3 +43,15 @@ test("取り込みで保存する条件: JRA公式は置き換え(グレード�
   assert.equal(raceClassOf({ class_flags: "3歳以上 オープン G1" }), "open");
   assert.equal(isConditionRace("3歳以上 オープン G1"), false);
 });
+
+test("1着の本賞金(万円): 数にできる正の値だけ", async () => {
+  const { prizeOf } = await import("../functions/api/_lib/race-classification.js");
+  assert.equal(prizeOf(150), 150);
+  assert.equal(prizeOf("4400"), 4400);
+  assert.equal(prizeOf(37.555), 37.56);
+  assert.equal(prizeOf(0), null);
+  assert.equal(prizeOf(null), null);
+  assert.equal(prizeOf(""), null);
+  assert.equal(prizeOf("abc"), null);
+  assert.equal(prizeOf(100000), null);
+});
