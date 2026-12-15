@@ -207,6 +207,7 @@ function setRaceConditionFields(weightType, classFlags) {
   wt.value = /^(馬齢|定量|別定|ハンデ)$/.test(weightType || "") ? weightType : (String(classFlags || "").includes("ハンデ") ? "ハンデ" : "");
   document.getElementById("r-class-flags").value = classFlags || "";
   document.getElementById("r-filly-only").checked = isFillyOnlyFlags(classFlags);
+  resetRaceClassFields(classFlags);
 }
 document.getElementById("r-filly-only").addEventListener("change", (e) => {
   const input = document.getElementById("r-class-flags");
@@ -220,7 +221,108 @@ document.getElementById("r-filly-only").addEventListener("change", (e) => {
 });
 document.getElementById("r-class-flags").addEventListener("input", (e) => {
   document.getElementById("r-filly-only").checked = isFillyOnlyFlags(e.target.value);
+  // 格は条件の文字から読み直す(重賞一覧に当たるレースは、文字に G が無くても重賞一覧の格のまま)
+  const v = raceClassOfFlags(e.target.value);
+  document.getElementById("r-race-class").value = raceClassGraded && !isGradeClass(v) ? `${raceClassGraded.is_jump ? "J・" : ""}${raceClassGraded.grade}` : v;
+  updateRaceClassNote();
 });
+// ---------- レースの格(2026-12-15 ユーザー要望。docs/design/entries-import.md「レースの格」) ----------
+// 中央の競馬場(utils.js の CENTRAL_TRACKS)のときだけ出す。格は条件(class_flags)の文字の中の語で持つ(新しい列は作らない)。
+// 選び直すと条件の文字の格の語を入れ替える。開いたとき・条件を手で直したときは、条件の文字から格を読み取る。
+// 重賞(G1〜G3)かどうかは今までどおり重賞一覧(graded_races)のレース名で決まる: レース名が重賞一覧に当たれば格を自動で選び
+// (条件の文字は変えない)、重賞一覧に無いのに G を選んだら警告する(GET /api/admin/graded-races/lookup)
+const RACE_CLASS_TEXT = {
+  新馬: "新馬", 未勝利: "未勝利", "1勝クラス": "1勝クラス", "2勝クラス": "2勝クラス", "3勝クラス": "3勝クラス",
+  オープン: "オープン", リステッド: "リステッド", G3: "G3", G2: "G2", G1: "G1",
+  障害未勝利: "障害 未勝利", 障害オープン: "障害 オープン", "J・G3": "障害 J・G3", "J・G2": "障害 J・G2", "J・G1": "障害 J・G1",
+};
+const RACE_CLASS_WORDS_RE = /J・G[1-3]|G[1-3]|GI{1,3}(?![A-Za-z])|リステッド|\(L\)|新馬|未勝利|未出走|[123]勝クラス|(?:500|1000|1600)万下?|オープン|障害/g;
+function raceClassOfFlags(flags) {
+  const s = String(flags || "").normalize("NFKC");
+  const jump = /障害/.test(s);
+  let m = s.match(/J・G([1-3])/);
+  if (m) return `J・G${m[1]}`;
+  if (jump && /未勝利|未出走/.test(s)) return "障害未勝利";
+  if (jump && /オープン|\bOP\b/.test(s)) return "障害オープン";
+  m = s.match(/G([1-3])|G(I{1,3})(?![A-Za-z])/);
+  if (m) return `G${m[1] || m[2].length}`;
+  if (/リステッド|\(L\)/.test(s)) return "リステッド";
+  if (/新馬/.test(s)) return "新馬";
+  if (/未勝利|未出走/.test(s)) return "未勝利";
+  if (/1勝クラス|500万/.test(s)) return "1勝クラス";
+  if (/2勝クラス|1000万/.test(s)) return "2勝クラス";
+  if (/3勝クラス|1600万/.test(s)) return "3勝クラス";
+  if (/オープン|\bOP\b/.test(s)) return "オープン";
+  return "";
+}
+const isGradeClass = (v) => /^(J・)?G[1-3]$/.test(v || "");
+let raceClassGraded = null; // 今のレース名で当たった重賞一覧の行 { grade, is_jump } | null
+let raceClassLookupSeq = 0;
+let raceClassLookupTimer = null;
+function syncRaceClassRow() {
+  const central = CENTRAL_TRACKS.has(document.getElementById("r-track").value.trim());
+  document.getElementById("r-race-class-row").hidden = !central;
+  updateRaceClassNote();
+}
+function updateRaceClassNote() {
+  const note = document.getElementById("r-race-class-note");
+  const v = document.getElementById("r-race-class").value;
+  const g = raceClassGraded;
+  const gv = g ? `${g.is_jump ? "J・" : ""}${g.grade}` : "";
+  let text = "";
+  if (isGradeClass(v) && !g) text = "⚠ 重賞一覧に無いレース名です。重賞としては扱われません(管理画面の重賞管理に登録すると重賞になります)";
+  else if (g && v !== gv) text = `⚠ 重賞一覧では ${gv} です`;
+  else if (g) text = "重賞一覧のレースです";
+  note.textContent = text;
+  note.style.color = text.startsWith("⚠") ? "var(--accent-red, #c0392b)" : "";
+}
+// レース名で重賞一覧を引く。当たれば格を自動で選ぶ(条件の文字は変えない)
+async function lookupRaceClassGraded() {
+  const seq = ++raceClassLookupSeq;
+  const name = document.getElementById("r-race-name").value.trim();
+  const date = document.getElementById("r-race-date").value;
+  if (!name || !CENTRAL_TRACKS.has(document.getElementById("r-track").value.trim())) {
+    raceClassGraded = null;
+    updateRaceClassNote();
+    return;
+  }
+  try {
+    const res = await authedFetch(`/api/admin/graded-races/lookup?name=${encodeURIComponent(name)}&date=${encodeURIComponent(date || "")}`);
+    const data = res.ok ? await res.json() : null;
+    if (seq !== raceClassLookupSeq) return; // 新しい入力の結果を待つ
+    raceClassGraded = data && data.graded ? data.graded : null;
+    if (raceClassGraded) document.getElementById("r-race-class").value = `${raceClassGraded.is_jump ? "J・" : ""}${raceClassGraded.grade}`;
+  } catch {
+    if (seq !== raceClassLookupSeq) return;
+    raceClassGraded = null;
+  }
+  updateRaceClassNote();
+}
+function scheduleRaceClassLookup() {
+  clearTimeout(raceClassLookupTimer);
+  raceClassLookupTimer = setTimeout(lookupRaceClassGraded, 400);
+}
+function resetRaceClassFields(classFlags) {
+  raceClassGraded = null;
+  raceClassLookupSeq++;
+  document.getElementById("r-race-class").value = raceClassOfFlags(classFlags);
+  syncRaceClassRow();
+  lookupRaceClassGraded();
+}
+document.getElementById("r-race-class").addEventListener("change", (e) => {
+  const input = document.getElementById("r-class-flags");
+  const v = e.target.value;
+  if (v) {
+    const rest = input.value.replace(RACE_CLASS_WORDS_RE, "").replace(/\s+/g, " ").trim();
+    input.value = [rest, RACE_CLASS_TEXT[v]].filter(Boolean).join(" ");
+    if (v.startsWith("障害") || v.startsWith("J・")) document.getElementById("r-course-type").value = "障害";
+  }
+  updateRaceClassNote();
+});
+document.getElementById("r-track").addEventListener("input", () => { syncRaceClassRow(); scheduleRaceClassLookup(); });
+document.getElementById("r-race-name").addEventListener("input", scheduleRaceClassLookup);
+document.getElementById("r-race-date").addEventListener("change", scheduleRaceClassLookup);
+
 function readRaceConditionFields() {
   const weight_type = document.getElementById("r-weight-type").value || null;
   let flags = document.getElementById("r-class-flags").value.replace(/\s+/g, " ").trim();

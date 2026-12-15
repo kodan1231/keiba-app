@@ -93,6 +93,35 @@
         </label>
         <label class="inline-check" style="align-self: flex-end"><input type="checkbox" id="r-filly-only" /> 牝馬限定</label>
       </div>
+      <!-- レースの格(2026-12-15)。中央の競馬場のときだけ出す。選ぶと条件の文字の格の部分を書き換える。
+           G1〜G3 は重賞一覧のレース名なら自動で選び、重賞一覧に無いのに選んだら警告する(重賞かどうかは今までどおり重賞一覧で決まる) -->
+      <div class="form-row" id="r-race-class-row" hidden>
+        <label>格(任意)
+          <select id="r-race-class">
+            <option value="">未設定</option>
+            <optgroup label="平地">
+              <option value="新馬">新馬</option>
+              <option value="未勝利">未勝利</option>
+              <option value="1勝クラス">1勝クラス</option>
+              <option value="2勝クラス">2勝クラス</option>
+              <option value="3勝クラス">3勝クラス</option>
+              <option value="オープン">オープン</option>
+              <option value="リステッド">リステッド</option>
+              <option value="G3">G3</option>
+              <option value="G2">G2</option>
+              <option value="G1">G1</option>
+            </optgroup>
+            <optgroup label="障害">
+              <option value="障害未勝利">障害未勝利</option>
+              <option value="障害オープン">障害オープン</option>
+              <option value="J・G3">J・G3</option>
+              <option value="J・G2">J・G2</option>
+              <option value="J・G1">J・G1</option>
+            </optgroup>
+          </select>
+        </label>
+        <p class="ticket-sub" id="r-race-class-note" style="align-self: flex-end; margin: 0"></p>
+      </div>
       <div class="form-row">
         <label>条件(任意)<input type="text" id="r-class-flags" placeholder="例: 3歳以上 オープン (国際)牝(指)" maxlength="100" /></label>
       </div>
