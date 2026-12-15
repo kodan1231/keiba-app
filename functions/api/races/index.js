@@ -103,6 +103,9 @@ export async function onRequestPost(context) {
   if (error) return error;
 
   const { race_date, track, race_number, race_name, course_type, distance, entries, finish_order, payouts } = data;
+  // 斤量・条件(2026-12-15。出走馬表の画面で入れる。斤量は4種類だけ)
+  const weight_type = /^(馬齢|定量|別定|ハンデ)$/.test(String(data.weight_type || "")) ? data.weight_type : null;
+  const class_flags = data.class_flags ? String(data.class_flags).slice(0, 100) : null;
 
   if (!race_date || !track || !race_number || !Array.isArray(entries)) {
     return jsonError("開催日・競馬場・レース番号は必須です", 400);
@@ -127,8 +130,8 @@ export async function onRequestPost(context) {
     // 新規登録時も、出走馬表と同時に着順・払戻が入力されているケースがあるため
     // (例: 結果が既に出ているレースを後から一括登録する場合)、finish_order/payouts も保存する。
     const result = await env.DB.prepare(
-      `INSERT INTO races (race_date, track, race_number, race_name, race_base_name, course_type, distance, entries, finish_order, payouts)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO races (race_date, track, race_number, race_name, race_base_name, course_type, distance, weight_type, class_flags, entries, finish_order, payouts)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         race_date,
@@ -138,6 +141,8 @@ export async function onRequestPost(context) {
         raceBaseNameOf(race_name),
         raceCourseTypeOf(course_type, { race_name }), // 障害レースは「障害」(2026-10-22)
         distance || null,
+        weight_type,
+        class_flags,
         JSON.stringify(normalizedEntries),
         finish_order ? JSON.stringify(finish_order) : null,
         payouts && Object.keys(payouts).length ? JSON.stringify(payouts) : null
@@ -151,7 +156,7 @@ export async function onRequestPost(context) {
     // 出走馬表(馬名・騎手)が分かったので、紐付いた購入履歴のselectionsへ反映する。
     await backfillHorseNamesForRace(env.DB, raceId, normalizedEntries);
     // 馬番が確定していれば総合推奨馬の比率の計算待ちに積む(2026-10-14。_lib/pace-queue.js)
-    await enqueuePaceRecompute(env.DB, [{ id: raceId, track, course_type: raceCourseTypeOf(course_type, { race_name }), distance, race_name, class_flags: null, entries: normalizedEntries }]);
+    await enqueuePaceRecompute(env.DB, [{ id: raceId, track, course_type: raceCourseTypeOf(course_type, { race_name }), distance, race_name, class_flags, entries: normalizedEntries }]);
 
     return Response.json({ ok: true, id: raceId });
   } catch (e) {

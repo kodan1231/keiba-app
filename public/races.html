@@ -77,6 +77,23 @@
         </label>
         <label>距離(m・任意)<input type="number" id="r-distance" placeholder="例: 2000" min="0" step="1" /></label>
       </div>
+      <!-- レース条件(2026-12-15)。斤量 → races.weight_type、条件 → races.class_flags(取り込んだ文字のまま)。
+           牝馬限定は条件の文字に「牝」を足す・外す(予想登録画面の「牝」は条件に「牝」があり「牡」が無いとき) -->
+      <div class="form-row">
+        <label>斤量(任意)
+          <select id="r-weight-type">
+            <option value="">未設定</option>
+            <option value="馬齢">馬齢</option>
+            <option value="定量">定量</option>
+            <option value="別定">別定</option>
+            <option value="ハンデ">ハンデ</option>
+          </select>
+        </label>
+        <label class="inline-check" style="align-self: flex-end"><input type="checkbox" id="r-filly-only" /> 牝馬限定</label>
+      </div>
+      <div class="form-row">
+        <label>条件(任意)<input type="text" id="r-class-flags" placeholder="例: 3歳以上 オープン (国際)牝(指)" maxlength="100" /></label>
+      </div>
 
       <div class="entries-count-row">
         <!-- 2026-10-15: 重賞の特別登録を手で入れるため、5〜18頭の選択から数字の入力へ(上限なし。打ち間違い防止に99まで) -->

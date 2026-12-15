@@ -152,6 +152,7 @@ function openEntriesModal(race, prefill) {
     document.getElementById("r-race-name").value = race.race_name || "";
     document.getElementById("r-course-type").value = race.course_type || "";
     document.getElementById("r-distance").value = race.distance || "";
+    setRaceConditionFields(race.weight_type, race.class_flags);
 
     const count = clampHorseCount(Math.max(race.entries.length, 5));
     horseCountSelect.value = count;
@@ -167,6 +168,7 @@ function openEntriesModal(race, prefill) {
     raceNumberSelect.value = (prefill && prefill.race_number) || "1";
     document.getElementById("r-course-type").value = "";
     document.getElementById("r-distance").value = "";
+    setRaceConditionFields(null, null);
     horseCountSelect.value = "8";
     unnumberedCheck.checked = false;
     renderEntryRows([], 8);
@@ -177,6 +179,39 @@ function openEntriesModal(race, prefill) {
   // 前回別レースを開いていたときのスクロール位置が残らないよう、先頭にリセットする。
   const modalBox = entriesModal.querySelector(".modal");
   if (modalBox) modalBox.scrollTop = 0;
+}
+
+// ---------- レース条件(斤量・牝馬限定。2026-12-15 ユーザー要望。docs/design/screens.md「出走馬表モーダル」) ----------
+// 牝馬限定 = 条件(class_flags)に「牝」があり「牡」が無い(予想登録画面の「牝」の印 prediction.js と同じ判定)。
+// ハンデ戦 = 斤量(weight_type)か条件に「ハンデ」。斤量をハンデ以外にしたら、条件の「ハンデ」も外す(印が残らないように)
+function isFillyOnlyFlags(flags) {
+  const s = String(flags || "");
+  return s.includes("牝") && !s.includes("牡");
+}
+function setRaceConditionFields(weightType, classFlags) {
+  const wt = document.getElementById("r-weight-type");
+  wt.value = /^(馬齢|定量|別定|ハンデ)$/.test(weightType || "") ? weightType : (String(classFlags || "").includes("ハンデ") ? "ハンデ" : "");
+  document.getElementById("r-class-flags").value = classFlags || "";
+  document.getElementById("r-filly-only").checked = isFillyOnlyFlags(classFlags);
+}
+document.getElementById("r-filly-only").addEventListener("change", (e) => {
+  const input = document.getElementById("r-class-flags");
+  let s = input.value.trim();
+  if (e.target.checked) {
+    if (!isFillyOnlyFlags(s)) s = (s ? s + " " : "") + "牝";
+  } else {
+    s = s.replace(/牝馬限定|牝/g, "").replace(/\s+/g, " ").trim();
+  }
+  input.value = s;
+});
+document.getElementById("r-class-flags").addEventListener("input", (e) => {
+  document.getElementById("r-filly-only").checked = isFillyOnlyFlags(e.target.value);
+});
+function readRaceConditionFields() {
+  const weight_type = document.getElementById("r-weight-type").value || null;
+  let flags = document.getElementById("r-class-flags").value.replace(/\s+/g, " ").trim();
+  if (weight_type !== "ハンデ") flags = flags.replace(/\(?ハンデ\)?/g, "").replace(/\s+/g, " ").trim();
+  return { weight_type, class_flags: flags || null };
 }
 
 function closeEntriesModal() {
@@ -218,6 +253,7 @@ entriesForm.addEventListener("submit", async (e) => {
     race_name: document.getElementById("r-race-name").value || null,
     course_type: document.getElementById("r-course-type").value || null,
     distance: document.getElementById("r-distance").value ? Number(document.getElementById("r-distance").value) : null,
+    ...readRaceConditionFields(),
     entries,
   };
 
