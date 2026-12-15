@@ -312,7 +312,7 @@ async function loadD1Usage(fresh) {
 
 function setupD1UsageButton() {
   document.getElementById("d1-usage-refresh-btn")?.addEventListener("click", () => loadD1Usage(true));
-  document.getElementById("app-version-refresh-btn")?.addEventListener("click", () => loadAppVersion());
+  document.getElementById("app-version-refresh-btn")?.addEventListener("click", () => loadAppVersion(true));
 }
 
 // 一括補正など、D1 の読み取り・書き込みを大きく消費する操作の前の確認。今日の使用量を添え、
@@ -2224,8 +2224,8 @@ async function recomputeAuditPayouts() {
 
 // ---------- 今の版(2026-12-16 ユーザー要望。docs/design/ops.md「今の版の確認」) ----------
 // GitHub の main の最新のコミットと、Cloudflare がそのコミットに付ける「Cloudflare Pages: <プロジェクト>」(公開の結果と時刻)を、
-// ブラウザから GitHub の API で直接読む(リポジトリは公開。ログイン不要。1回の表示で2回。IP ごとに1時間60回まで)。D1 は使わない。
-const VERSION_REPO = "kodan1231/keiba-app";
+// サーバー(GET /api/admin/app-version)経由で読む。D1 は使わない。
+// 最初はブラウザから GitHub を直接読んでいたが、iPhone で応答が返らず「読み込み中…」のままになったため、サーバー経由にした(2026-12-16)
 const VERSION_APPS = [
   { project: "keiba-yosou-app", label: "予想・擬似購入" },
   { project: "keiba-search", label: "データ検索" },
@@ -2238,22 +2238,18 @@ function jstDateTimeText(iso) {
   return d.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
-async function loadAppVersion() {
+async function loadAppVersion(fresh = false) {
   const box = document.getElementById("app-version");
   if (!box) return;
   box.innerHTML = '<p class="ticket-sub">読み込み中…</p>';
-  const gh = async (path) => {
-    const res = await fetch(`https://api.github.com/repos/${VERSION_REPO}${path}`, { headers: { Accept: "application/vnd.github+json" }, cache: "no-store" });
-    if (res.status === 403 || res.status === 429) throw new Error("GitHub への問い合わせが多すぎます(1時間に60回まで)。しばらくしてから「最新にする」を押してください");
-    if (!res.ok) throw new Error(`GitHub から読めませんでした(HTTP ${res.status})`);
-    return res.json();
-  };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000); // 返ってこないときに「読み込み中…」のままにしない
   try {
-    const commits = await gh("/commits?sha=main&per_page=1");
-    const c = commits?.[0];
-    if (!c) throw new Error("コミットが見つかりません");
-    const checks = await gh(`/commits/${c.sha}/check-runs?per_page=50`);
-    const runs = (checks?.check_runs || []).filter((r) => String(r.name || "").startsWith("Cloudflare Pages: "));
+    const res = await authedFetch(`/api/admin/app-version${fresh ? "?fresh=1" : ""}`, { signal: ctrl.signal });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `読み込みに失敗しました(HTTP ${res.status})`);
+    const c = d.commit;
+    const runs = Array.isArray(d.runs) ? d.runs : [];
     const loadedAt = performance.timeOrigin; // この画面を開いた時刻
     const rows = VERSION_APPS.map((app) => {
       const r = runs.find((x) => x.name === `Cloudflare Pages: ${app.project}`);
@@ -2270,14 +2266,17 @@ async function loadAppVersion() {
       } else state = `<span class="version-ng">失敗(${escapeHtml(r.conclusion || "")})</span>`;
       return `<tr><td>${escapeHtml(app.label)}</td><td>${state}</td></tr>`;
     }).join("");
-    const msg = String(c.commit?.message || "").split("\n")[0];
-    box.innerHTML = `<p>最新のコミット: <b>${escapeHtml(jstDateTimeText(c.commit?.committer?.date))}</b>
+    const msg = String(c.message || "");
+    box.innerHTML = `<p>最新のコミット: <b>${escapeHtml(jstDateTimeText(c.date))}</b>
         <a href="${escapeAttr(c.html_url || "")}" target="_blank" rel="noopener"><code>${escapeHtml(c.sha.slice(0, 7))}</code></a><br>
         <span class="ticket-sub">${escapeHtml(msg.length > 120 ? msg.slice(0, 120) + "…" : msg)}</span></p>
       <div class="table-wrap"><table class="stats-table"><thead><tr><th>アプリ</th><th>反映</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     document.getElementById("app-version-reload-btn")?.addEventListener("click", () => location.reload());
   } catch (e) {
-    box.innerHTML = `<p class="ticket-sub">${escapeHtml(e.message || String(e))}</p>`;
+    const text = e?.name === "AbortError" ? "応答がありません。「最新にする」を押してください" : (e?.message || String(e));
+    box.innerHTML = `<p class="ticket-sub">${escapeHtml(text)}</p>`;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
