@@ -136,8 +136,22 @@ document.getElementById("new-race-btn").addEventListener("click", () => openEntr
 document.getElementById("entries-cancel-btn").addEventListener("click", closeEntriesModal);
 entriesModal.addEventListener("click", (e) => { if (e.target === entriesModal) closeEntriesModal(); });
 
+// 競馬場の候補(2026-12-15 ユーザー要望。docs/design/entries-import.md「競馬場の候補」)。
+// 中央・地方の競馬場(utils.js の TRACK_DISPLAY_ORDER の並び+帯広)のあとに、登録済みのレース(races.js の races)にある
+// それ以外の競馬場(海外等)を名前順で。入力欄は自由入力のまま(datalist)なので、候補に無い名前も入れられる
+function fillTrackCandidates() {
+  const list = document.getElementById("r-track-list");
+  if (!list) return;
+  const base = [...TRACK_DISPLAY_ORDER, "帯広"];
+  const known = new Set(base);
+  const extra = [...new Set((typeof races !== "undefined" ? races : []).map((r) => String(r.track || "").trim()).filter((t) => t && !known.has(t)))]
+    .sort((a, b) => a.localeCompare(b, "ja"));
+  list.innerHTML = [...base, ...extra].map((t) => `<option value="${escapeHtml(t)}"></option>`).join("");
+}
+
 function openEntriesModal(race, prefill) {
   entriesForm.reset();
+  fillTrackCandidates();
   document.getElementById("paste-area").hidden = true;
   resetUmabashiraPreview();
   document.getElementById("entries-race-id").value = race ? race.id : "";

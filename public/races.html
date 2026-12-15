@@ -58,7 +58,9 @@
 
       <div class="form-row">
         <label>開催日<input type="date" id="r-race-date" required /></label>
-        <label>競馬場<input type="text" id="r-track" placeholder="例: 東京" required /></label>
+        <!-- 2026-12-15: 候補(中央・地方の競馬場と、登録済みのレースの競馬場)から選べる。途中まで入れると候補が絞られ、候補に無い名前(海外等)もそのまま入れられる -->
+        <label>競馬場<input type="text" id="r-track" list="r-track-list" placeholder="例: 東京(選ぶか入力)" autocomplete="off" required /></label>
+        <datalist id="r-track-list"></datalist>
       </div>
       <div class="form-row">
         <label>R(レース番号)
