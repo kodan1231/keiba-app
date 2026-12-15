@@ -15,6 +15,7 @@ import {
   runBatchInChunks,
   raceCourseTypeOf,
   courseTypeToUpdate,
+  classFlagsToSave,
 } from "../_shared.js";
 
 // 出走馬一覧PDF(枠番・馬番なし/あり 共通)からの一括登録・更新。管理者専用。
@@ -209,7 +210,9 @@ export async function onRequestPost(context) {
       if (courseType) pairs.push(["course_type", courseType]);
       if (takeRaceInfo("distance", it.distance)) pairs.push(["distance", it.distance]);
       if (takeRaceInfo("weight_type", it.weight_type)) pairs.push(["weight_type", it.weight_type]);
-      if (takeRaceInfo("class_flags", it.class_flags)) pairs.push(["class_flags", it.class_flags]);
+      // 条件: グレード(G1〜G3・リステッド。2026-12-15)は netkeiba の取り込みでも足し、JRA公式の取り込みでグレードの無い値が来ても残す
+      const flagsToSave = classFlagsToSave(it.existing.class_flags, it.class_flags, fromJra);
+      if (flagsToSave) pairs.push(["class_flags", flagsToSave]);
       if (takeRaceInfo("course_direction", it.course_direction)) pairs.push(["course_direction", it.course_direction]);
       // 発走時刻は公式ページの値を正とする(繰り下げ等で変わることがあるため、違えば置き換える。2026-10-10)
       if (it.post_time) pairs.push(["post_time", it.post_time]);

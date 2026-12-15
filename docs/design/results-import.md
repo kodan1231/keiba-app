@@ -354,6 +354,25 @@ iOS Safari の Userscripts 拡張は入れ直しが必要)。取込済みの空�
 - 実際のJRA公式サイト・実ブラウザ(Tampermonkey/iOS Safari「Userscripts」)での動作検証は
   未実施(コードレビュー・構文チェックのみ。`docs/BACKLOG.md`参照)
 
+### レースのグレード(2026-12-15追加。ユーザー要望)
+
+JRA公式・netkeiba の取り込み(出走馬一覧・結果。ブックマークレット・ユーザースクリプト)で、レースのグレードも取り、
+**条件(`races.class_flags`)の末尾に語として足す**(新しい列は作らない。出走馬表の画面の「格」〈docs/design/entries-import.md「レースの格」〉が読む)。
+語は `G1`〜`G3`・`J・G1`〜`J・G3`(障害)・`リステッド`。新馬〜オープンはもともと条件に入っている(JRA公式の .type .class、netkeiba の RaceData02)。
+
+- JRA公式(PC。`public/jra-result-html.js` の `jraResultHtmlGradeToken`・`jraGradeTokenOf`。出走馬一覧 `jra-entries-html.js` も同じ関数):
+  レース名の横のアイコン `<span class="grade_icon"><img src=".../icon_grade_g2.png" alt="GⅡ"></span>` の alt(無ければ画像の名前)。
+  保存したページ(秋華賞 GⅠ・毎日王冠 GⅡ・アルゼンチン共和国杯 GⅡ)で確認。リステッド・障害の alt・画像名は未確認(「L」「J・GⅠ」、`icon_grade_l`・`icon_grade_jg1` を想定)。
+  スマホ版(sp.jra.jp)の結果は読まない(グレードのアイコンの作りが未確認)。読み取りの版 `JRA_RESULT_HTML_VERSION` を "2026-12-15" に、ユーザースクリプトを 1.3.4 にした。
+- netkeiba(`public/netkeiba-html.js` の `nkGradeToken`・`nkGradeTokenOfText`): **中央の10場だけ**(地方の Jpn・S1 等は扱わない)。
+  1) ページの見出し・タイトルの括弧書き「(G1)」「(GII)」「(J.G1)」「(L)」(データベースのページの見出し「第2回アイルランドT(GII)」で確認)、
+  2) 無ければレース名の横のアイコン `Icon_GradeType` の番号(1〜3 = G1〜G3、10〜12 = J・G1〜J・G3、15 = リステッド。保存したページが無く未確認)。
+- サーバー(`entries-import.js`・`results-import.js` → `_lib/race-classification.js` の `classFlagsToSave`):
+  - JRA公式は今までどおり取り込んだ値で置き換える。ただし**取り込んだ値にグレードが無く今の値にあれば、今のグレードを残す**(グレードを読まないページ・手で選んだ格のため)
+  - netkeiba は今までどおり今の値が空のときだけ埋める。加えて、**今の値にグレードが無く取り込んだ値にあれば、グレードの語だけ末尾に足す**
+- 重賞かどうかは今までどおり重賞一覧(graded_races)のレース名で決まる(この語は見ない)。クラスの判定 `raceClassOf` は「G1」等を open と読む(今までどおり)。
+- 過去のレースは取り込み直すまでグレードの語が無い。
+
 ### 関連ファイル
 
 - `public/jra-result-pdf.js`: クライアント側の解析ロジック本体

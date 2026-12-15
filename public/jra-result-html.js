@@ -10,6 +10,25 @@
 // ことを前提とし、DOM APIのみを使う(PDF.js等の外部ライブラリ非依存)。
 // public/jra-result-importer.user.js から @require で読み込まれる。
 
+// レースのグレード(2026-12-15 ユーザー要望。docs/design/results-import.md「レースのグレード」)。
+// レース名の横のアイコン <span class="grade_icon"><img src=".../icon_grade_g2.png" alt="GⅡ"></span> の alt(無ければ画像の名前)から
+// "G1"〜"G3" / "J・G1"〜"J・G3" / "リステッド" を返す(条件 class_flags の末尾に足す)。無ければ ""
+function jraGradeTokenOf(text) {
+  const s = String(text || "").normalize("NFKC").replace(/\s/g, "");
+  let m = s.match(/^(J[・.]?)?G(I{1,3}|[1-3])$/i);
+  if (m) return `${m[1] ? "J・" : ""}G${/^\d$/.test(m[2]) ? m[2] : m[2].length}`;
+  if (/^(L|リステッド)$/i.test(s)) return "リステッド";
+  m = s.match(/icon_grade_(j)?g([1-3])/i);
+  if (m) return `${m[1] ? "J・" : ""}G${m[2]}`;
+  if (/icon_grade_l\b|icon_grade_l\./i.test(s)) return "リステッド";
+  return "";
+}
+function jraResultHtmlGradeToken(scope) {
+  const img = scope && scope.querySelector(".race_title .grade_icon img, .race_title .race_name img");
+  if (!img) return "";
+  return jraGradeTokenOf(img.getAttribute("alt")) || jraGradeTokenOf(img.getAttribute("src"));
+}
+
 const JRA_RESULT_HTML_BET_TYPE_BY_CLASS = {
   win: "tan",
   place: "fuku",
@@ -211,7 +230,7 @@ function jraResultHtmlParsePayouts(refundAreaEl) {
 // 1レース分(.race_result_unit)を解析する。着順が1件も取れない場合はnullを返す
 // (まだ確定していないレース、または想定外のDOM構造)。
 // 読み取りの版(取り込めなかったときの知らせに出す。スマホのスクリプトの @require が新しいかを見分けるため。2026-10-18)
-const JRA_RESULT_HTML_VERSION = "2026-10-18b";
+const JRA_RESULT_HTML_VERSION = "2026-12-15"; // グレード(2026-12-15)
 
 // diag(省略可): 外れたときに理由を diag.reason に入れる
 function jraResultHtmlParseRaceUnit(unitEl, diag) {
@@ -239,7 +258,7 @@ function jraResultHtmlParseRaceUnit(unitEl, diag) {
   const rule = jraResultHtmlText(unitEl.querySelector(".type .rule"));
   const weightTypeCellText = jraResultHtmlText(unitEl.querySelector(".type .weight"));
   const weight_type = /^(馬齢|定量|別定|ハンデ)$/.test(weightTypeCellText) ? weightTypeCellText : null;
-  const class_flags = [category, klass, rule].filter(Boolean).join(" ") || null;
+  const class_flags = [category, klass, rule, jraResultHtmlGradeToken(unitEl)].filter(Boolean).join(" ") || null;
   const { distance, course_type, course_direction } = jraResultHtmlParseCourse(
     jraResultHtmlText(unitEl.querySelector(".type .course"))
   );

@@ -17,6 +17,7 @@ import {
   enqueuePaceRecomputeForResults,
   raceCourseTypeOf,
   courseTypeToUpdate,
+  classFlagsToSave,
   addResultRefunds,
 } from "../_shared.js";
 
@@ -222,7 +223,9 @@ export async function onRequestPost(context) {
       if (courseType) pairs.push(["course_type", courseType]);
       if (takeRaceInfo("distance", it.item.distance)) pairs.push(["distance", Number(it.item.distance)]);
       if (takeRaceInfo("weight_type", it.item.weight_type)) pairs.push(["weight_type", it.item.weight_type]);
-      if (takeRaceInfo("class_flags", it.item.class_flags)) pairs.push(["class_flags", it.item.class_flags]);
+      // 条件: グレード(G1〜G3・リステッド。2026-12-15)は netkeiba の取り込みでも足し、JRA公式の取り込みでグレードの無い値が来ても残す
+      const flagsToSave = classFlagsToSave(it.existing.class_flags, it.item.class_flags, fromJra);
+      if (flagsToSave) pairs.push(["class_flags", flagsToSave]);
       if (takeRaceInfo("course_direction", it.item.course_direction)) pairs.push(["course_direction", it.item.course_direction]);
       if (it.item.weather) pairs.push(["weather", it.item.weather]);
       if (it.item.track_condition) pairs.push(["track_condition", it.item.track_condition]);

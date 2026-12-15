@@ -66,7 +66,7 @@ function jraEntriesHtmlParsePage(doc) {
       distance,
       course_direction,
       weight_type: /^(馬齢|定量|別定|ハンデ)$/.test(weightText) ? weightText : null,
-      class_flags: [category, klass, rule].filter(Boolean).join(" ") || null,
+      class_flags: [category, klass, rule, jraResultHtmlGradeToken(li)].filter(Boolean).join(" ") || null, // グレード(2026-12-15)
       post_time: jraResultHtmlParsePostTime(jraResultHtmlText(li.querySelector(".date_line .cell.time"))),
       entries,
     });

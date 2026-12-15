@@ -157,6 +157,27 @@ export function normalizeScheduleMd(raw) {
   return `${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+// レースのグレードの語(2026-12-15。取り込みが条件 class_flags の末尾に足す "G1"〜"G3" / "J・G1"〜"J・G3" / "リステッド"。
+// docs/design/results-import.md「レースのグレード」)。重賞かどうかは今までどおり重賞一覧で決める(この語は見ない)
+const GRADE_TOKEN_RE = /(?:J・)?G[1-3](?![0-9])|リステッド/;
+export function gradeTokenOfFlags(classFlags) {
+  const m = String(classFlags ?? "").match(GRADE_TOKEN_RE);
+  return m ? m[0] : "";
+}
+// 取り込みで保存する条件(書かないなら null)。
+//   JRA公式(fromJra): 取り込んだ値で置き換える。ただし取り込んだ値にグレードが無く今の値にあれば、今のグレードを残す
+//     (スマホ版の結果ページ等、グレードのアイコンを持たないページがあるため)
+//   それ以外(netkeiba): 今の値が空なら取り込んだ値。今の値にグレードが無く取り込んだ値にあれば、グレードだけ今の値の末尾に足す
+export function classFlagsToSave(existing, incoming, fromJra) {
+  if (!incoming) return null;
+  const cur = String(existing ?? "").trim();
+  const inGrade = gradeTokenOfFlags(incoming);
+  const curGrade = gradeTokenOfFlags(cur);
+  if (fromJra) return !inGrade && curGrade ? `${incoming} ${curGrade}` : incoming;
+  if (!cur) return incoming;
+  return inGrade && !curGrade ? `${cur} ${inGrade}` : null;
+}
+
 export function isConditionRace(classFlags) {
   const s = String(classFlags ?? "");
   return CONDITION_KEYWORDS.some((k) => s.includes(k));

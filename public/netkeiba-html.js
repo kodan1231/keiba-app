@@ -43,6 +43,27 @@ function nkPageKind(url) {
 
 // レースの見出し(開催日・競馬場・R・レース名・コース等)。
 // 開催日・競馬場・R はタイトル「毎日王冠(G2) 5走表示 | 2026年10月4日 東京11R レース情報(JRA) - netkeiba」から取る。
+// レースのグレード(2026-12-15 ユーザー要望。docs/design/results-import.md「レースのグレード」)。中央の競馬場だけ
+// (地方の Jpn・S1 等は扱わない)。"G1"〜"G3" / "J・G1"〜"J・G3" / "リステッド" を返し、条件 class_flags の末尾に足す。無ければ ""
+// 1) ページのタイトル・見出しの括弧書き「(G1)」「(GII)」「(J.G1)」「(L)」 2) レース名の横のアイコン Icon_GradeType の番号
+//    (1〜3 = G1〜G3、10〜12 = J・G1〜J・G3、15 = リステッド)
+const NK_JRA_TRACKS = ["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"];
+function nkGradeTokenOfText(text) {
+  const s = String(text || "").normalize("NFKC");
+  const m = s.match(/[(（](J[・.]?)?G(I{1,3}|[1-3])[)）]/i);
+  if (m) return `${m[1] ? "J・" : ""}G${/^\d$/.test(m[2]) ? m[2] : m[2].length}`;
+  if (/[(（]L[)）]/.test(s)) return "リステッド";
+  return "";
+}
+function nkGradeToken(doc, track, headingText) {
+  if (!NK_JRA_TRACKS.includes(track)) return "";
+  const byText = nkGradeTokenOfText(headingText) || nkGradeTokenOfText((doc.title || "").split(/[|｜]/)[0]);
+  if (byText) return byText;
+  const icon = doc.querySelector(".RaceName [class*='Icon_GradeType']");
+  const n = Number(((icon && icon.className) || "").match(/Icon_GradeType(\d+)/)?.[1]);
+  return { 1: "G1", 2: "G2", 3: "G3", 10: "J・G1", 11: "J・G2", 12: "J・G3", 15: "リステッド" }[n] || "";
+}
+
 function nkParseRaceMeta(doc) {
   const tm = (doc.title || "").match(/(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\S+?)(\d{1,2})R/);
   if (!tm) return null;
@@ -72,7 +93,7 @@ function nkParseRaceMeta(doc) {
   const weight_type = d2.find((s) => /^(馬齢|定量|別定|ハンデ)$/.test(s)) || null;
   const classParts = d2.slice(3).filter((s) => s && s !== weight_type && !/^\d+頭$/.test(s) && !/^本賞金/.test(s));
   // 地方は「サラ系３歳 3歳」のように同じ語が重なるので重複を除く
-  const class_flags = [...new Set(classParts.join(" ").replace(/^サラ系/, "").split(/\s+/).filter(Boolean))].join(" ") || null;
+  const class_flags = [...new Set([...classParts.join(" ").replace(/^サラ系/, "").split(/\s+/), nkGradeToken(doc, track, "")].filter(Boolean))].join(" ") || null;
 
   return {
     race_date,
@@ -337,7 +358,8 @@ function nkParseDbRaceMeta(doc) {
   if (!dm || !rm) return null;
   const rest = dm[5].trim();
   const wm = rest.match(/(馬齢|定量|別定|ハンデ)/);
-  const class_flags = rest.replace(/\(?(馬齢|定量|別定|ハンデ)\)?/, "").replace(/\s+/g, " ").trim() || null;
+  const grade = nkGradeToken(doc, dm[4], nkText(intro.querySelector("h1"))); // グレード(2026-12-15。見出しの「(GII)」)
+  const class_flags = [rest.replace(/\(?(馬齢|定量|別定|ハンデ)\)?/, "").replace(/\s+/g, " ").trim(), grade].filter(Boolean).join(" ") || null;
 
   // レース名(グレード等の括弧書きは除く。例「第2回アイルランドT(GII)」→「第2回アイルランドT」)
   const race_name = nkText(intro.querySelector("h1")).replace(/\s*[(（](G|J・?G|Jpn|L|OP)[^)）]*[)）]\s*$/i, "").trim() || null;
