@@ -73,5 +73,7 @@ jobs:
           SKIP_DISTANCE: ${{ github.event.schedule == '47 22 * * *' && 'true' || inputs.skip_distance || 'false' }}
           FORCE_USER_RANKING: ${{ inputs.force_user_ranking == 'true' && '1' || '0' }}
           FORCE_AUDIT: ${{ (inputs.force_audit == 'true' || github.event.schedule == '47 22 * * *') && '1' || '0' }}
+          # 2026-12-17: 毎朝 7:47 は全件、管理画面の「点検し直す」は前回の点検で不足のあったレースだけ(D1 の読み取りを減らす)
+          AUDIT_SCOPE: ${{ github.event.schedule == '47 22 * * *' && 'full' || 'flagged' }}
           ADJUST_DEFAULT: ${{ inputs.adjust_default || 'false' }}
           BACKFILL_SIGNALS: ${{ inputs.backfill_signals || 'false' }}

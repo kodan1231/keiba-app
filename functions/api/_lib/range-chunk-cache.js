@@ -193,7 +193,10 @@ async function readChunkRows(db, table, version) {
   return { results: rows };
 }
 
-export async function loadRangeChunks(db, table, build, { version = PAYLOAD_VERSION, patch = null, minRebuildMs = 0 } = {}) {
+// incremental(2026-12-17): 変わったレースが MAX_PATCH_RACES を超えても範囲・全件を作り直さず、1回に MAX_PATCH_RACES 件までの範囲を
+// 差し替え、残りは少し古い内容のまま使って次の読み込みで続きを差し替える(控えは残るので取りこぼさない)。patch を持つ表だけ。
+// 12/16 は過去の取り込み直しが多く、馬名ごとのレース数(horse_names_cache)の全件の作り直しが7回・約180万行で、D1 の読み取り上限を超えた
+export async function loadRangeChunks(db, table, build, { version = PAYLOAD_VERSION, patch = null, minRebuildMs = 0, incremental = false } = {}) {
   const dirtyIds = await claimDirty(db, table);
   const [cacheRes, maxRes] = await Promise.all([
     readChunkRows(db, table, version),
@@ -222,9 +225,14 @@ export async function loadRangeChunks(db, table, build, { version = PAYLOAD_VERS
   const rebuildChunks = new Set(); // 行はあるが作り直す範囲
   const dirtyInHave = [...dirtyByChunk.keys()].filter((ci) => have.has(ci));
   const dirtyRaceCount = dirtyInHave.reduce((s, ci) => s + dirtyByChunk.get(ci).length, 0);
+  let patchBudget = MAX_PATCH_RACES;
   for (const ci of dirtyInHave) {
     if (patch && dirtyRaceCount <= MAX_PATCH_RACES) patchChunks.push(ci);
-    else if (minRebuildMs > 0 && Date.now() - tokenTime(tokens.get(ci)) < minRebuildMs) continue; // 少し古いまま使う
+    else if (patch && incremental) {
+      // 予算に収まる範囲だけ差し替える(1つの範囲は最大200レースなので、最初の範囲は必ず収まる)。残りは次の読み込みへ
+      const n = dirtyByChunk.get(ci).length;
+      if (n <= patchBudget) { patchChunks.push(ci); patchBudget -= n; }
+    } else if (minRebuildMs > 0 && Date.now() - tokenTime(tokens.get(ci)) < minRebuildMs) continue; // 少し古いまま使う
     else rebuildChunks.add(ci);
   }
 

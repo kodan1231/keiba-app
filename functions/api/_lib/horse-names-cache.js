@@ -36,6 +36,9 @@ export function getHorseNameCounts(db) {
       version: PAYLOAD_VERSION,
       patch: patchHorseNames,
       minRebuildMs: HORSE_NAMES_MIN_REBUILD_MS,
+      // 2026-12-17: 変わったレースが多くても全件を作り直さず、300件ずつ差し替える(候補・登録馬一覧の反映が数分遅れることがある)。
+      // 12/16 は全件の作り直し(1回約26万行)が7回・約180万行で、D1 の読み取り上限を超える原因の一つになった
+      incremental: true,
     });
     const entries = new Map();
     const results = new Map();

@@ -1,5 +1,5 @@
 import { readJsonBody, jsonError } from "../_shared.js";
-import { saveDataAuditPart, saveAuditProgress, AUDIT_CHECKS, AUDIT_LIST_MAX } from "../_lib/data-audit.js";
+import { saveDataAuditPart, saveAuditProgress, AUDIT_CHECKS, AUDIT_LIST_MAX, AUDIT_FLAGGED_MAX } from "../_lib/data-audit.js";
 
 // 夜間の計算(scripts/pace-nightly.mjs)が数えたデータ点検の結果を保存する(2026-12-12。docs/design/data-audit.md)。
 // POST /api/cron/data-audit(ヘッダー X-Cron-Secret。認証は functions/_middleware.js。管理者用アプリだけ)
@@ -24,6 +24,7 @@ export async function onRequestPost(context) {
       done: num(src.done), total: num(src.total),
       started_at: Number.isFinite(Date.parse(src.started_at)) ? new Date(src.started_at).toISOString() : null,
       finished: src.finished === true,
+      scope: src.scope === "flagged" ? "flagged" : "full",
     };
     try {
       return Response.json({ ok: true, ...(await saveAuditProgress(context.env.DB, p)) });
@@ -45,7 +46,8 @@ export async function onRequestPost(context) {
     if (!CODES.has(code) || !Array.isArray(l) || l.length > AUDIT_LIST_MAX || !l.every(okItem)) return jsonError(`lists.${code} の形が不正です`, 400);
     lists[code] = l.map((g) => [g[0], g[1], g[2] ? 1 : 0, g[3]]);
   }
-  const raceIds = Array.isArray(src.race_ids) ? src.race_ids.filter(Number.isInteger).slice(0, 500) : undefined;
+  // race_ids: tickets は払戻を計算し直すレース(最大500)、races は不足のあるレース(2026-12-17。最大 AUDIT_FLAGGED_MAX。「点検し直す」が調べ直す)
+  const raceIds = Array.isArray(src.race_ids) ? src.race_ids.filter(Number.isInteger).slice(0, part === "races" ? AUDIT_FLAGGED_MAX : 500) : undefined;
   try {
     return Response.json({ ok: true, ...(await saveDataAuditPart(context.env.DB, part, { counts, lists, ...(raceIds ? { race_ids: raceIds } : {}) })) });
   } catch (e) {

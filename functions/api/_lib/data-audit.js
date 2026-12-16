@@ -13,6 +13,8 @@ import { JRA_TRACKS } from "./guest.js";
 export const DATA_AUDIT_KEY = "data_audit";
 export const DATA_AUDIT_VERSION = 1;
 export const AUDIT_LIST_MAX = 400;
+// 不足のあるレースの id の一覧(races の部分の race_ids。2026-12-17)の上限。「点検し直す」はこのレースだけを調べ直す
+export const AUDIT_FLAGGED_MAX = 50000;
 
 // 点検の一覧(画面の並び)。fix: 直し方の種類(refetch: netkeiba から取り直す / recompute: 払戻の再計算 / info: 参考)
 export const AUDIT_CHECKS = [
@@ -106,7 +108,9 @@ export function computeRaceAudit(races, results, today) {
   const byRace = auditResultsByRace(results);
   const counts = new Map();
   const lists = new Map(); // code → Map("date|track" → { date, track, local, rs: Set })
+  const flagged = new Set(); // 不足のあるレースの id(2026-12-17。「点検し直す」が調べ直す対象)
   const hit = (code, r) => {
+    flagged.add(Number(r.id));
     const c = counts.get(code) || { races: 0, jra: 0, local: 0 };
     const local = isLocalTrack(r.track);
     c.races++; local ? c.local++ : c.jra++;
@@ -132,7 +136,7 @@ export function computeRaceAudit(races, results, today) {
       .slice(0, AUDIT_LIST_MAX)
       .map((g) => [g.date, g.track, g.local ? 1 : 0, [...g.rs].sort((x, y) => x - y)]);
   }
-  return { counts: outCounts, lists: outLists };
+  return { counts: outCounts, lists: outLists, race_ids: [...flagged].sort((a, b) => a - b).slice(0, AUDIT_FLAGGED_MAX) };
 }
 
 // 払戻が未確定のまま残った購入(T1)。tickets: [{ race_id, payout }]、raceRows: [{ id, race_date, track, race_number, payouts }]
@@ -173,11 +177,17 @@ export async function loadAuditProgress(db) {
 
 // p: 夜間の計算から来た途中経過(検証済み)。終わったとき(finished)は所要時間を last_ms に残す(次の回の残り時間の見積もり用)。
 // 同じ回の途中は、前の回の last_ms を引き継ぐ
+// 所要時間は調べ方(p.scope: "full" 全件 / "flagged" 不足のあるレースだけ。2026-12-17)ごとに last_ms_by に残し、last_ms はその回の調べ方の値
 export async function saveAuditProgress(db, p) {
   const cur = await loadAuditProgress(db).catch(() => null);
   const now = new Date().toISOString();
-  const lastMs = p.finished && p.started_at ? Math.max(0, Date.parse(now) - Date.parse(p.started_at)) : cur?.last_ms ?? null;
-  const next = { ...p, updated_at: now, ...(p.finished ? { finished_at: now } : {}), last_ms: Number.isFinite(lastMs) ? lastMs : null };
+  const scope = p.scope === "flagged" ? "flagged" : "full";
+  const by = { ...(cur?.last_ms_by || {}) };
+  if (p.finished && p.started_at) {
+    const ms = Math.max(0, Date.parse(now) - Date.parse(p.started_at));
+    if (Number.isFinite(ms)) by[scope] = ms;
+  }
+  const next = { ...p, scope, updated_at: now, ...(p.finished ? { finished_at: now } : {}), last_ms_by: by, last_ms: by[scope] ?? null };
   await db.prepare(
     `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`

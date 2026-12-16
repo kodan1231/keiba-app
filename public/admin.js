@@ -2195,7 +2195,8 @@ async function refreshDataAudit() {
     const msg = document.getElementById("data-audit-message");
     if (msg) { msg.hidden = false; msg.textContent = t; }
   };
-  if (!confirm("データ点検を今すぐ数え直します。全レース・全着順を読むため D1 を約22万行読みます(2〜3分かかります)。よろしいですか?")) return;
+  // 2026-12-17〜 前回の点検で不足のあったレースだけを調べ直す(全件は毎朝 7:47。12/16 は全件読みを約11回押して D1 の読み取り上限を超えた)
+  if (!confirm("前回の点検で不足のあったレースだけを調べ直します(新しく不足が出たレースは毎朝 7:47 の点検で見つけます)。よろしいですか?")) return;
   if (btn) btn.disabled = true;
   const prev = (dataAuditState?.audit?.races?.computed_at || "") + "|" + (dataAuditState?.audit?.tickets?.computed_at || "");
   try {
@@ -2218,14 +2219,16 @@ function dataAuditProgressText(text, s) {
   const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t >= 60 ? `${Math.floor(t / 60)}分${t % 60}秒` : `${t}秒`; };
   const p = s?.progress;
   const mine = p && s?.run?.id != null && String(p.run_id) === String(s.run.id);
+  // 前回の所要時間は「点検し直す」(不足のあったレースだけ)の分を使う(2026-12-17。毎朝の全件の回とは長さが違う)
+  const lastMs = p?.last_ms_by?.flagged ?? null;
   if (!s?.started || !mine) {
     // GitHub の準備中・前の計算の順番待ち・点検が動き出す前
     const base = String(text || "").replace(/(計算待ち 残り[^・)]*件・?)/, "").replace(/GitHub で計算中…/, "GitHub で点検の準備中…");
-    return `${base}${p?.last_ms ? `(前回は全部で約${mmss(p.last_ms)})` : ""}`;
+    return `${base}${lastMs ? `(前回は全部で約${mmss(lastMs)})` : ""}`;
   }
   const elapsed = Date.now() - Date.parse(p.started_at);
   const pct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : null;
-  const remain = p.last_ms ? p.last_ms - elapsed : null;
+  const remain = lastMs ? lastMs - elapsed : null;
   return `点検中 ${p.stage}/${p.stages}: ${p.label}${pct != null ? ` ${pct}%` : ""}(経過 ${mmss(elapsed)}`
     + `${remain != null ? (remain > 0 ? `・残り約${mmss(remain)}` : "・もうすぐ終わります") : ""})`;
 }

@@ -163,9 +163,14 @@ async function processItem(it) {
 // 以前(12/14〜12/16)は 2a の読み取りに乗せていたため、比率の計算待ち・推奨馬比較・ランキング等も一緒に計算し、数分〜10分以上かかっていた。
 // 点検に要る列だけを読む: races 全件(約2万行)+ race_results 全件(約20万行)+ tickets 全件(数千行)+ 払戻が未確定の購入のレース(90件ずつ)。
 // 途中経過(段・読み進めた量)を POST /api/cron/data-audit の part "progress" で数秒おきに知らせる(画面の「点検し直す」が出す)
+// AUDIT_SCOPE(2026-12-17。docs/design/data-audit.md「点検だけの回」):
+//   "full"(毎朝 7:47 の定時起動): 全件を読む(約22万行)。新しく不足が出たレースもここで見つける
+//   "flagged"(管理画面の「点検し直す」): 前回の点検で不足のあったレース(races の部分の race_ids)だけを id で読み直す(数千〜数万行)。
+//   12/16 は「点検し直す」を約11回押し、全件読みで約220万行を使って D1 の読み取り上限を超えたため。保存済みの一覧が無ければ全件
 const FORCE_AUDIT = process.env.FORCE_AUDIT === "1";
 if (FORCE_AUDIT) {
   let failed = null;
+  let scope = process.env.AUDIT_SCOPE === "flagged" ? "flagged" : "full";
   const runId = String(process.env.GITHUB_RUN_ID || "");
   const startedAt = new Date().toISOString();
   const STAGES = 3;
@@ -178,7 +183,7 @@ if (FORCE_AUDIT) {
     try {
       await fetch(`${BASE}/api/cron/data-audit`, {
         method: "POST", headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ part: "progress", data: { run_id: runId, stage, stages: STAGES, label, done, total, started_at: startedAt, finished } }),
+        body: JSON.stringify({ part: "progress", data: { run_id: runId, stage, stages: STAGES, label, done, total, started_at: startedAt, finished, scope } }),
       });
     } catch (e) {
       console.error(`途中経過の送信に失敗(続ける) ${e.message}`);
@@ -199,16 +204,43 @@ if (FORCE_AUDIT) {
   // 使用量による見送りはしない(2026-12-16 ユーザー要望「その日の使用量を元に勝手に中断するのはやめてほしい」。約22万行で上限の約5%)
   try {
     if (!d1) throw new Error("CF_D1_TOKEN が要ります");
-    const { computeRaceAudit, computeTicketAudit } = await import("../functions/api/_lib/data-audit.js");
+    const { computeRaceAudit, computeTicketAudit, loadDataAudit } = await import("../functions/api/_lib/data-audit.js");
     const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); // 日本時間
     const t0 = Date.now();
-    await progress(1, "レースを読んでいます");
-    const races = new Map((await readAll("races", "id, race_date, race_number, track, course_type, distance, track_condition, weather, finish_order, payouts", 1000, 1, "レースを読んでいます")).map((r) => [r.id, r]));
-    await progress(2, "全着順を読んでいます");
-    const results = await readAll("race_results", "id, race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, body_weight_change, win_odds", 5000, 2, "全着順を読んでいます");
+    const RACE_COLS = "id, race_date, race_number, track, course_type, distance, track_condition, weather, finish_order, payouts";
+    const RESULT_COLS = "id, race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, body_weight_change, win_odds";
+    let flaggedIds = null;
+    if (scope === "flagged") {
+      const saved = await loadDataAudit(d1).catch(() => null);
+      if (Array.isArray(saved?.races?.race_ids)) flaggedIds = saved.races.race_ids.map(Number).filter(Number.isInteger);
+      else { scope = "full"; console.log("データ点検: 不足のあるレースの一覧がまだ無いので全件を読む"); }
+    }
+    let races, results;
+    if (flaggedIds) {
+      // 不足のあったレースだけを id で読む(IN 句の ? は 1文につき最大90個。D1 の上限 100)
+      const readByIds = async (sql, stage, label) => {
+        const out = [];
+        for (let i = 0; i < flaggedIds.length; i += 90) {
+          const ids = flaggedIds.slice(i, i + 90);
+          const { results: rows } = await d1.prepare(sql.replace("?IDS", ids.map(() => "?").join(","))).bind(...ids).all();
+          out.push(...rows);
+          await progress(stage, label, Math.min(i + 90, flaggedIds.length), flaggedIds.length);
+        }
+        return out;
+      };
+      await progress(1, `不足のあった${flaggedIds.length}レースを読んでいます`);
+      races = new Map((await readByIds(`SELECT ${RACE_COLS} FROM races WHERE id IN (?IDS)`, 1, `不足のあった${flaggedIds.length}レースを読んでいます`)).map((r) => [r.id, r]));
+      await progress(2, "その全着順を読んでいます");
+      results = await readByIds(`SELECT ${RESULT_COLS} FROM race_results WHERE race_id IN (?IDS)`, 2, "その全着順を読んでいます");
+    } else {
+      await progress(1, "レースを読んでいます");
+      races = new Map((await readAll("races", RACE_COLS, 1000, 1, "レースを読んでいます")).map((r) => [r.id, r]));
+      await progress(2, "全着順を読んでいます");
+      results = await readAll("race_results", RESULT_COLS, 5000, 2, "全着順を読んでいます");
+    }
     const audit = computeRaceAudit(races, results, today);
     if (!DRY_RUN) await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "races", data: audit }) });
-    console.log(`データ点検(レース): ${races.size}レース・全着順${results.length}行 → ${Object.entries(audit.counts).map(([k, c]) => `${k} ${c.races}`).join("・") || "不足なし"}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
+    console.log(`データ点検(レース${scope === "flagged" ? "・不足のあったレースだけ" : "・全件"}): ${races.size}レース・全着順${results.length}行 → ${Object.entries(audit.counts).map(([k, c]) => `${k} ${c.races}`).join("・") || "不足なし"}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
     await progress(3, "購入を読んでいます");
     const tickets = await readAll("tickets", "id, race_id, payout", 5000, 3, "購入を読んでいます");
     const pendingIds = [...new Set(tickets.filter((t) => t.payout == null && t.race_id != null).map((t) => Number(t.race_id)))];
