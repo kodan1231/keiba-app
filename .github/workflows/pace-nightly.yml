@@ -11,6 +11,8 @@
 # 混み合う0分を避け、1回目が飛ばされても2回目で拾う。計算待ちが空なら何もしない)。公開リポジトリは無料。60日間更新が無いと定時実行が止まる。
 # 2026-10-20: 22:17・0:47・3:17 の3回に前倒し。10/20 は 3:17 → 7:21、4:47 → 8:06 開始と3〜4時間遅れた。
 # 4時間遅れても開催日の朝までに終わるよう夜のうちに始め、3:17 は遅い時間に取り込んだ結果の分を拾う。
+# 2026-12-16: 日本時間 7:47 にデータ点検の数え直しを足した(ユーザー要望。D1 の1日の上限が戻る朝9時の前に、その日の最新の状況を数える。
+# 「点検し直す」と同じ: 距離の換算の比は飛ばし、FORCE_AUDIT=1。混み合う0分を避け、少し遅れても9時までに終わるよう 8時より前にした)。
 name: pace-nightly
 
 on:
@@ -18,6 +20,7 @@ on:
     - cron: "17 13 * * *" # UTC 13:17 = 日本時間 22:17
     - cron: "47 15 * * *" # UTC 15:47 = 日本時間 0:47
     - cron: "17 18 * * *" # UTC 18:17 = 日本時間 3:17
+    - cron: "47 22 * * *" # UTC 22:47 = 日本時間 7:47(データ点検の数え直しだけ。下の env で判定。2026-12-16)
   # 手動実行(Actions タブの Run workflow、または管理画面の「今すぐ計算」〈2026-10-25。/api/admin/pace-dispatch〉)。
   # 管理画面からは skip_distance=true(距離の換算の比は夜間に任せ、比率の計算待ちだけをすぐ計算する)
   workflow_dispatch:
@@ -67,8 +70,8 @@ jobs:
           KEIBA_BASE_URL: ${{ secrets.KEIBA_BASE_URL }}
           KEIBA_CRON_SECRET: ${{ secrets.KEIBA_CRON_SECRET }}
           CF_D1_TOKEN: ${{ secrets.CF_D1_TOKEN }}
-          SKIP_DISTANCE: ${{ inputs.skip_distance || 'false' }}
+          SKIP_DISTANCE: ${{ github.event.schedule == '47 22 * * *' && 'true' || inputs.skip_distance || 'false' }}
           FORCE_USER_RANKING: ${{ inputs.force_user_ranking == 'true' && '1' || '0' }}
-          FORCE_AUDIT: ${{ inputs.force_audit == 'true' && '1' || '0' }}
+          FORCE_AUDIT: ${{ (inputs.force_audit == 'true' || github.event.schedule == '47 22 * * *') && '1' || '0' }}
           ADJUST_DEFAULT: ${{ inputs.adjust_default || 'false' }}
           BACKFILL_SIGNALS: ${{ inputs.backfill_signals || 'false' }}
