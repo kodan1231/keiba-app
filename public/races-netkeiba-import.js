@@ -610,6 +610,8 @@ async function nkLoadNarAudits() {
 // 「結果」の欄の表示と、結果を選んだときのチェックの初期値(OK 以外は最初からチェック)
 function nkNarResultCell(race) {
   if (!race) return { html: "—", ok: false };
+  // レースの取りやめ(一覧の印 has_payout_rates = 2)は取り直すものが無い(チェックを外す)
+  if (Number(race.has_payout_rates) === 2) return { html: "取りやめ", ok: true };
   const codes = nkNar.audits?.get(Number(race.id));
   if (!codes) {
     // 確認中・確認に失敗: 今までどおり着順の有無だけで出す

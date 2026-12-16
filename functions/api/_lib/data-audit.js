@@ -64,8 +64,17 @@ function auditResultsByRace(results) {
   return byRace;
 }
 
+// レースの取りやめ(payouts.race_cancelled。docs/design/payout-refund.md「レースの取りやめ」)。着順・払戻・全着順が無いのが正しい状態
+function isRaceCancelled(payouts) {
+  let p = payouts;
+  if (typeof p === "string") { try { p = JSON.parse(p); } catch { return false; } }
+  return Boolean(p && typeof p === "object" && p.race_cancelled === true);
+}
+
 // 1レースの不足(点検コードの配列。AUDIT_CHECKS の並び)。a: auditResultsByRace の1件(全着順が無ければ undefined)
+// 取りやめのレースは点検しない(2026-12-16。以前は「結果が無い」に数え、12/6 の高知・佐賀の取りやめ17レースが一覧に残っていた)
 function raceAuditCodesOf(r, a) {
+  if (isRaceCancelled(r.payouts)) return [];
   const out = new Set();
   const fo = hasFinishOrder(r.finish_order), rates = hasPayoutRates(r.payouts);
   if (!fo && !rates && !a) out.add("no_result");

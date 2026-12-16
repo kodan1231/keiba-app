@@ -102,3 +102,10 @@ test("データ点検: レースごとの不足(まとめて取り込みの結�
   assert.deepEqual(a[3], ["no_result", "missing_condition", "missing_weather"]);
   assert.deepEqual(a[4], ["no_full_result"]);
 });
+
+test("データ点検: 取りやめのレース(payouts.race_cancelled)は点検しない", () => {
+  const cancelled = race(1, { finish_order: null, payouts: JSON.stringify({ race_cancelled: true }) });
+  const a = computeRaceAudit(new Map([[1, cancelled]]), [], "2026-12-16");
+  assert.deepEqual(a.counts, {});
+  assert.deepEqual(raceAuditCodes([cancelled], []), { 1: [] });
+});
