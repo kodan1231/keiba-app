@@ -25,7 +25,7 @@ export async function onRequestPost(context) {
     const part = ids.slice(i, i + CHUNK);
     const q = part.map(() => "?").join(",");
     stmts.push(db.prepare(`SELECT id, track, course_type, distance, track_condition, weather, finish_order, payouts FROM races WHERE id IN (${q})`).bind(...part));
-    stmts.push(db.prepare(`SELECT race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, win_odds FROM race_results WHERE race_id IN (${q})`).bind(...part));
+    stmts.push(db.prepare(`SELECT race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, body_weight_change, win_odds FROM race_results WHERE race_id IN (${q})`).bind(...part));
   }
   const res = await db.batch(stmts);
   const races = [], results = [];

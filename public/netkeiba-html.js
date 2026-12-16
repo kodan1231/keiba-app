@@ -307,7 +307,9 @@ function nkParseResult(doc) {
     const trainer = nkText(trainerTd?.querySelector("a")) || null;
     const popText = nkText(cell(tds, C.pop));
     const last3f = Number(nkText(cell(tds, C.last3f)));
-    const bodyM = nkText(cell(tds, C.body)).match(/^(\d+)\s*[（(]([^)）]*)[)）]/);
+    const bodyText = nkText(cell(tds, C.body));
+    // 増減が無い「498」だけの馬もいる(前走が海外等。2026-12-16 安田記念 2026-06-07 のガイアフォース・ルクソールカフェ。以前は捨てていた)
+    const bodyM = bodyText.match(/^(\d+)\s*(?:[（(]([^)）]*)[)）])?/);
     const weightCarried = Number.isFinite(weightNum) && weightNum > 0 ? weightNum : null;
     entries.push({
       horse_number: horseNumber,
@@ -330,7 +332,7 @@ function nkParseResult(doc) {
       corner_positions: nkText(cell(tds, C.corner)) || cornerByNumber.get(horseNumber) || null,
       final_furlong_time: Number.isFinite(last3f) && last3f > 0 ? last3f : null,
       body_weight: bodyM ? Number(bodyM[1]) : null,
-      body_weight_change: bodyM ? bodyM[2] || null : null,
+      body_weight_change: bodyM ? bodyM[2] || null : bodyWeightMissingMark(bodyText, status),
       trainer,
       win_popularity: /^\d+$/.test(popText) ? Number(popText) : null,
       win_odds: nkOddsOf(cell(tds, C.odds)),
@@ -352,6 +354,15 @@ function nkParseResult(doc) {
     payouts: nkParsePayouts(doc),
     race_results,
   };
+}
+
+// 完走したのに元のページに馬体重が無い(空欄・「計不」)馬の印(2026-12-16。docs/design/data-audit.md)。body_weight は null のまま、
+// body_weight_change に「計不」(ページの表記)か「不明」(空欄)を入れる。データ点検の「馬体重が空」はこの印のある馬を数えない
+// (取り直しても埋まらないため。10/19 浦和4R のシンキングマハロ等)。画面は馬体重がある馬だけ増減を出すので、印は表示されない。
+// JRA公式の結果の読み取り(jra-result-html.js)にも同じ関数がある
+function bodyWeightMissingMark(text, status) {
+  if (status !== "finished") return null;
+  return /計不/.test(String(text || "")) ? "計不" : "不明";
 }
 
 // レースの取りやめの文言(着順の表が空のときだけ見る。各馬の「中止」とは別)
@@ -472,7 +483,9 @@ function nkParseDbResult(doc) {
     const trainer = nkText(cell(tds, C.trainer)?.querySelector("a")) || null;
     const popText = nkText(cell(tds, C.pop));
     const last3f = Number(nkText(cell(tds, C.last3f)));
-    const bodyM = nkText(cell(tds, C.body)).match(/^(\d+)\s*[（(]([^)）]*)[)）]/);
+    const bodyText = nkText(cell(tds, C.body));
+    // 増減が無い「498」だけの馬もいる(前走が海外等。2026-12-16 安田記念 2026-06-07 のガイアフォース・ルクソールカフェ。以前は捨てていた)
+    const bodyM = bodyText.match(/^(\d+)\s*(?:[（(]([^)）]*)[)）])?/);
     entries.push({
       horse_number: horseNumber,
       waku_number: Number.isInteger(waku) && waku >= 1 && waku <= 8 ? waku : null,
@@ -494,7 +507,7 @@ function nkParseDbResult(doc) {
       corner_positions: nkText(cell(tds, C.corner)) || cornerByNumber.get(horseNumber) || null,
       final_furlong_time: Number.isFinite(last3f) && last3f > 0 ? last3f : null,
       body_weight: bodyM ? Number(bodyM[1]) : null,
-      body_weight_change: bodyM ? bodyM[2] || null : null,
+      body_weight_change: bodyM ? bodyM[2] || null : bodyWeightMissingMark(bodyText, status),
       trainer,
       win_popularity: /^\d+$/.test(popText) ? Number(popText) : null,
       win_odds: nkOddsOf(cell(tds, C.odds)),

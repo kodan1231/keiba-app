@@ -57,7 +57,8 @@ function auditResultsByRace(results) {
       if (!x.corner_positions) a.codes.add("missing_corner");
       if (x.final_furlong_time == null) a.codes.add("missing_last3f");
       if (x.win_popularity == null) a.codes.add("missing_popularity");
-      if (x.body_weight == null) a.codes.add("missing_body");
+      // 元のページに馬体重が無い(取り込みが body_weight_change に「計不」「不明」の印を入れた)馬は数えない(2026-12-16。取り直しても埋まらない)
+      if (x.body_weight == null && !x.body_weight_change) a.codes.add("missing_body");
       if (x.win_odds == null) a.codes.add("missing_odds");
     }
   }
@@ -99,7 +100,7 @@ export function raceAuditCodes(races, results) {
 }
 
 // races: Map(id → { id, race_date, track, race_number, course_type, distance, track_condition, weather, finish_order, payouts })
-// results: [{ race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, win_odds }]
+// results: [{ race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, body_weight_change, win_odds }]
 // today: "YYYY-MM-DD"(日本時間。これより前のレースだけを見る)
 export function computeRaceAudit(races, results, today) {
   const byRace = auditResultsByRace(results);

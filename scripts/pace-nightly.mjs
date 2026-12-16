@@ -209,7 +209,7 @@ if (FORCE_AUDIT) {
     await progress(1, "レースを読んでいます");
     const races = new Map((await readAll("races", "id, race_date, race_number, track, course_type, distance, track_condition, weather, finish_order, payouts", 1000, 1, "レースを読んでいます")).map((r) => [r.id, r]));
     await progress(2, "全着順を読んでいます");
-    const results = await readAll("race_results", "id, race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, win_odds", 5000, 2, "全着順を読んでいます");
+    const results = await readAll("race_results", "id, race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, body_weight_change, win_odds", 5000, 2, "全着順を読んでいます");
     const audit = computeRaceAudit(races, results, today);
     if (!DRY_RUN) await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "races", data: audit }) });
     console.log(`データ点検(レース): ${races.size}レース・全着順${results.length}行 → ${Object.entries(audit.counts).map(([k, c]) => `${k} ${c.races}`).join("・") || "不足なし"}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
@@ -303,7 +303,7 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
       // corner_positions・final_furlong_time(2026-11-07)は展開・同コースの物差し用(読む行は同じ)
       // horse_number・jockey・sex_age・weight_carried・body_weight(2026-11-10)は推奨馬比較の採点用(読む行は同じ)
       // win_popularity(2026-12-07)は予想人気の式の材料、win_odds(同日。@STEP: race_results_win_odds)は予想人気の検証用(読む行は同じ)
-      results = await readAll("SELECT id, horse_key, horse_name, race_id, status, finish_position, time_text, corner_positions, final_furlong_time, horse_number, jockey, sex_age, weight_carried, body_weight, win_popularity, win_odds FROM race_results", 5000);
+      results = await readAll("SELECT id, horse_key, horse_name, race_id, status, finish_position, time_text, corner_positions, final_furlong_time, horse_number, jockey, sex_age, weight_carried, body_weight, body_weight_change, win_popularity, win_odds FROM race_results", 5000);
       marker = results.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
       // 出走回数・勝利回数のトップ10(失敗しても換算の比は続ける)
       try {

@@ -86,11 +86,15 @@ function jraResultHtmlParseWeather(babaEl) {
 }
 
 // 馬体重セル("490(-4)"のように増減がネストしたspan内にある)から本体と増減を分離する。
-function jraResultHtmlParseBodyWeight(cellText) {
+// status(2026-12-16): 完走したのに馬体重が無い(空欄・「計不」)ときは body_weight_change に「計不」か「不明」の印を入れる
+// (データ点検の「馬体重が空」から外す。netkeiba-html.js の bodyWeightMissingMark と同じ)
+function jraResultHtmlParseBodyWeight(cellText, status = null) {
   const m = cellText.match(/^(\d+)\s*[（(]([^)）]*)[)）]/);
   if (m) return { body_weight: Number(m[1]), body_weight_change: m[2] || null };
   const n = Number(cellText);
-  return { body_weight: cellText && Number.isFinite(n) ? n : null, body_weight_change: null };
+  if (cellText && Number.isFinite(n)) return { body_weight: n, body_weight_change: null };
+  const mark = status === "finished" ? (/計不/.test(cellText) ? "計不" : "不明") : null;
+  return { body_weight: null, body_weight_change: mark };
 }
 
 function jraResultHtmlParseWakuNumber(imgEl) {
@@ -164,7 +168,8 @@ function jraResultHtmlParseRow(tr) {
     .filter(Boolean);
   const finalFurlong = Number(jraResultHtmlText(tr.querySelector("td.f_time")));
   const { body_weight, body_weight_change } = jraResultHtmlParseBodyWeight(
-    jraResultHtmlText(tr.querySelector("td.h_weight"))
+    jraResultHtmlText(tr.querySelector("td.h_weight")),
+    status
   );
   const popText = jraResultHtmlText(tr.querySelector("td.pop"));
   const winPopularity = popText && /^\d+$/.test(popText) ? Number(popText) : null;
@@ -230,7 +235,7 @@ function jraResultHtmlParsePayouts(refundAreaEl) {
 // 1レース分(.race_result_unit)を解析する。着順が1件も取れない場合はnullを返す
 // (まだ確定していないレース、または想定外のDOM構造)。
 // 読み取りの版(取り込めなかったときの知らせに出す。スマホのスクリプトの @require が新しいかを見分けるため。2026-10-18)
-const JRA_RESULT_HTML_VERSION = "2026-12-15"; // グレード(2026-12-15)
+const JRA_RESULT_HTML_VERSION = "2026-12-16"; // 馬体重が無い完走馬の印(2026-12-16)。グレード(2026-12-15)
 
 // diag(省略可): 外れたときに理由を diag.reason に入れる
 function jraResultHtmlParseRaceUnit(unitEl, diag) {
@@ -399,7 +404,8 @@ function jraResultHtmlMobileParseRow(tr) {
   const timeText = spans[2] ? jraResultHtmlText(spans[2]) : "";
 
   const sexAgeMatch = ageWeightText.match(/(牡|牝|せん|セ|騸)\d+/);
-  const bodyWeightMatch = ageWeightText.match(/(\d+)kg\s*[（(]([^)）]*)[)）]/);
+  // 増減が無い「498kg」だけの馬も拾う(2026-12-16。netkeiba で取りこぼしていたのと同じ形)
+  const bodyWeightMatch = ageWeightText.match(/(?<![\d.])(\d+)kg\s*(?:[（(]([^)）]*)[)）])?/);
 
   const jockeyAnchors = jockeyTrainerSpan ? Array.from(jockeyTrainerSpan.querySelectorAll("a")) : [];
   const jockeyLink = jockeyAnchors[0] || null;

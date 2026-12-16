@@ -109,3 +109,11 @@ test("データ点検: 取りやめのレース(payouts.race_cancelled)は点検
   assert.deepEqual(a.counts, {});
   assert.deepEqual(raceAuditCodes([cancelled], []), { 1: [] });
 });
+
+test("データ点検: 元のページに馬体重が無い馬(body_weight_change が「計不」「不明」)は馬体重の不足に数えない", () => {
+  const r = race(1);
+  const a = raceAuditCodes([r], [full(1, { body_weight: null, body_weight_change: "不明" }), full(1, { body_weight: null, body_weight_change: "計不" })]);
+  assert.deepEqual(a[1], []);
+  const b = raceAuditCodes([r], [full(1, { body_weight: null, body_weight_change: null })]);
+  assert.deepEqual(b[1], ["missing_body"]);
+});
