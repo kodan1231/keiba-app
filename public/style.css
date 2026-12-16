@@ -3755,3 +3755,6 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .version-ok { color: #2e7d32; font-weight: bold; }
 .version-wait { color: #b26a00; font-weight: bold; }
 .version-ng { color: #b03a2e; font-weight: bold; }
+
+/* データ点検の「点検し直す」の横の進み具合(2026-12-16) */
+.data-audit-progress { margin-left: 0.5em; color: #b26a00; font-weight: bold; }

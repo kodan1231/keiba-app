@@ -2131,7 +2131,7 @@ function renderDataAudit() {
   if (!box || !dataAuditState) return;
   const { checks, audit } = dataAuditState;
   if (!audit || (!audit.races && !audit.tickets)) {
-    box.innerHTML = '<p class="ticket-sub">まだ数えていません(夜間の計算で数えます)。 <button type="button" class="ghost-btn" id="data-audit-refresh">点検し直す</button></p>';
+    box.innerHTML = '<p class="ticket-sub">まだ数えていません(夜間の計算で数えます)。 <button type="button" class="ghost-btn" id="data-audit-refresh">点検し直す</button> <span id="data-audit-progress" class="data-audit-progress" aria-live="polite"></span></p>';
     box.querySelector("#data-audit-refresh")?.addEventListener("click", refreshDataAudit);
     return;
   }
@@ -2172,7 +2172,7 @@ function renderDataAudit() {
       + (items || '<tr><td colspan="4">該当なし</td></tr>') + "</tbody></table></div>";
   }
   box.innerHTML = '<p class="ticket-sub">レースの点検: ' + when(audit.races) + " / 購入の点検: " + when(audit.tickets)
-    + ' <button type="button" class="ghost-btn" id="data-audit-refresh">点検し直す</button></p>'
+    + ' <button type="button" class="ghost-btn" id="data-audit-refresh">点検し直す</button> <span id="data-audit-progress" class="data-audit-progress" aria-live="polite"></span></p>'
     + '<div class="table-wrap"><table class="stats-table"><thead><tr><th>点検</th><th>レース</th><th>中央</th><th>地方</th><th>開催</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>"
     + detail;
   box.querySelectorAll(".data-audit-show").forEach((btn) => btn.addEventListener("click", () => {
@@ -2186,9 +2186,15 @@ function renderDataAudit() {
 // 「点検し直す」(2026-12-14): 夜間の計算(GitHub Actions の scripts/pace-nightly.mjs)を force_audit=true で手動実行し、
 // レースと購入の点検を今すぐ数え直す。D1 の読み取りは夜間の 2a と同じ約27万行(1日の上限は500万行)。終わったら読み直す
 async function refreshDataAudit() {
-  const msg = document.getElementById("data-audit-message");
   const btn = document.getElementById("data-audit-refresh");
-  const say = (t) => { if (msg) { msg.hidden = false; msg.textContent = t; } };
+  // 進み具合・結果は「点検し直す」の横に出す(2026-12-16 ユーザー要望。下のメッセージ欄ではスクロールするまで気づかなかった)。
+  // 一覧を読み直すと欄が作り直されるので、毎回探し直す
+  const say = (t) => {
+    const el = document.getElementById("data-audit-progress");
+    if (el) { el.textContent = t; return; }
+    const msg = document.getElementById("data-audit-message");
+    if (msg) { msg.hidden = false; msg.textContent = t; }
+  };
   if (!confirm("データ点検を今すぐ数え直します。全レース・全着順を読むため D1 を約22万行読みます(2〜3分かかります)。よろしいですか?")) return;
   if (btn) btn.disabled = true;
   const prev = (dataAuditState?.audit?.races?.computed_at || "") + "|" + (dataAuditState?.audit?.tickets?.computed_at || "");
