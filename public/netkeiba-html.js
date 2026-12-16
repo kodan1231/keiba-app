@@ -85,9 +85,18 @@ function nkParseRaceMeta(doc) {
   const timeM = d1.match(/(\d{1,2}):(\d{2})発走/);
   // 障害は「障芝3000m」のように書かれる。「障」と距離の間に文字があっても「障」を拾う(2026-10-22。以前は「芝3000m」に当たり芝になっていた)
   const courseM = d1.match(/(芝|ダ|障)[^\d/]*?(\d{3,4})m/);
-  const dirM = d1.match(/\((左|右|直)/);
+  // 中央の結果ページ(2026-12-16)は「芝1600m 左 C」と括弧が無い
+  const dirM = d1.match(/\((左|右|直)/) || d1.match(/\d{3,4}m\s*(左|右|直)/);
   const weatherM = d1.match(/天候\s*:\s*(\S+)/);
   const condM = d1.match(/馬場\s*:\s*(\S+)/);
+  // 中央の結果ページ(2026-12-16。データ点検の「天候が無い」が取り込み直しても消えなかった): 天候はアイコンの属性
+  // (<span class="Icon_Weather Weather02" aria-label="曇">)にしか無く、馬場は <span class="Item03"> 良</span> と「馬場:」が付かない。
+  // 地方は「天候:雨 / 馬場:不」の文字なので、文字で取れなかったときだけ見る
+  const weatherIcon = doc.querySelector(".RaceData01 .Icon_Weather");
+  const weatherText = weatherM ? weatherM[1]
+    : String(weatherIcon?.getAttribute("aria-label") || weatherIcon?.getAttribute("title") || "").trim() || null;
+  const condItem = nkText(doc.querySelector(".RaceData01 .Item03")).replace(/^馬場\s*:\s*/, "");
+  const condText = condM ? condM[1] : /^(良|稍重?|重|不良?)$/.test(condItem) ? condItem : null;
   const COURSE = { 芝: "芝", ダ: "ダート", 障: "障害" };
 
   // 例: ["4回","東京","2日目","サラ系３歳以上","オープン","(国際)(指)","別定","17頭","本賞金:…"]
@@ -109,8 +118,8 @@ function nkParseRaceMeta(doc) {
     course_type: courseM ? COURSE[courseM[1]] : null,
     distance: courseM ? Number(courseM[2]) : null,
     course_direction: dirM && dirM[1] !== "直" ? dirM[1] : null,
-    weather: weatherM ? weatherM[1] : null,
-    track_condition: condM ? condM[1] : null,
+    weather: weatherText,
+    track_condition: condText,
     post_time: timeM ? `${timeM[1].padStart(2, "0")}:${timeM[2]}` : null,
     weight_type,
     class_flags,
