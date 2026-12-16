@@ -196,11 +196,7 @@ if (FORCE_AUDIT) {
       if (results.length < page) return out;
     }
   };
-  // 使用量が多いときは見送る(失敗にはしない。次の回・翌朝に数える)
-  if (d1 && !(await withinBudget("データ点検"))) {
-    await progress(STAGES, `見送り: ${budgetStopped}`, null, null, true);
-    process.exit(0);
-  }
+  // 使用量による見送りはしない(2026-12-16 ユーザー要望「その日の使用量を元に勝手に中断するのはやめてほしい」。約22万行で上限の約5%)
   try {
     if (!d1) throw new Error("CF_D1_TOKEN が要ります");
     const { computeRaceAudit, computeTicketAudit } = await import("../functions/api/_lib/data-audit.js");
