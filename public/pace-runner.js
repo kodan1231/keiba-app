@@ -54,7 +54,8 @@ async function paceRunnerComputeOne(kind, key, onProgress = () => {}) {
 const PACE_GITHUB_POLL_MS = 5000;
 const PACE_GITHUB_START_WAIT_MS = 60 * 1000;
 const PACE_GITHUB_MAX_MS = 30 * 60 * 1000;
-async function runPaceViaGithub(item, onStatus = () => {}) {
+// opts.progress(2026-12-16): "audit" ならデータ点検の途中経過も読み、onStatus の2つ目の引数(状況の応答)で渡す
+async function runPaceViaGithub(item, onStatus = () => {}, opts = {}) {
   onStatus("GitHub に計算を頼んでいます…");
   const res = await authedFetch("/api/admin/pace-dispatch", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item || {}),
@@ -70,7 +71,7 @@ async function runPaceViaGithub(item, onStatus = () => {}) {
     await new Promise((r) => setTimeout(r, PACE_GITHUB_POLL_MS));
     let s = null;
     try {
-      const r = await authedFetch(`/api/admin/pace-dispatch?since=${encodeURIComponent(d.since)}`);
+      const r = await authedFetch(`/api/admin/pace-dispatch?since=${encodeURIComponent(d.since)}${opts.progress ? `&progress=${encodeURIComponent(opts.progress)}` : ""}`);
       s = r.ok ? await r.json() : null;
     } catch { /* 次の回にまた見る */ }
     const run = s?.run;
@@ -93,7 +94,7 @@ async function runPaceViaGithub(item, onStatus = () => {}) {
     if (waitingPrev) waitFrom = Date.now();
     onStatus(started ? `GitHub で計算中…(計算待ち 残り${s?.remaining ?? "?"}件・${secs}秒)`
       : waitingPrev ? `GitHub で前の計算が終わるのを待っています…(計算待ち 残り${s?.remaining ?? "?"}件・${secs}秒)`
-      : `GitHub の準備中…(${secs}秒)`);
+      : `GitHub の準備中…(${secs}秒)`, { ...(s || {}), started, waitingPrev, secs });
     if (!started && Date.now() - waitFrom > PACE_GITHUB_START_WAIT_MS) {
       return { via: "fallback", reason: "GitHub が1分たっても動き出しませんでした" };
     }

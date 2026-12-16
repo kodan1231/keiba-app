@@ -19,6 +19,7 @@
 //      POST /api/cron/pick-stats で保存する(同じ条件)。
 //   2a''''.(2026-12-12)同じ読み取りで、データ点検(過去のレース・全着順の不足)を数えて POST /api/cron/data-audit で保存する(同じ条件。docs/design/data-audit.md)。
 //   3.(2026-12-12)集計画面のランキング。同じ読み取りで、データ点検の「払戻が未確定の購入」も数える。
+//   FORCE_AUDIT=1(2026-12-16〜 点検だけの回。管理画面「点検し直す」・毎朝 7:47 の定時起動): 上の段はどれもせず、データ点検だけを数えて終わる。
 // 失敗した条件は計算待ちに残し、最後に1分待ってもう一度やり直す。それでも残ったものを一覧に出し、終了コード1(GitHub のメールで分かる)。
 // 環境変数: KEIBA_BASE_URL(管理者用アプリ)、KEIBA_CRON_SECRET(管理者用アプリの秘密情報 PACE_CRON_SECRET と同じ値。ヘッダー X-Cron-Secret)
 //   CF_D1_TOKEN(D1 を読める Cloudflare の API トークン)、CF_ACCOUNT_ID・CF_D1_DATABASE_ID(省略時は本番の値)
@@ -157,6 +158,83 @@ async function processItem(it) {
     + `${Object.keys(result.byPace || {}).length ? ` / ペースごと ${Object.keys(result.byPace).join(",")}` : ""}`;
 }
 
+// ---- 点検だけの回(2026-12-16 ユーザー要望。docs/design/data-audit.md「点検だけの回」) ----
+// FORCE_AUDIT=1(管理画面「データ点検」の「点検し直す」= 手動実行の force_audit、毎朝 7:47 の定時起動): データ点検だけを数えて終わる。
+// 以前(12/14〜12/16)は 2a の読み取りに乗せていたため、比率の計算待ち・推奨馬比較・ランキング等も一緒に計算し、数分〜10分以上かかっていた。
+// 点検に要る列だけを読む: races 全件(約2万行)+ race_results 全件(約20万行)+ tickets 全件(数千行)+ 払戻が未確定の購入のレース(90件ずつ)。
+// 途中経過(段・読み進めた量)を POST /api/cron/data-audit の part "progress" で数秒おきに知らせる(画面の「点検し直す」が出す)
+const FORCE_AUDIT = process.env.FORCE_AUDIT === "1";
+if (FORCE_AUDIT) {
+  let failed = null;
+  const runId = String(process.env.GITHUB_RUN_ID || "");
+  const startedAt = new Date().toISOString();
+  const STAGES = 3;
+  let lastSent = 0, lastStage = 0;
+  // 途中経過を知らせる(失敗しても点検は続ける。段が変わったときと終わったときは必ず、それ以外は5秒に1回まで)
+  const progress = async (stage, label, done = null, total = null, finished = false) => {
+    if (DRY_RUN || !SECRET) return;
+    if (!finished && stage === lastStage && Date.now() - lastSent < 5000) return;
+    lastSent = Date.now(); lastStage = stage;
+    try {
+      await fetch(`${BASE}/api/cron/data-audit`, {
+        method: "POST", headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ part: "progress", data: { run_id: runId, stage, stages: STAGES, label, done, total, started_at: startedAt, finished } }),
+      });
+    } catch (e) {
+      console.error(`途中経過の送信に失敗(続ける) ${e.message}`);
+    }
+  };
+  // 主キーの順に読む。読み進めた id と最大の id で進み具合を出す
+  const readAll = async (table, cols, page, stage, label) => {
+    const max = Number((await d1.prepare(`SELECT MAX(id) AS m FROM ${table}`).first())?.m) || 0;
+    const out = [];
+    for (let last = 0; ;) {
+      const { results } = await d1.prepare(`SELECT ${cols} FROM ${table} WHERE id > ? ORDER BY id LIMIT ${page}`).bind(last).all();
+      out.push(...results);
+      if (results.length) last = results[results.length - 1].id;
+      await progress(stage, label, Math.min(last, max), max);
+      if (results.length < page) return out;
+    }
+  };
+  // 使用量が多いときは見送る(失敗にはしない。次の回・翌朝に数える)
+  if (d1 && !(await withinBudget("データ点検"))) {
+    await progress(STAGES, `見送り: ${budgetStopped}`, null, null, true);
+    process.exit(0);
+  }
+  try {
+    if (!d1) throw new Error("CF_D1_TOKEN が要ります");
+    const { computeRaceAudit, computeTicketAudit } = await import("../functions/api/_lib/data-audit.js");
+    const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); // 日本時間
+    const t0 = Date.now();
+    await progress(1, "レースを読んでいます");
+    const races = new Map((await readAll("races", "id, race_date, race_number, track, course_type, distance, track_condition, weather, finish_order, payouts", 1000, 1, "レースを読んでいます")).map((r) => [r.id, r]));
+    await progress(2, "全着順を読んでいます");
+    const results = await readAll("race_results", "id, race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, win_odds", 5000, 2, "全着順を読んでいます");
+    const audit = computeRaceAudit(races, results, today);
+    if (!DRY_RUN) await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "races", data: audit }) });
+    console.log(`データ点検(レース): ${races.size}レース・全着順${results.length}行 → ${Object.entries(audit.counts).map(([k, c]) => `${k} ${c.races}`).join("・") || "不足なし"}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
+    await progress(3, "購入を読んでいます");
+    const tickets = await readAll("tickets", "id, race_id, payout", 5000, 3, "購入を読んでいます");
+    const pendingIds = [...new Set(tickets.filter((t) => t.payout == null && t.race_id != null).map((t) => Number(t.race_id)))];
+    const raceRows = [];
+    // IN 句の ? は 1文につき最大90個(D1 の上限 100)
+    for (let i = 0; i < pendingIds.length; i += 90) {
+      const ids = pendingIds.slice(i, i + 90);
+      const { results: rows } = await d1.prepare(`SELECT id, race_date, track, race_number, finish_order, payouts FROM races WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
+      raceRows.push(...rows);
+    }
+    const ta = computeTicketAudit(tickets, raceRows);
+    if (!DRY_RUN) await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "tickets", data: ta }) });
+    console.log(`データ点検(購入): 払戻が未確定のまま ${ta.counts.pending_payout?.races || 0}レース`);
+  } catch (e) {
+    failed = e.message;
+    console.error(`データ点検: 失敗 ${failed}`);
+  }
+  await progress(STAGES, failed ? `失敗: ${failed}` : "終わりました", null, null, true);
+  if (d1) console.log(`D1 の読み取り: ${d1.stats().rowsRead}行(${d1.stats().queries}回)`);
+  process.exit(failed ? 1 : 0);
+}
+
 // ---- 2a. 距離の換算の比と、換算の組み合わせごとの偏り(2026-11-04。Node で計算。D1 を読めて秘密情報があるときだけ) ----
 // 比率の計算(1)の採点が新しい換算を使うよう、1 より先に行う
 // 新しい結果があり前回から20時間たっていれば(distanceRatiosState の stale)、結果の表を主キーの順に読み(約19.5万行)、races を1回読み(約1.5万行)、
@@ -169,10 +247,8 @@ let rankingFailed = null;
 let historyFailed = null;
 let pickStatsFailed = null;
 let auditFailed = null;
-// FORCE_AUDIT=1(2026-12-14。管理画面「データ点検」の「点検し直す」。手動実行の force_audit): skip_distance でも 2a の読み取りをして点検を数え直す
-// (換算の比の計算はしない)。3. の購入の点検も12時間を待たずに数え直す
-const FORCE_AUDIT = process.env.FORCE_AUDIT === "1";
-if (d1 && SECRET && !DRY_RUN && (process.env.SKIP_DISTANCE !== "true" || FORCE_AUDIT) && (await withinBudget("換算の比と偏り(2a)"))) {
+// FORCE_AUDIT=1 は 2026-12-16〜 上の「点検だけの回」で終わる(12/14〜12/16 はここで 2a の読み取りをして点検と一緒に他も数え直していた)
+if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await withinBudget("換算の比と偏り(2a)"))) {
   try {
     const { distanceRatiosState, computeConversionTables } = await import("../functions/api/_lib/distance-ratios.js");
     const { computeHorseRanking, loadHorseRanking } = await import("../functions/api/_lib/horse-ranking.js");
@@ -202,7 +278,7 @@ if (d1 && SECRET && !DRY_RUN && (process.env.SKIP_DISTANCE !== "true" || FORCE_A
     const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals;
     // データ点検(2026-12-12。_lib/data-audit.js)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
     const { computeRaceAudit, loadDataAudit } = await import("../functions/api/_lib/data-audit.js");
-    const auditMissing = FORCE_AUDIT || !(await loadDataAudit(d1).catch(() => null))?.races;
+    const auditMissing = !(await loadDataAudit(d1).catch(() => null))?.races;
     const doConversion = process.env.SKIP_DISTANCE !== "true" && !st.running && (st.stale || process.env.FORCE_CONVERSION === "1");
     if (st.running) {
       console.log("換算の比と偏り: Cloudflare 側の距離の比の計算の途中なので、今夜はそちらに任せる");
@@ -484,7 +560,7 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング"))) {
     const { computeUserRanking, raceInfoOf, loadUserRanking } = await import("../functions/api/_lib/user-ranking.js");
     const saved = await loadUserRanking(d1).catch(() => null);
     const ageH = saved?.computed_at ? (Date.now() - Date.parse(saved.computed_at)) / 3600000 : Infinity;
-    if (ageH < 12 && process.env.FORCE_USER_RANKING !== "1" && !FORCE_AUDIT) {
+    if (ageH < 12 && process.env.FORCE_USER_RANKING !== "1") {
       console.log(`ランキング: 計算しない(前回 ${saved.computed_at})`);
     } else {
       const pageAll = async (sql, page = 5000) => {

@@ -150,6 +150,31 @@ export function computeTicketAudit(tickets, raceRows) {
   };
 }
 
+// 「点検し直す」(夜間の計算の点検だけの回)の途中経過(2026-12-16 ユーザー要望。docs/design/data-audit.md「点検だけの回」)。
+// app_settings の1行(key: data_audit_progress)に { run_id, stage, stages, label, done, total, started_at, updated_at, finished_at?, last_ms? }。
+// 夜間の計算が段の切り替わりと、読み進めた量を数秒おきに書く(1回の実行で数十行)。画面は pace-dispatch の GET(?progress=audit)で1行読む
+export const AUDIT_PROGRESS_KEY = "data_audit_progress";
+
+export async function loadAuditProgress(db) {
+  const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(AUDIT_PROGRESS_KEY).first();
+  if (!row?.value) return null;
+  try { return JSON.parse(row.value); } catch { return null; }
+}
+
+// p: 夜間の計算から来た途中経過(検証済み)。終わったとき(finished)は所要時間を last_ms に残す(次の回の残り時間の見積もり用)。
+// 同じ回の途中は、前の回の last_ms を引き継ぐ
+export async function saveAuditProgress(db, p) {
+  const cur = await loadAuditProgress(db).catch(() => null);
+  const now = new Date().toISOString();
+  const lastMs = p.finished && p.started_at ? Math.max(0, Date.parse(now) - Date.parse(p.started_at)) : cur?.last_ms ?? null;
+  const next = { ...p, updated_at: now, ...(p.finished ? { finished_at: now } : {}), last_ms: Number.isFinite(lastMs) ? lastMs : null };
+  await db.prepare(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).bind(AUDIT_PROGRESS_KEY, JSON.stringify(next), now).run();
+  return { updated_at: now };
+}
+
 export async function loadDataAudit(db) {
   const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(DATA_AUDIT_KEY).first();
   if (!row?.value) return null;

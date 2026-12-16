@@ -105,9 +105,16 @@ export async function onRequestGet(context) {
     // active(2026-11-27): 自分以外に、終わっていない実行(動いている・順番待ち)がある。自分の実行が順番待ちの間に次の実行に
     // 押し出されて取り消された(cancelled)とき、画面はこれが無くなるまで待つ(計算待ちはその実行がまとめて計算する)
     const active = runs.some((r) => r !== mine && r.status !== "completed");
+    // ?progress=audit(2026-12-16): データ点検の「点検し直す」の途中経過(app_settings の1行)も返す。画面は run.id と run_id が同じときだけ使う
+    let progress;
+    if (new URL(request.url).searchParams.get("progress") === "audit") {
+      const { loadAuditProgress } = await import("../_lib/data-audit.js");
+      progress = await loadAuditProgress(env.DB).catch(() => null);
+    }
     return Response.json({
       ok: true, remaining, busy, active,
-      run: mine ? { status: mine.status, conclusion: mine.conclusion, html_url: mine.html_url } : null,
+      run: mine ? { id: mine.id, status: mine.status, conclusion: mine.conclusion, html_url: mine.html_url, run_started_at: mine.run_started_at } : null,
+      ...(progress !== undefined ? { progress } : {}),
     });
   } catch (e) {
     return Response.json({ ok: true, run: null, remaining, reason: e.message });

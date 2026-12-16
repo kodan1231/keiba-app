@@ -2189,11 +2189,11 @@ async function refreshDataAudit() {
   const msg = document.getElementById("data-audit-message");
   const btn = document.getElementById("data-audit-refresh");
   const say = (t) => { if (msg) { msg.hidden = false; msg.textContent = t; } };
-  if (!confirm("データ点検を今すぐ数え直します。全レースを読むため D1 を約27万行読みます(数分かかります)。よろしいですか?")) return;
+  if (!confirm("データ点検を今すぐ数え直します。全レース・全着順を読むため D1 を約22万行読みます(2〜3分かかります)。よろしいですか?")) return;
   if (btn) btn.disabled = true;
   const prev = (dataAuditState?.audit?.races?.computed_at || "") + "|" + (dataAuditState?.audit?.tickets?.computed_at || "");
   try {
-    const g = await runPaceViaGithub({ job: "audit" }, (text) => say(text.replace(/計算待ち 残り[^・)]*件・?/, "") + " 点検を数え直しています(数分かかります)"));
+    const g = await runPaceViaGithub({ job: "audit" }, (text, s) => say(dataAuditProgressText(text, s)), { progress: "audit" });
     if (g.via === "error") { say("頼めませんでした: " + g.message); return; }
     if (g.via === "fallback") { say("GitHub で計算できませんでした: " + g.reason); return; }
     await loadDataAudit();
@@ -2206,6 +2206,24 @@ async function refreshDataAudit() {
     if (b) b.disabled = false;
   }
 }
+// 「点検し直す」の待っている間の表示(2026-12-16 ユーザー要望。docs/design/data-audit.md「点検だけの回」)。
+// 夜間の計算が知らせる途中経過(段・読み進めた量)と、経過時間・前回の所要時間から見積もった残りを出す
+function dataAuditProgressText(text, s) {
+  const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return t >= 60 ? `${Math.floor(t / 60)}分${t % 60}秒` : `${t}秒`; };
+  const p = s?.progress;
+  const mine = p && s?.run?.id != null && String(p.run_id) === String(s.run.id);
+  if (!s?.started || !mine) {
+    // GitHub の準備中・前の計算の順番待ち・点検が動き出す前
+    const base = String(text || "").replace(/(計算待ち 残り[^・)]*件・?)/, "").replace(/GitHub で計算中…/, "GitHub で点検の準備中…");
+    return `${base}${p?.last_ms ? `(前回は全部で約${mmss(p.last_ms)})` : ""}`;
+  }
+  const elapsed = Date.now() - Date.parse(p.started_at);
+  const pct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : null;
+  const remain = p.last_ms ? p.last_ms - elapsed : null;
+  return `点検中 ${p.stage}/${p.stages}: ${p.label}${pct != null ? ` ${pct}%` : ""}(経過 ${mmss(elapsed)}`
+    + `${remain != null ? (remain > 0 ? `・残り約${mmss(remain)}` : "・もうすぐ終わります") : ""})`;
+}
+
 async function recomputeAuditPayouts() {
   const msg = document.getElementById("data-audit-message");
   const btn = document.getElementById("data-audit-recompute");

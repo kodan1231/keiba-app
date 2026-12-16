@@ -1,10 +1,11 @@
 import { readJsonBody, jsonError } from "../_shared.js";
-import { saveDataAuditPart, AUDIT_CHECKS, AUDIT_LIST_MAX } from "../_lib/data-audit.js";
+import { saveDataAuditPart, saveAuditProgress, AUDIT_CHECKS, AUDIT_LIST_MAX } from "../_lib/data-audit.js";
 
 // 夜間の計算(scripts/pace-nightly.mjs)が数えたデータ点検の結果を保存する(2026-12-12。docs/design/data-audit.md)。
 // POST /api/cron/data-audit(ヘッダー X-Cron-Secret。認証は functions/_middleware.js。管理者用アプリだけ)
 //   { part: "races" | "tickets", data: { counts: { code: { races, jra, local, kaisai?, tickets? } }, lists: { code: [[日付, 競馬場, 地方0/1, [R...]]] }, race_ids? } }
 //   → { ok, computed_at }。D1: app_settings の1行を読んで書く
+//   { part: "progress", data: { run_id, stage, stages, label, done?, total?, started_at, finished? } }(2026-12-16。点検だけの回の途中経過)→ { ok, updated_at }
 const CODES = new Set(AUDIT_CHECKS.map((c) => c.code));
 
 export async function onRequestPost(context) {
@@ -12,9 +13,25 @@ export async function onRequestPost(context) {
   const { data, error } = await readJsonBody(context.request);
   if (error) return error;
   const part = data?.part;
-  if (part !== "races" && part !== "tickets") return jsonError("part は races か tickets です", 400);
   const src = data?.data || {};
   const isObj = (o) => o && typeof o === "object" && !Array.isArray(o);
+  if (part === "progress") {
+    const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : null);
+    const p = {
+      run_id: String(src.run_id ?? "").slice(0, 30),
+      stage: num(src.stage), stages: num(src.stages),
+      label: String(src.label ?? "").slice(0, 100),
+      done: num(src.done), total: num(src.total),
+      started_at: Number.isFinite(Date.parse(src.started_at)) ? new Date(src.started_at).toISOString() : null,
+      finished: src.finished === true,
+    };
+    try {
+      return Response.json({ ok: true, ...(await saveAuditProgress(context.env.DB, p)) });
+    } catch (e) {
+      return jsonError(String(e?.message || e), 500);
+    }
+  }
+  if (part !== "races" && part !== "tickets") return jsonError("part は races・tickets・progress のどれかです", 400);
   if (!isObj(src.counts) || !isObj(src.lists)) return jsonError("counts / lists が要ります", 400);
   const counts = {};
   for (const [code, c] of Object.entries(src.counts)) {
