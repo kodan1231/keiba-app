@@ -903,7 +903,7 @@ function raceClassLabelHtml(r) {
   const info = raceClassModule && raceClassModule.raceClassInfo(r);
   return info ? `<span class="race-class-label">${escapeHtml(info.label)}</span>` : "";
 }
-// 今回のレースと前走の格の比較(昇級・降級)
+// 今回のレースと前走の格の比較(昇級・降級)。前走は全競馬場の馬柱(horseHistory)の前走(2026-12-17。同競馬場タブでもその競馬場の直近ではなく本当の前走と比べる)
 function raceClassChangeHtml(prev) {
   if (!raceClassModule || !prev || !selectedRace) return "";
   const c = raceClassModule.classChange(selectedRace, prev);
@@ -1017,7 +1017,7 @@ function renderUmabashiraInto(el, history, headLabels, note = "") {
               ${MARKS.map(m => `<option value="${m}">${m}</option>`).join("")}
             </select>`}
           </div>
-          <strong class="ub-horse-name">${escapeHtml(e.horse_name || "馬名未登録")}</strong>${e.scratched ? `<span class="scratched-badge">取消</span>` : ""}${raceClassChangeHtml(runs[0])}
+          <strong class="ub-horse-name">${escapeHtml(e.horse_name || "馬名未登録")}</strong>${e.scratched ? `<span class="scratched-badge">取消</span>` : ""}${raceClassChangeHtml((horseHistory[normalizeHorseName(e.horse_name)] || [])[0])}
           ${meta ? `<small class="ub-horse-meta">${meta}</small>` : ""}
           ${ubPedigreeHtml(normalizeHorseName(e.horse_name))}
         </th>
