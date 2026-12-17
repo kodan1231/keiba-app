@@ -1736,9 +1736,7 @@ function renderFinish() {
   }).join("");
   const cond = fin.cond_assumed ? `馬場 ${escapeHtml(fin.cond)}(未発表のため${escapeHtml(fin.cond)}として計算)` : `馬場 ${escapeHtml(fin.cond)}`;
   finishEl.innerHTML = `${head}
-    <p class="finish-note">過去のレースの材料(総合推奨馬の点・近走・騎手・人気の付き方など)から作った式で、強いと見た順に並べた目安です。
-      1着のタイムは同じ競馬場・芝ダ・距離・馬場の勝ちタイムの平均にクラスの差を足したもの、2着以下は着順ごとの平均の着差を足したものです。
-      過去のレースで試した当たり方は、仮想1位の1着が約3割・3着内が約6割、1着のタイムの誤差は中央値で約0.9秒です。${cond}</p>
+    <p class="finish-note">${cond}</p>
     <div class="table-wrap">
       <table class="horse-history-table finish-table">
         <thead><tr><th>着順</th><th>馬</th><th>タイム</th><th>着差</th><th title="式で見た1着になる見込み">勝つ見込み</th><th title="${escapeAttr(PREDICTED_POPULARITY_NOTE)}">予想人気</th></tr></thead>
