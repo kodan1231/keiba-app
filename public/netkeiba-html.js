@@ -91,12 +91,16 @@ function nkParseRaceMeta(doc) {
   const condM = d1.match(/馬場\s*:\s*(\S+)/);
   // 中央の結果ページ(2026-12-16。データ点検の「天候が無い」が取り込み直しても消えなかった): 天候はアイコンの属性
   // (<span class="Icon_Weather Weather02" aria-label="曇">)にしか無く、馬場は <span class="Item03"> 良</span> と「馬場:」が付かない。
-  // 地方は「天候:雨 / 馬場:不」の文字なので、文字で取れなかったときだけ見る
-  const weatherIcon = doc.querySelector(".RaceData01 .Icon_Weather");
+  // 地方は「天候:雨 / 馬場:不」の文字なので、文字で取れなかったときだけ見る。
+  // 2026-12-17: アイコンの class は「Icon_Weather Weather03」と「Icon_Weather02 Icon_W01」の2通りある(後者を拾えず天候が空のままだった)。
+  // 馬場は芝が Item03、ダートが Item04(ダートの馬場が空のままだった)
+  const weatherIcon = doc.querySelector('.RaceData01 [class*="Icon_Weather"]');
   const weatherText = weatherM ? weatherM[1]
     : String(weatherIcon?.getAttribute("aria-label") || weatherIcon?.getAttribute("title") || "").trim() || null;
-  const condItem = nkText(doc.querySelector(".RaceData01 .Item03")).replace(/^馬場\s*:\s*/, "");
-  const condText = condM ? condM[1] : /^(良|稍重?|重|不良?)$/.test(condItem) ? condItem : null;
+  const condItem = Array.from(doc.querySelectorAll(".RaceData01 .Item03, .RaceData01 .Item04"))
+    .map((el) => nkText(el).replace(/^馬場\s*:\s*/, ""))
+    .find((t) => /^(良|稍重?|重|不良?)$/.test(t)) || "";
+  const condText = condM ? condM[1] : condItem || null;
   const COURSE = { 芝: "芝", ダ: "ダート", 障: "障害" };
 
   // 例: ["4回","東京","2日目","サラ系３歳以上","オープン","(国際)(指)","別定","17頭","本賞金:…"]
