@@ -69,3 +69,13 @@ test("中央: 条件に G の語が無ければ重賞一覧の格(graded)を使�
   // 前走のジャパンカップ(G1)から有馬記念(G1)は昇級・降級なし
   assert.equal(classChange({ track: "中山", race_name: "有馬記念", class_flags: "3歳以上 オープン", graded: { grade: "G1" } }, jc), null);
 });
+
+test("昇級・降級: 中央のオープン(OP・L・G3〜G1)の中は比べない。3勝クラスからは昇級", () => {
+  const arima = { track: "中山", race_name: "有馬記念", class_flags: "3歳以上 オープン", graded: { grade: "G1" } };
+  assert.equal(classChange(arima, { track: "東京", race_name: "アルゼンチン共和国杯", class_flags: "3歳以上 オープン G2" }), null);
+  assert.equal(classChange(arima, { track: "京都", race_name: "x", class_flags: "3歳以上 オープン G3" }), null);
+  assert.equal(classChange(arima, { track: "東京", race_name: "x", class_flags: "3歳以上 オープン" }), null);
+  assert.equal(classChange({ track: "東京", race_name: "x", class_flags: "3歳以上 オープン G3" }, arima), null);
+  assert.equal(classChange(arima, { track: "東京", race_name: "x", class_flags: "3歳以上 3勝クラス" }), "up");
+  assert.equal(classChange({ track: "東京", race_name: "x", class_flags: "3歳以上 3勝クラス" }, arima), "down");
+});

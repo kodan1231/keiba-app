@@ -93,13 +93,16 @@ export function raceClassInfo(race) {
 }
 
 // 今回のレース cur と過去の走 past の格を比べる。"up"(昇級)| "down"(降級)| null(同じ・比べられない)。
-// 中央と地方はまたがない。地方は同じ競馬場で両方に数字があれば細かい段(C1>C2)、それ以外は A・B・C・重賞の段だけで比べる
+// 中央と地方はまたがない。地方は同じ競馬場で両方に数字があれば細かい段(C1>C2)、それ以外は A・B・C・重賞の段だけで比べる。
+// 中央のオープン(OP・L・G3〜G1)は同じ段として比べる(2026-12-17 ユーザー要望。オープン馬になった後は G3→G1 でも昇級ではない)
+const JRA_OPEN_LEVEL = 5;
 export function classChange(cur, past) {
   const a = raceClassInfo(cur);
   const b = raceClassInfo(past);
   if (!a || !b || a.sys !== b.sys || a.level == null || b.level == null) return null;
   const sameTrack = String(cur.track || "") === String(past.track || "");
-  const x = sameTrack && a.fine != null && b.fine != null ? a.fine : a.level;
-  const y = sameTrack && a.fine != null && b.fine != null ? b.fine : b.level;
+  const cmpLevel = (i) => (i.sys === "jra" ? Math.min(i.level, JRA_OPEN_LEVEL) : i.level);
+  const x = sameTrack && a.fine != null && b.fine != null ? a.fine : cmpLevel(a);
+  const y = sameTrack && a.fine != null && b.fine != null ? b.fine : cmpLevel(b);
   return x > y ? "up" : x < y ? "down" : null;
 }
