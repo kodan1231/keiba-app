@@ -75,6 +75,11 @@ export function raceClassInfo(race) {
   const flags = String(race.class_flags || "").normalize("NFKC");
   const name = String(race.race_name || "").normalize("NFKC");
   if (JRA_TRACKS.includes(track)) {
+    // 条件・レース名に G の語が無いときは、重賞一覧で当たった格(race.graded = { grade: "G1"〜"G3", is_jump })を使う(2026-12-17。
+    // 2026-12-15 より前の取り込みは条件が「オープン」だけで、ジャパンカップ等が「OP」と出ていた)
+    const explicitG = /(J・)?G[1-3](?![0-9])/.test(flags) || /(J・)?G[1-3](?![0-9])/.test(name.replace(/\s/g, ""));
+    const g = race.graded && /^G[1-3]$/.test(String(race.graded.grade || "")) ? race.graded : null;
+    if (!explicitG && g) return { sys: "jra", label: `${g.is_jump ? "J・" : ""}${g.grade}`, level: 10 - Number(g.grade[1]), fine: null };
     const info = jraClassInfo(flags) || jraClassInfo(name.replace(/\s/g, ""));
     return info ? { sys: "jra", ...info, fine: null } : null;
   }

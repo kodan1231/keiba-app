@@ -7,7 +7,10 @@ import {
   buildHorseSearchKeys,
   memoizedKeyed,
   textFingerprint,
+  loadGradedRaceMapCached,
+  gradedRaceOf,
 } from "../../_shared.js";
+import { JRA_TRACKS } from "../../../../public/race-class.js";
 
 // 予想登録画面(prediction.js)で、出走各馬の「過去成績(出走履歴)」を表示するための取得API。
 // race_results(JRAレース結果PDF取込済みの馬単位の確定結果)を馬名で横断検索し、
@@ -210,6 +213,17 @@ async function buildHistory(env, raceId, race, sameTrack = null) {
     }
   }
 
+  // 2026-12-17: 中央の走は重賞一覧と突き合わせ、当たれば格(G1〜G3・J・G)を graded で返す(public/race-class.js が使う)。
+  // 2026-12-15 より前の取り込みは条件の文字に G の語が無く、ジャパンカップ等が「OP」と出ていたため。
+  // 重賞一覧は使い回しの写し(1〜2行。2分)を読むだけで、行ごとの問い合わせはしない
+  let gradedMap = null;
+  try { gradedMap = await loadGradedRaceMapCached(env.DB); } catch { gradedMap = null; }
+  const gradedOfRow = (row) => {
+    if (!gradedMap || !JRA_TRACKS.includes(String(row.track || "").trim())) return null;
+    const g = gradedRaceOf(gradedMap, row);
+    return g ? { grade: g.grade, is_jump: !!g.is_jump } : null;
+  };
+
   const out = {};
   for (const row of rows) {
     const entryKey = searchKeyToEntryKey.get(row.horse_key);
@@ -222,6 +236,7 @@ async function buildHistory(env, raceId, race, sameTrack = null) {
       race_number: row.race_number,
       race_name: row.race_name || null,
       class_flags: row.class_flags || null, // レースの格の表示・昇級/降級(2026-12-15。public/race-class.js。読む行は同じ)
+      graded: gradedOfRow(row), // 重賞一覧で当たった格 { grade, is_jump } | null(2026-12-17)
       course_type: row.course_type || null,
       distance: row.distance ?? null,
       status: row.status || "finished",

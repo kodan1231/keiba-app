@@ -55,3 +55,17 @@ test("昇級・降級: 同じ競馬場は数字まで、またぐときは A・B
   assert.equal(classChange(r("東京", "3歳以上 1勝クラス"), r("大井", "一般 C1")), null);
   assert.equal(classChange(r("大井", "2歳"), r("大井", "一般 C1")), null);
 });
+
+test("中央: 条件に G の語が無ければ重賞一覧の格(graded)を使う", () => {
+  const jc = { track: "東京", race_name: "ジャパンカップ", class_flags: "3歳以上 オープン （国際）（指定）", graded: { grade: "G1", is_jump: false } };
+  assert.equal(raceClassInfo(jc).label, "G1");
+  assert.equal(raceClassInfo(jc).level, 9);
+  assert.equal(raceClassInfo({ ...jc, graded: null }).label, "OP");
+  // 条件に G の語があればそちらが先
+  assert.equal(raceClassInfo({ ...jc, class_flags: "3歳以上 オープン G2", graded: { grade: "G1" } }).label, "G2");
+  assert.equal(raceClassInfo({ track: "中山", race_name: "中山大障害", class_flags: "障害3歳以上 オープン", graded: { grade: "G1", is_jump: true } }).label, "J・G1");
+  // 地方は使わない
+  assert.equal(raceClassInfo({ track: "大井", race_name: "東京大賞典", class_flags: "", graded: { grade: "G1" } })?.label ?? null, null);
+  // 前走のジャパンカップ(G1)から有馬記念(G1)は昇級・降級なし
+  assert.equal(classChange({ track: "中山", race_name: "有馬記念", class_flags: "3歳以上 オープン", graded: { grade: "G1" } }, jc), null);
+});
