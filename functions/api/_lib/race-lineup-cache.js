@@ -116,7 +116,8 @@ export const MEMO_RACE_LINEUPS = "race_lineups";
 export { LINEUP_STRIDE };
 export function getRaceLineups(db) {
   return memoized(MEMO_RACE_LINEUPS, async () => {
-    const chunks = await loadRangeChunks(db, "race_lineup_cache", buildLineupChunks, { version: LINEUP_CACHE_VERSION, patch: patchLineupChunk }); // 変わったレースだけ差し替える(2026-10-16)
+    const chunks = await loadRangeChunks(db, "race_lineup_cache", buildLineupChunks, { version: LINEUP_CACHE_VERSION, patch: patchLineupChunk, incremental: true }); // 変わったレースだけ差し替える(2026-10-16)。
+    // 2026-12-17: 変わったレースが300を超えても全件を作り直さず300件ずつ差し替える(race_time_cache と同じ)
     const out = [];
     for (const c of chunks) {
       const dict = c.j || [];

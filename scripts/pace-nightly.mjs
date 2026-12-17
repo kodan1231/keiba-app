@@ -210,8 +210,9 @@ if (FORCE_AUDIT) {
     const RACE_COLS = "id, race_date, race_number, track, course_type, distance, track_condition, weather, finish_order, payouts";
     const RESULT_COLS = "id, race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, body_weight_change, win_odds";
     let flaggedIds = null;
+    let saved = null;
     if (scope === "flagged") {
-      const saved = await loadDataAudit(d1).catch(() => null);
+      saved = await loadDataAudit(d1).catch(() => null);
       if (Array.isArray(saved?.races?.race_ids)) flaggedIds = saved.races.race_ids.map(Number).filter(Number.isInteger);
       else { scope = "full"; console.log("データ点検: 不足のあるレースの一覧がまだ無いので全件を読む"); }
     }
@@ -239,6 +240,13 @@ if (FORCE_AUDIT) {
       results = await readAll("race_results", RESULT_COLS, 5000, 2, "全着順を読んでいます");
     }
     const audit = computeRaceAudit(races, results, today);
+    if (flaggedIds) {
+      // 単勝オッズの不足は調べ直していない(race_ids に入れていない)ので、前回の全件の点検の数をそのまま残す(2026-12-17)
+      delete audit.counts.missing_odds;
+      delete audit.lists.missing_odds;
+      const so = saved?.races;
+      if (so?.counts?.missing_odds) { audit.counts.missing_odds = so.counts.missing_odds; audit.lists.missing_odds = so.lists?.missing_odds || []; }
+    }
     if (!DRY_RUN) await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "races", data: audit }) });
     console.log(`データ点検(レース${scope === "flagged" ? "・不足のあったレースだけ" : "・全件"}): ${races.size}レース・全着順${results.length}行 → ${Object.entries(audit.counts).map(([k, c]) => `${k} ${c.races}`).join("・") || "不足なし"}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
     await progress(3, "購入を読んでいます");

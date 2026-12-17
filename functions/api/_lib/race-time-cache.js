@@ -25,7 +25,8 @@ const MEMO_TTL_MS = 60 * 1000;
 // 戻り値: [{ id, track, course_type, distance, track_condition, race_class, win_time }](races.id の順)
 export function getRaceTimes(db) {
   return memoized(MEMO_RACE_TIMES, async () => {
-    const chunks = await loadRangeChunks(db, "race_time_cache", buildRaceTimeChunks, { version: RACE_TIME_CACHE_VERSION, patch: patchRowsById }); // 変わったレースだけ差し替える(2026-10-16)
+    const chunks = await loadRangeChunks(db, "race_time_cache", buildRaceTimeChunks, { version: RACE_TIME_CACHE_VERSION, patch: patchRowsById, incremental: true }); // 変わったレースだけ差し替える(2026-10-16)。
+    // 2026-12-17: 変わったレースが300を超えても全件を作り直さず300件ずつ差し替える(取り込み直しの多い日に全件の作り直しが8回・約250万行あった)
     const out = [];
     for (const c of chunks) {
       for (const [id, track, course_type, distance, track_condition, race_class, win_time] of c.r || []) {

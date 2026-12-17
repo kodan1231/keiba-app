@@ -108,9 +108,11 @@ export function computeRaceAudit(races, results, today) {
   const byRace = auditResultsByRace(results);
   const counts = new Map();
   const lists = new Map(); // code → Map("date|track" → { date, track, local, rs: Set })
-  const flagged = new Set(); // 不足のあるレースの id(2026-12-17。「点検し直す」が調べ直す対象)
+  // 不足のあるレースの id(2026-12-17。「点検し直す」が調べ直す対象)。単勝オッズだけの不足は入れない
+  // (JRA公式で取り込んだレース・古い地方のレースは元々無く約1.45万レースあり、入れるとほぼ全件を読み直すことになる。単勝オッズは毎朝の全件の点検で数える)
+  const flagged = new Set();
   const hit = (code, r) => {
-    flagged.add(Number(r.id));
+    if (code !== "missing_odds") flagged.add(Number(r.id));
     const c = counts.get(code) || { races: 0, jra: 0, local: 0 };
     const local = isLocalTrack(r.track);
     c.races++; local ? c.local++ : c.jra++;

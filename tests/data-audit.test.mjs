@@ -119,7 +119,9 @@ test("データ点検: 元のページに馬体重が無い馬(body_weight_chang
 });
 
 test("データ点検: 不足のあるレースの id の一覧(race_ids。「点検し直す」が調べ直す対象)", () => {
-  const races = new Map([[1, race(1)], [2, race(2, { weather: null })], [3, race(3)]]);
-  const a = computeRaceAudit(races, [full(1), full(2), full(3, { body_weight: null })], "2026-12-16");
+  const races = new Map([[1, race(1)], [2, race(2, { weather: null })], [3, race(3)], [4, race(4)]]);
+  const a = computeRaceAudit(races, [full(1), full(2), full(3, { body_weight: null }), full(4, { win_odds: null })], "2026-12-16");
+  // 単勝オッズだけの不足(4)は数えるが、調べ直す対象には入れない(2026-12-17)
+  assert.equal(a.counts.missing_odds.races, 1);
   assert.deepEqual(a.race_ids, [2, 3]);
 });
