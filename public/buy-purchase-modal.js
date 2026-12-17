@@ -108,7 +108,6 @@ async function openPurchase(race) {
   document.body.classList.add("modal-open");
 
   if (raceUnconfirmedBlock) raceUnconfirmedBlock.hidden = !unconfirmed;
-  loadPurchasedTickets(race); // 待たない(購入の画面はすぐ出す)
 
   if (unconfirmed) {
     // 枠番・馬番が未確定のため、購入UI自体を表示しない(案内のみ表示してブロックする)。
@@ -144,83 +143,6 @@ async function openPurchase(race) {
     methodSection.hidden = true;
     renderPicker();
   }
-}
-
-// このレースの購入済み馬券と取り消し(2026-12-17。docs/design/screens.md「馬券購入画面の購入済み馬券」)。
-// 使用量の一時停止で購入履歴画面(全期間の読み込み)が止まっても、ここは1レース分(?race_id=)なので止まらず、取り消せる。
-// 買ったレース(purchasedRaceIds。buy.js)のときだけ読む。D1: (user_id, race_id) の索引で、そのレースの購入の行だけ
-const purchasedSection = document.getElementById("purchased-section");
-async function loadPurchasedTickets(race) {
-  if (!purchasedSection) return;
-  purchasedSection.hidden = true;
-  purchasedSection.innerHTML = "";
-  if (!purchasedRaceIds.has(Number(race.id))) return;
-  try {
-    const [tRes, iRes] = await Promise.all([
-      authedFetch(`/api/tickets?race_id=${Number(race.id)}`),
-      authedFetch(`/api/ticket-imports?race_id=${Number(race.id)}`),
-    ]);
-    const tickets = tRes.ok ? await tRes.json().catch(() => []) : [];
-    const ip = iRes.ok ? await iRes.json().catch(() => ({})) : {};
-    const imported = Array.isArray(ip) ? ip : (ip.items || []);
-    if (selectedRace !== race) return; // 読んでいる間に別のレースを開いた
-    renderPurchasedTickets(race, [...(Array.isArray(tickets) ? tickets : []), ...imported]);
-  } catch (_) {
-    // 読めなくても購入はできるようにする
-  }
-}
-
-function renderPurchasedTickets(race, items) {
-  if (!items.length) {
-    purchasedSection.hidden = true;
-    purchasedSection.innerHTML = "";
-    purchasedRaceIds.delete(Number(race.id));
-    if (typeof renderGrid === "function") renderGrid();
-    return;
-  }
-  const groups = groupTicketsByGroupId(items);
-  purchasedSection.hidden = false;
-  purchasedSection.innerHTML = `
-    <h3>このレースの購入済み馬券 <span class="group-money">${ticketMoneyText(items)}</span></h3>
-    ${groups.map((g, gi) => {
-      const first = g[0];
-      return `<div class="purchased-group">
-        <div class="purchased-group-head">
-          <span class="bet-badge">${betTypeLabel(first.bet_type)}</span>
-          <span class="method-badge">${methodLabel(first.method)}</span>
-          <span class="point-count">${g.length}点</span>
-          ${first.imported ? '<span class="import-source-badge">CSV取込</span>' : ""}
-          <span class="group-money">${ticketMoneyText(g)}</span>
-          <button type="button" class="ghost-btn purchased-cancel-btn" data-gi="${gi}">取り消す</button>
-        </div>
-        <div class="purchased-group-sels">${g.map((t) => escapeHtml(formatSelections(t.bet_type, t.selections))).join("、")}</div>
-      </div>`;
-    }).join("")}`;
-  purchasedSection.querySelectorAll(".purchased-cancel-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const g = groups[Number(btn.dataset.gi)];
-      if (!g) return;
-      if (!confirm(`${betTypeLabel(g[0].bet_type)} ${g.length}点(${ticketMoneyText(g)})を取り消しますか？`)) return;
-      btn.disabled = true;
-      try {
-        const normal = g.filter((t) => !t.imported).map((t) => Number(t.id));
-        // 通常の購入はまとめて消す(bulk-delete は 90件ずつに分けて消す)。CSV取込分は1件ずつ(1グループは多くて数十点)
-        if (normal.length) {
-          const res = await authedFetch("/api/tickets/bulk-delete", {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: normal }),
-          });
-          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "取り消せませんでした");
-        }
-        for (const t of g.filter((x) => x.imported)) {
-          const res = await authedFetch(`/api/ticket-imports/${encodeURIComponent(t.id)}`, { method: "DELETE" });
-          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "取り消せませんでした");
-        }
-      } catch (e) {
-        alert("取り消しに失敗しました: " + (e.message || e));
-      }
-      await loadPurchasedTickets(race);
-    });
-  });
 }
 
 function hideDownstream() {

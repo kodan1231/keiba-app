@@ -141,6 +141,7 @@ function renderPurchasedTickets(items) {
               <span class="group-money">${ticketMoneyText(group)}</span>
             </div>
             <div class="group-detail" ${isExpanded ? "" : "hidden"}>
+              <div class="ticket-cancel-line"><button type="button" class="ghost-btn ticket-cancel-group-btn" data-group-id="${escapeAttr(String(groupId))}">この${group.length}点を取り消す</button></div>
               ${compactSummary}
               ${compactSummary ? `<button type="button" class="breakdown-toggle-btn" data-group-id="${escapeAttr(String(groupId))}">${isBreakdownExpanded ? "内訳を隠す ▾" : "内訳を見る ▸"}</button>` : ""}
               <div class="group-detail-rows" ${compactSummary && !isBreakdownExpanded ? "hidden" : ""}>
@@ -149,6 +150,7 @@ function renderPurchasedTickets(items) {
                    (t) => `
                   <div class="group-detail-row" data-id="${escapeAttr(String(t.id))}" data-imported="${t.imported ? "1" : "0"}">
                     <div class="sel-line">${formatSelections(t.bet_type, t.selections)}</div>
+                    <button type="button" class="ghost-btn ticket-cancel-btn" title="この1点を取り消す">取消</button>
                     ${t.imported
                       ? `<span class="import-source-badge">CSV取込</span><span class="detail-payout">購入${formatYen(t.amount)}${
                           t.payout !== null && t.payout !== undefined
@@ -190,6 +192,44 @@ function renderPurchasedTickets(items) {
       if (nowHidden) expandedTicketBreakdowns.delete(groupId);
       else expandedTicketBreakdowns.add(groupId);
       btn.textContent = rows.hidden ? "内訳を見る ▸" : "内訳を隠す ▾";
+    });
+  });
+
+  // 購入の取り消し(2026-12-17。docs/design/screens.md「予想登録画面の購入馬券の取り消し」)。
+  // 使用量の一時停止で購入履歴画面(全期間の読み込み)が止まっても、ここは1レース分なので止まらず取り消せる。
+  // 通常の購入は bulk-delete(90件ずつに分けて消す)、CSV取込分は1件ずつ DELETE
+  const cancelTickets = async (list, label) => {
+    if (!list.length || !confirm(`${label}(購入${formatYen(sumTicketAmount(list))})を取り消しますか？`)) return;
+    try {
+      const normal = list.filter((t) => !t.imported).map((t) => Number(t.id));
+      if (normal.length) {
+        const res = await authedFetch("/api/tickets/bulk-delete", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: normal }),
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "取り消せませんでした");
+      }
+      for (const t of list.filter((x) => x.imported)) {
+        const res = await authedFetch(`/api/ticket-imports/${encodeURIComponent(t.id)}`, { method: "DELETE" });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "取り消せませんでした");
+      }
+    } catch (e) {
+      alert("取り消しに失敗しました: " + (e.message || e));
+    }
+    renderPurchasedTickets(await loadRaceTickets());
+  };
+  ticketsEl.querySelectorAll(".ticket-cancel-group-btn").forEach((btn) => {
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const list = items.filter((t) => String(t.group_id) === btn.dataset.groupId);
+      cancelTickets(list, `${betTypeLabel(list[0]?.bet_type)} ${list.length}点`);
+    });
+  });
+  ticketsEl.querySelectorAll(".ticket-cancel-btn").forEach((btn) => {
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const row = btn.closest(".group-detail-row");
+      const t = items.find((x) => String(x.id) === row?.dataset.id && (x.imported ? "1" : "0") === row?.dataset.imported);
+      if (t) cancelTickets([t], `${betTypeLabel(t.bet_type)} ${formatSelections(t.bet_type, t.selections)}`);
     });
   });
 

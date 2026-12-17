@@ -26,13 +26,12 @@
   このレースは枠番・馬番が未確定のため、購入できません。枠番・馬番確定後(出走馬一覧PDFの再インポート等)に改めてお試しください。
 </div>
 <div class="purchase-dialog-body">
-<section id="purchased-section" class="purchase-panel" hidden></section>
 <section id="bet-type-section" class="purchase-panel"><div id="bet-type-buttons" class="bet-type-tabs"></div></section>
 <section id="method-section" class="purchase-panel" hidden><div id="method-buttons" class="choice-grid"></div><div id="method-options" class="method-options"></div></section>
 <section id="picker-section" class="purchase-panel" hidden><h3 id="picker-dialog-title">馬を選択</h3><div id="picker-area"></div></section>
 <section id="preview-section" class="purchase-panel" hidden><h3>買い目</h3><div id="preview-area" class="preview-area"></div><button id="submit-btn" class="stamp-btn purchase-submit" disabled>馬券かごへ追加</button><p id="submit-message" class="submit-message" hidden></p></section>
 </div></div></div></main></div>
-<script src="utils.js"></script><script src="shell.js"></script><script src="bettypes.js"></script><script src="combos.js"></script><script src="auth.js"></script><script src="cart.js"></script><script src="ticket-view.js"></script>
+<script src="utils.js"></script><script src="shell.js"></script><script src="bettypes.js"></script><script src="combos.js"></script><script src="auth.js"></script><script src="cart.js"></script>
 <!-- 2026-09-01: buy.js をトークン消費削減のため2分割(docs/ROADMAP.md「クラスタI」参照)。
      buy.js(state・カレンダー・レース選択グリッド) → buy-purchase-modal.js(購入モーダル)の順。 -->
 <script src="buy.js"></script><script src="buy-purchase-modal.js"></script></body></html>

@@ -3759,8 +3759,7 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 /* データ点検の「点検し直す」の横の進み具合(2026-12-16) */
 .data-audit-progress { margin-left: 0.5em; color: #b26a00; font-weight: bold; }
 
-/* 馬券購入画面の購入済み馬券(2026-12-17) */
-.purchased-group { border-top: 1px solid var(--line, #ddd); padding: 8px 0; }
-.purchased-group-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.purchased-group-head .purchased-cancel-btn { margin-left: auto; padding: 4px 10px; font-size: 13px; }
-.purchased-group-sels { font-size: 13px; color: var(--ink-soft, #666); margin-top: 4px; word-break: break-all; }
+/* 予想登録画面の購入馬券の取り消し(2026-12-17) */
+.ticket-cancel-line { display: flex; justify-content: flex-end; margin: 4px 0 6px; }
+.ticket-cancel-group-btn, .ticket-cancel-btn { padding: 3px 10px; font-size: 12px; color: var(--hanko, #b33); }
+.group-detail-row .ticket-cancel-btn { margin-left: auto; }

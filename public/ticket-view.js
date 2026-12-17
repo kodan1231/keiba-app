@@ -9,7 +9,7 @@
 //
 // ESモジュール不使用のグローバルスクリプト構成のため、各HTMLで app.js /
 // prediction.js より前、かつ utils.js(formatYen/escapeHtml)・bettypes.js(BET_TYPES)
-// より後に読み込む。読み込むのは history.html と prediction.html と、2026-12-17〜 index.html(購入モーダルの購入済み馬券)。
+// より後に読み込む。読み込むのは history.html と prediction.html のみ。
 
 // tickets を group_id 単位でまとめる。返り値は「同一グループの ticket 配列」の配列で、
 // 各グループが最初に出現した順を保持する。
