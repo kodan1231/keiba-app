@@ -73,7 +73,6 @@ export async function upsertRaceResults(db, raceId, records) {
   }
 
   const statements = [];
-  const stmtRaceIds = []; // statements と同じ順のレースの id(どのレースの行が実際に書き換わったかを返すため。2026-12-18)
   const now = new Date().toISOString();
   for (const r of records) {
     const horseNumber = Number(r.horse_number);
@@ -153,6 +152,7 @@ export async function upsertRaceResultsBulk(db, raceRecordsList) {
   );
 
   const statements = [];
+  const stmtRaceIds = []; // statements と同じ順のレースの id(どのレースの行が実際に書き換わったかを返すため。2026-12-18)
   const now = new Date().toISOString();
 
   for (const { raceId, records } of targets) {
