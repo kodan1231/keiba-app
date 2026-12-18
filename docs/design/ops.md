@@ -192,6 +192,12 @@ Cloudflare の設定(ビルドのコマンド)は変えない(ユーザー判断
 - `tests/*.test.mjs`(払戻の計算・買い目の生成・推奨馬の印・CSV取り込みの買い目の展開〈2026-11-30〉)と、全部の JS の構文チェック(`scripts/check-syntax.mjs`)を、
   push のたびに GitHub Actions(`.github/workflows/ci.yml`)が流す。D1 も秘密情報も使わない。失敗すると GitHub からメール。
   Cloudflare Pages の公開はこれと別に進む(止めはしない)。詳しくは `docs/TESTING.md`「自動テスト」。
+- **読み込みチェックと ESLint(2026-12-19〜。ユーザー要望)**: 構文チェックの後に、`scripts/check-imports.mjs`(functions/ の全ファイルと
+  サーバー共用の public の部品〈pace-search・race-class・recommend-marks〉を実際に読み込む。同じ名前の二重のエクスポート・無い名前の import 等)と、
+  ESLint(`eslint.config.mjs`。`npx --yes eslint@9.39.5`。宣言していない変数・const への代入・同じキーの重複など、動かすと必ず壊れる誤りだけ。
+  書き方の好みは見ない)を流す。2026-12-18 に宣言していない変数(stmtRaceIds)で結果の取り込みが約10分 HTTP 500 になり、構文チェックとテストでは
+  見つからなかったため。public の従来のスクリプトは、全ファイルの一番外側の宣言と `window.名前 =` をまとめて「ある」名前として扱う
+  (ファイルをまたいだ名前の誤りまでは見ない)。package.json は無いので、ESLint は CI で毎回 npx で取ってくる
 - **公開の確認**(同じワークフローの deploy-check。main への push だけ): Cloudflare が commit に付ける「Cloudflare Pages: <プロジェクト>」を
   30秒ごとに見て、25分以内に3つ(keiba-yosou-app・keiba-search・keiba-admin)とも success にならなければ失敗にする(メールが届く)。
   2026-10-17 に GitHub アプリのリポジトリの許可が外れて公開されず、気づくのが遅れたため。

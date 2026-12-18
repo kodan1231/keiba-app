@@ -205,7 +205,9 @@ URLの文字列のIDを渡してインデックスが使われない・キャッ
 2. `docs/design/<機能>.md`(該当ファイル)を新仕様に合わせて更新(経緯記述は削らない)
 3. 実装
 4. 構文チェック(`node --check <file>`)と自動テスト(`node --test "tests/*.test.mjs"`。2026-11-27〜。払戻・買い目の生成・推奨馬の印。
-   これらの規則を変えたらテストの期待値も直す。push のたびに `.github/workflows/ci.yml` が全ファイルの構文チェック〈`scripts/check-syntax.mjs`〉とテストを流す)
+   これらの規則を変えたらテストの期待値も直す。push のたびに `.github/workflows/ci.yml` が全ファイルの構文チェック〈`scripts/check-syntax.mjs`〉とテストを流す)。
+   2026-12-19〜 `node scripts/check-imports.mjs`(functions/ の全ファイルを実際に読み込む)と `npx --yes eslint@9.39.5`(宣言していない変数等)も。
+   **`node --check` では宣言していない変数・二重のエクスポートは見つからない**(2026-12-18 に結果の取り込みが HTTP 500 になった)ので、push の前に手元でも流す
 5. `docs/BACKLOG.md` のタスク表を更新(完了分は `archive/documents/BACKLOG_HISTORY.md` へ要約移動)
 
 実機(wrangler dev / 本番)での動作確認は基本ユーザー側が行う。検証状況は報告時に明示する。

@@ -1,9 +1,12 @@
 # push のたびの自動チェック(2026-11-27)。D1 も秘密情報も使わない。
 #   1. 全部の JS の構文チェック(scripts/check-syntax.mjs)
-#   2. テスト(tests/*.test.mjs。払戻の計算・買い目の生成・推奨馬の印)
-#   3. main への push なら、3つのアプリ(Cloudflare Pages)の公開が揃ったか(deploy-check)
+#   2. 読み込みチェック(scripts/check-imports.mjs。functions/ の全ファイルを実際に読み込む。二重のエクスポート・無い名前の import 等。2026-12-19)
+#   3. ESLint(eslint.config.mjs。宣言していない変数・const への代入等の確実な誤りだけ。2026-12-19)
+#   4. テスト(tests/*.test.mjs。払戻の計算・買い目の生成・推奨馬の印)
+#   5. main への push なら、3つのアプリ(Cloudflare Pages)の公開が揃ったか(deploy-check)
+# 2・3 は 2026-12-18 の誤り(宣言していない変数で結果の取り込みが HTTP 500。構文チェックとテストでは見つからなかった)を受けて足した
 # 失敗すると GitHub から push した人へメールが届く。Cloudflare Pages の公開はこれと関係なく進む(止めはしない)。
-# 手元では `node scripts/check-syntax.mjs` と `node --test "tests/*.test.mjs"`
+# 手元では `node scripts/check-syntax.mjs`・`node scripts/check-imports.mjs`・`npx --yes eslint@9.39.5`・`node --test "tests/*.test.mjs"`
 name: ci
 
 on:
@@ -22,6 +25,10 @@ jobs:
           node-version: "24"
       - name: 構文チェック
         run: node scripts/check-syntax.mjs
+      - name: 読み込みチェック
+        run: node scripts/check-imports.mjs
+      - name: ESLint(確実な誤りだけ)
+        run: npx --yes eslint@9.39.5
       - name: テスト
         run: node --test "tests/*.test.mjs"
 
