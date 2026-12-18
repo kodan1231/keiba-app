@@ -79,10 +79,13 @@ if (D1_TOKEN) {
 // 処理(換算の比の 2a・比率の1条件・距離の比の10歩)を始める前に、今日(UTC。日本時間9時に切り替わる)の D1 の読み取りの見込みが
 // NIGHTLY_READ_LIMIT_PERCENT 以上なら、残りは始めずに次の回(次の定時起動・翌晩)へ回す(計算待ちに残る。失敗にはしない)。
 // 見込み = 分析API の今日の読み取り(数分遅れる。10分ごとに取り直す)+ その後にこの実行が読んだ行数。
-// 日本時間の8時台は判定しない(9時に使用量がリセットされるため。ユーザー判断)。使用量が取れないときは止めない(以前どおり)。
-// 既定 75%: 昼の画面の重い機能を止める自動一時停止(_lib/service-guard.js。既定 80%)より手前で止め、夜間の計算のせいで利用者の機能が止まらないようにする。
-// 実績(11/10〜11/17): 夜間の計算の読み取りは1日平均 約58万行(約12%)、最大 約158万行(約32%。11/13。手動の「今すぐ計算」13回を含む)。
-const READ_LIMIT_PERCENT = Number(process.env.NIGHTLY_READ_LIMIT_PERCENT) || 75;
+// 日本時間の5時〜8時台は判定しない(この時間は誰も使わず、100%に届いても9時に戻るため。2026-12-18 ユーザー判断。以前は8時台だけ)。
+// 使用量が取れないときは止めない(以前どおり)。
+// 2026-12-18〜 「今の見込み+次の段で読む見込み(estRows)」が READ_LIMIT_PERCENT(既定 98%)に届くまで進める(ユーザー要望:
+// 80% を超えても進められるところまで進め、翌日への積み残しを減らす。80% を超えた時点で昼の重い機能は自動一時停止で止まっている)。
+// 以前は既定 75% で止めていて、昼に 89% 使った 12/17 の晩は3回とも何もしなかった。積み残しは 9:17 の回(下の cron)で処理する。
+// 実績(12/13〜12/17): 定時の1回 5万〜79万行(1〜16%)、比率の計算1件 数千〜1万数千行。
+const READ_LIMIT_PERCENT = Number(process.env.NIGHTLY_READ_LIMIT_PERCENT) || 98;
 const USAGE_TOKEN = process.env.CF_ANALYTICS_TOKEN || D1_TOKEN;
 const USAGE_REFRESH_MS = 10 * 60 * 1000;
 let usageBase = null; // { at, rowsRead(分析API), localAt(そのときこの実行が読んだ行数) }
@@ -103,13 +106,16 @@ async function readUsagePercent() {
   return ((usageBase.rowsRead + (localRowsRead() - usageBase.localAt)) / usageBase.limit) * 100;
 }
 // 続けてよいか。打ち切るときは理由を覚えて false
-async function withinBudget(what) {
+// estRows: これから始める段で読む行数の見込み
+async function withinBudget(what, estRows = 0) {
   if (budgetStopped) return false;
   const jstHour = new Date(Date.now() + 9 * 3600 * 1000).getUTCHours();
-  if (jstHour === 8) return true;
+  if (jstHour >= 5 && jstHour < 9) return true;
   const pct = await readUsagePercent();
-  if (pct === null || pct < READ_LIMIT_PERCENT) return true;
-  budgetStopped = `D1 の読み取りの見込み ${pct.toFixed(1)}% が ${READ_LIMIT_PERCENT}% 以上のため、${what}から先は次の回へ回す`;
+  if (pct === null) return true;
+  const estPct = usageBase ? (estRows / usageBase.limit) * 100 : 0;
+  if (pct + estPct < READ_LIMIT_PERCENT) return true;
+  budgetStopped = `D1 の読み取りの見込み ${pct.toFixed(1)}%+この段 ${estPct.toFixed(1)}% が ${READ_LIMIT_PERCENT}% に届くため、${what}から先は次の回へ回す`;
   console.log(budgetStopped);
   return false;
 }
@@ -284,7 +290,7 @@ let historyFailed = null;
 let pickStatsFailed = null;
 let auditFailed = null;
 // FORCE_AUDIT=1 は 2026-12-16〜 上の「点検だけの回」で終わる(12/14〜12/16 はここで 2a の読み取りをして点検と一緒に他も数え直していた)
-if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await withinBudget("換算の比と偏り(2a)"))) {
+if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await withinBudget("換算の比と偏り(2a)", 400000))) {
   try {
     const { distanceRatiosState, computeConversionTables } = await import("../functions/api/_lib/distance-ratios.js");
     const { computeHorseRanking, loadHorseRanking } = await import("../functions/api/_lib/horse-ranking.js");
@@ -511,7 +517,7 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
 // 以前は管理画面のブラウザが Cloudflare の採点の API を呼んでいたが、11/5 に CPU 時間の上限を続けて超えて止められた(15時台に43回)。
 // 保存の内容は以前の admin.js の paceAdjustDefaultAuto と同じ(前年の同レースは今の既定値のまま、4つだけ置き換える)。
 let adjustFailed = null;
-if (process.env.ADJUST_DEFAULT === "true" && (await withinBudget("評価点の既定値の計算"))) {
+if (process.env.ADJUST_DEFAULT === "true" && (await withinBudget("評価点の既定値の計算", 400000))) {
   try {
     if (!d1) throw new Error("CF_D1_TOKEN が要ります");
     const started = Date.now();
@@ -543,6 +549,7 @@ console.log(`比率の計算待ち ${items.length}件(採点: ${d1 ? "Node〈D1 
 let pending = items;
 const failures = new Map();
 const doneKeys = new Set(); // 計算し終えた条件(2026-11-18。打ち切りで始めなかった条件を「完了」に数えないため)
+let maxItemRows = 30000; // 比率の計算1件で読む行数の見込み(この回で実際に読んだ最大。2026-12-18)
 for (let round = 0; round < 2 && pending.length; round++) {
   if (round) {
     console.log(`失敗した ${pending.length}件を1分後にやり直す`);
@@ -550,9 +557,11 @@ for (let round = 0; round < 2 && pending.length; round++) {
   }
   const next = [];
   for (const it of pending) {
-    if (!(await withinBudget(`比率の計算(${it.kind} ${it.key})`))) break; // 残りは計算待ちに残る
+    if (!(await withinBudget(`比率の計算(${it.kind} ${it.key})`, maxItemRows))) break; // 残りは計算待ちに残る
+    const rowsBefore = localRowsRead();
     try {
       console.log(await processItem(it));
+      maxItemRows = Math.max(maxItemRows, localRowsRead() - rowsBefore);
       failures.delete(`${it.kind} ${it.key}`);
       doneKeys.add(`${it.kind} ${it.key}`);
     } catch (e) {
@@ -572,7 +581,7 @@ if (SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true") {
   let steps = 0;
   try {
     for (; steps < DISTANCE_STEPS_MAX; steps++) {
-      if (steps % 10 === 0 && !(await withinBudget("距離の換算の比"))) break; // 次の晩に続きから
+      if (steps % 10 === 0 && !(await withinBudget("距離の換算の比", 50000))) break; // 次の晩に続きから
       const r = await api("/api/cron/pace-step", { method: "POST" });
       if (r.idle) break;
       if (steps % 10 === 0 || /done|cleared/.test(r.did || "")) console.log(`pace-step: ${r.did}`);
@@ -591,7 +600,7 @@ if (SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true") {
 // D1 の読み取り: users(数件)+ tickets 全件 + CSV 取込のグループ・明細 全件 + 取りやめのレースを探す races 全件(約1.5万行)
 //   + 払戻が未確定の購入のレースだけ races(90件ずつ)。1晩で数万〜十万行程度(上限 500万行/日)
 let userRankingFailed = null;
-if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング"))) {
+if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング", 300000))) {
   try {
     const { computeUserRanking, raceInfoOf, loadUserRanking } = await import("../functions/api/_lib/user-ranking.js");
     const saved = await loadUserRanking(d1).catch(() => null);
