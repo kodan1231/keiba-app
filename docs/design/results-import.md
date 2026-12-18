@@ -185,6 +185,10 @@ U+F900–FAFF・CJK互換漢字補助、U+2F800–2FA1F)とは別のブロック
   races・race_results には「UPDATE されたら」キャッシュの範囲を消すトリガーがあり、SQLite では値が同じでも SET に列があれば
   動くため、同じ結果・出馬表の取り込み直しのたびにキャッシュが消えて作り直し(1回で数千〜数万行の読み取り)になっていた。
   出走馬一覧の取り込み(`entries-import.js`)も同じ方式
+- **全着順が変わったレースも「更新」(2026-12-18)**: レース本体(races の列)が1列も変わらなくても、`race_results` の行が
+  1行でも新しく入った・値が変わった(`db.batch` の `meta.changes` が 1 以上)レースは「更新」と返す(応答に
+  `race_results_changed: true`)。`upsertRaceResultsBulk` が `changedRaceIds` を返す。以前は races の列だけで数えていたため、
+  取り込み直しで通過順・馬体重などが入っても「変更なし」と出ていた(例: 新潟の千直の通過順)
 - 出走馬(馬名・騎手)が更新された場合は、同じレース・馬番を参照しているCSV取込データ・
   購入履歴へ`backfillHorseNamesForRace()`でバックフィルする
 - レースが未登録のまま取り込まれていたCSVデータがあれば、`linkUnregisteredImportsToRace()`

@@ -73,6 +73,7 @@ export async function upsertRaceResults(db, raceId, records) {
   }
 
   const statements = [];
+  const stmtRaceIds = []; // statements と同じ順のレースの id(どのレースの行が実際に書き換わったかを返すため。2026-12-18)
   const now = new Date().toISOString();
   for (const r of records) {
     const horseNumber = Number(r.horse_number);
@@ -139,7 +140,7 @@ export async function upsertRaceResults(db, raceId, records) {
 // raceRecordsList: [{ raceId, records }, ...]
 export async function upsertRaceResultsBulk(db, raceRecordsList) {
   const targets = (raceRecordsList || []).filter((x) => x && x.raceId && Array.isArray(x.records) && x.records.length);
-  if (!db || !targets.length) return { updated: 0 };
+  if (!db || !targets.length) return { updated: 0, changedRaceIds: [] };
 
   const raceIds = targets.map((x) => x.raceId);
   const placeholders = raceIds.map(() => "?").join(",");
@@ -204,11 +205,18 @@ export async function upsertRaceResultsBulk(db, raceRecordsList) {
             now
           )
       );
+      stmtRaceIds.push(raceId);
     }
   }
 
   // 12レース×18頭規模だと200件に達しうるため、90件ずつチャンク分割する
   // (2026-09-19。graded_races一括インポートで発生したD1の上限超過を受けて横展開した)。
-  if (statements.length) await runBatchInChunks(db, statements, 90);
-  return { updated: statements.length };
+  // 値が同じ行は UPSERT_ONLY_IF_CHANGED で書き換えないので meta.changes が 0。1行でも新しく入った・変わったレースを返す
+  // (取り込みの「更新/変更なし」に使う。2026-12-18)
+  const changedRaceIds = new Set();
+  if (statements.length) {
+    const res = await runBatchInChunks(db, statements, 90);
+    res.forEach((r, i) => { if (Number(r?.meta?.changes) > 0) changedRaceIds.add(stmtRaceIds[i]); });
+  }
+  return { updated: statements.length, changedRaceIds: [...changedRaceIds] };
 }

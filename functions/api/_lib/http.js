@@ -62,10 +62,14 @@ export function parsePositiveIntId(raw, label = "ID") {
 // (1回のdb.batch()呼び出しごとに1サブリクエストを消費するため、分割しすぎると
 // かえってサブリクエスト数上限に近づく点に注意。目安として超えることがまず無い
 // 200件をチャンクサイズとした)。
+// 戻り値: 各文の結果(db.batch の戻り値を順につないだもの。meta.changes で書き換えた行数が分かる。2026-12-18)
 export async function runBatchInChunks(db, statements, chunkSize = 200) {
+  const out = [];
   for (let i = 0; i < statements.length; i += chunkSize) {
-    await db.batch(statements.slice(i, i + chunkSize));
+    const res = await db.batch(statements.slice(i, i + chunkSize));
+    if (Array.isArray(res)) out.push(...res);
   }
+  return out;
 }
 
 // 更新する列のうち、今の行と値が違うものだけを返す(2026-10-16)。pairs: [[列名, 新しい値], ...]、existing: 今の行(SELECT した行)。

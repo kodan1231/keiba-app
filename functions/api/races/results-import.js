@@ -356,7 +356,13 @@ export async function onRequestPost(context) {
     .filter((it) => it.raceResultsInput && it.raceResultsInput.length)
     .map((it) => ({ raceId: it.id, records: it.raceResultsInput }));
   if (raceResultsList.length) {
-    await upsertRaceResultsBulk(db, raceResultsList);
+    const { changedRaceIds } = await upsertRaceResultsBulk(db, raceResultsList);
+    // 2026-12-18: レース本体が同じでも、全着順(通過順・タイム・馬体重など)の値が変わったレースは「更新」と数える
+    // (取り込み直しで通過順が入ったのに「変更なし」と出ていた)
+    const changedIds = new Set(changedRaceIds || []);
+    for (const r of results) {
+      if (r.status === "unchanged" && changedIds.has(r.id)) { r.status = "updated"; r.race_results_changed = true; }
+    }
   }
 
   // 7) 着順・払戻が確定/更新されたレース分の tickets.payout をまとめて再計算する。
