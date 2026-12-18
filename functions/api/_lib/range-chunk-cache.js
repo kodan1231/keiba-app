@@ -347,7 +347,8 @@ async function applyPatches(db, table, build, patch, version, have, tokens, patc
       if (!res?.[0]?.meta?.changes) console.warn(`${table}: chunk ${ci} changed concurrently; will retry`);
       else rememberParsed(table, [[ci, next]], token, version); // 保存できた版を使い回す(2026-11-18)
     } catch (e) {
-      console.warn(`${table}: chunk ${ci} patched in memory only (${e?.message || e})`);
+      // 読み取り専用のトークン(夜間の計算 scripts/lib/d1-rest.mjs。D1 7500 権限なし)では毎回失敗するが、結果は正しく控えも残るので出さない(2026-12-18)
+      if (!/\b7500\b|permission/i.test(String(e?.message || e))) console.warn(`${table}: chunk ${ci} patched in memory only (${e?.message || e})`);
     }
   }
 }

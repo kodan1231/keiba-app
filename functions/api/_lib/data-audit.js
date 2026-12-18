@@ -101,6 +101,54 @@ export function raceAuditCodes(races, results) {
   return out;
 }
 
+// 保存済みの点検の結果(races の部分)から、その場で調べて不足が無くなったレースを外す(2026-12-18 ユーザー要望。docs/design/data-audit.md
+// 「一覧からその場で外す」)。「点検し直す」を押さなくても、取り込み直して直ったレースが一覧に残り続けないように。
+// part: { counts, lists, race_ids }(書き換える)、checked: [{ id, race_date, track, race_number, codes }](codes はその場の点検コード)。
+// 外すだけで足さない(新しく見つかった不足は次の点検で数える)。一覧(新しい方から AUDIT_LIST_MAX 開催)に無い古い開催は件数も触らない。外したら true
+export function pruneRaceAudit(part, checked) {
+  if (!part || typeof part !== "object" || !part.lists) return false;
+  let changed = false;
+  const flagged = new Set((part.race_ids || []).map(Number));
+  for (const r of checked || []) {
+    const has = new Set(r.codes || []);
+    const n = Number(r.race_number) || 0;
+    for (const code of Object.keys(part.lists)) {
+      if (has.has(code)) continue;
+      const list = part.lists[code] || [];
+      const gi = list.findIndex((g) => g[0] === r.race_date && g[1] === r.track);
+      if (gi < 0) continue;
+      const g = list[gi];
+      const ri = (g[3] || []).indexOf(n);
+      if (ri < 0) continue;
+      g[3].splice(ri, 1);
+      changed = true;
+      const c = part.counts?.[code];
+      if (c) {
+        c.races = Math.max(0, (c.races || 0) - 1);
+        if (g[2]) c.local = Math.max(0, (c.local || 0) - 1);
+        else c.jra = Math.max(0, (c.jra || 0) - 1);
+      }
+      if (!g[3].length) {
+        list.splice(gi, 1);
+        if (c) c.kaisai = Math.max(0, (c.kaisai || 1) - 1);
+      }
+      if (!list.length && (!c || c.races === 0)) {
+        delete part.lists[code];
+        if (part.counts) delete part.counts[code];
+      }
+    }
+    if (flagged.has(Number(r.id)) && ![...has].some((code) => code !== "missing_odds")) {
+      flagged.delete(Number(r.id));
+      changed = true;
+    }
+  }
+  if (changed) {
+    part.race_ids = [...flagged].sort((a, b) => a - b);
+    part.pruned_at = new Date().toISOString();
+  }
+  return changed;
+}
+
 // races: Map(id → { id, race_date, track, race_number, course_type, distance, track_condition, weather, finish_order, payouts })
 // results: [{ race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, body_weight_change, win_odds }]
 // today: "YYYY-MM-DD"(日本時間。これより前のレースだけを見る)

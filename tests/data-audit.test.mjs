@@ -125,3 +125,30 @@ test("データ点検: 不足のあるレースの id の一覧(race_ids。「�
   assert.equal(a.counts.missing_odds.races, 1);
   assert.deepEqual(a.race_ids, [2, 3]);
 });
+
+test("pruneRaceAudit: 不足が無くなったレースを一覧・件数・race_ids から外す(足しはしない)", async () => {
+  const { pruneRaceAudit } = await import("../functions/api/_lib/data-audit.js");
+  const part = {
+    counts: { missing_corner: { races: 2, jra: 2, local: 0, kaisai: 1 }, missing_odds: { races: 1, jra: 1, local: 0, kaisai: 1 }, missing_time: { races: 1, jra: 0, local: 1, kaisai: 1 } },
+    lists: {
+      missing_corner: [["2025-05-24", "新潟", 0, [9, 10]]],
+      missing_odds: [["2025-05-24", "新潟", 0, [9]]],
+      missing_time: [["2025-06-01", "大井", 1, [3]]],
+    },
+    race_ids: [100, 101, 200],
+  };
+  // 新潟9R(id 100): 通過順は直った、単勝オッズは空のまま
+  assert.equal(pruneRaceAudit(part, [{ id: 100, race_date: "2025-05-24", track: "新潟", race_number: 9, codes: ["missing_odds"] }]), true);
+  assert.deepEqual(part.lists.missing_corner, [["2025-05-24", "新潟", 0, [10]]]);
+  assert.deepEqual(part.counts.missing_corner, { races: 1, jra: 1, local: 0, kaisai: 1 });
+  assert.deepEqual(part.lists.missing_odds, [["2025-05-24", "新潟", 0, [9]]]); // 残っている不足は外さない
+  assert.deepEqual(part.race_ids, [101, 200]); // 単勝オッズだけなら race_ids からは外す
+  // 大井3R(id 200): 全部直った → 開催ごと・項目ごと消える
+  assert.equal(pruneRaceAudit(part, [{ id: 200, race_date: "2025-06-01", track: "大井", race_number: 3, codes: [] }]), true);
+  assert.equal(part.lists.missing_time, undefined);
+  assert.equal(part.counts.missing_time, undefined);
+  assert.deepEqual(part.race_ids, [101]);
+  // 一覧に無いレース・まだ不足があるレースは何も変えない
+  assert.equal(pruneRaceAudit(part, [{ id: 101, race_date: "2025-05-24", track: "新潟", race_number: 10, codes: ["missing_corner"] }]), false);
+  assert.equal(pruneRaceAudit(part, [{ id: 999, race_date: "2020-01-01", track: "東京", race_number: 1, codes: [] }]), false);
+});

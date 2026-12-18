@@ -259,6 +259,7 @@ document.getElementById("nk-batch-submit-btn")?.addEventListener("click", async 
   msg.textContent = `新規 ${count("created")}件・更新 ${count("updated")}件${count("unchanged") ? `・変更なし ${count("unchanged")}件` : ""}${failed.length ? `・失敗 ${failed.length}件(${failed.map((r) => r.key || "").join(" / ")})` : ""}で登録しました。`;
   await loadRaces();
   showRaceDate(nkBatch.records[0].race_date);
+  if (!isEntries) nkPruneDataAudit(results.filter((r) => ["created", "updated", "unchanged"].includes(r.status)).map((r) => r.id));
   // 計算待ちに積まれた総合推奨馬の比率は、夜間(GitHub Actions)に総当たりで計算する(2026-10-18。以前はここで裏で計算していたが、
   // 総当たりは重く管理者の画面が重くなるためやめた。docs/design/screens.md「比率の選び方の見直し」)
 });
@@ -476,6 +477,7 @@ document.getElementById("nk-result-submit-btn")?.addEventListener("click", async
   msg.textContent = st === "created" ? "新しいレースとして登録しました。" : "結果を反映しました。";
   await loadRaces();
   showRaceDate(nkResultRecord.race_date);
+  nkPruneDataAudit((data.results || []).map((r) => r.id));
 });
 
 // ---------- 地方の一括取り込み(2026-11-30) ----------
@@ -932,6 +934,19 @@ function nkNarEntriesRecord(x) {
   };
 }
 
+// 結果を取り込んだレースをその場で点検し、管理画面のデータ点検の一覧から直ったものを外す(2026-12-18。POST /api/admin/data-audit/races。
+// 結果は使わない・失敗しても何もしない)。保存済みの1行を書き換えるので、120件ずつ順に送る(並べて送ると互いに上書きする)
+async function nkPruneDataAudit(ids) {
+  const list = [...new Set((ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  for (let i = 0; i < list.length; i += 120) {
+    try {
+      await authedFetch("/api/admin/data-audit/races", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ race_ids: list.slice(i, i + 120) }),
+      });
+    } catch { /* 次の点検で直る */ }
+  }
+}
+
 async function nkNarPost(url, body) {
   try {
     const res = await authedFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -957,6 +972,7 @@ async function nkNarRegister() {
 
   const counts = { created: 0, updated: 0, unchanged: 0 };
   const failed = [];
+  const importedIds = new Set(); // 結果を登録したレース(データ点検の一覧から直ったものを外す。2026-12-18)
   for (const group of nkNarGroups(ok)) {
     const label = `${group[0].meta.race_date} ${group[0].meta.track}`;
     const { data, error } = isResult
@@ -964,6 +980,7 @@ async function nkNarRegister() {
       : await nkNarPost("/api/races/entries-import", { races: group.map(nkNarEntriesRecord) });
     if (error) { failed.push(`${label}: ${error}`); continue; }
     for (const r of data.results || []) {
+      if (isResult && r.id != null && r.status in counts) importedIds.add(Number(r.id));
       if (r.status in counts) counts[r.status]++;
       else if (r.status !== "skipped") failed.push(r.key || label);
     }
@@ -993,4 +1010,5 @@ async function nkNarRegister() {
     (failed.length ? `失敗 ${failed.length}件(${failed.join(" / ")})` : "");
   await loadRaces();
   showRaceDate(ok[0].meta.race_date);
+  nkPruneDataAudit([...importedIds]);
 }
