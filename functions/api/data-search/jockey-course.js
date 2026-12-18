@@ -10,6 +10,8 @@ import {
   emptyRideCounts,
   addRide,
   finalizeRideCounts,
+  popRatesOf,
+  expectedRatesOf,
 } from "../_shared.js";
 
 // 予想登録画面「展開・時計」タブの「騎手の同コース成績」(2026-10-12追加)。
@@ -25,7 +27,8 @@ import {
 //
 // レスポンス: { condition: { track, course_type, distance } | null,
 //   jockeys: [{ horse_number, waku_number, horse_name, jockey, stats: { rides, first, second, third, other,
-//              winRate, quinellaRate, showRate } | null }] }(出走馬の並び。騎手が空欄の馬は stats: null) }
+//              winRate, quinellaRate, showRate, popRides, expWinRate, expShowRate, winDiff, showDiff } | null }] }(出走馬の並び。騎手が空欄の馬は stats: null) }
+//   expWinRate・expShowRate: 人気から見込む単勝率・複勝率、winDiff・showDiff: 実際との差(人気の分かる騎乗 popRides だけで出す。2026-12-18。_lib/jockey-stats.js)
 // (2026-10-12 に足した horse_numbers〈馬番別成績〉は、有利な馬番を race-factors で出すようになり使われなくなったため
 //  2026-10-14 に外した)
 
@@ -59,6 +62,7 @@ export async function onRequestGet(context) {
   if (entries.length) {
     const lineups = await getRaceLineups(db);
     const keyCache = new Map(); // 生の騎手名 -> キー(同じ名前の変換は1回だけ)
+    const rates = popRatesOf(lineups); // 人気から見込む率(2026-12-18。騎手検索タブと同じ)
     for (const r of lineups) {
       // .lineup は読んだときに展開されるので、コースで絞ってから読む(2026-10-14 CPU時間対策)
       if (
@@ -69,7 +73,7 @@ export async function onRequestGet(context) {
         !(String(r.race_date) < String(target.race_date)) ||
         !r.lineup
       ) continue;
-      for (const [, jockey, pos] of r.lineup) {
+      for (const [, jockey, pos, , , , , pop] of r.lineup) {
         if (!jockey) continue;
         let k = keyCache.get(jockey);
         if (k === undefined) {
@@ -77,7 +81,7 @@ export async function onRequestGet(context) {
           keyCache.set(jockey, k);
         }
         const c = k && counts.get(k);
-        if (c) addRide(c, pos);
+        if (c) addRide(c, pos, expectedRatesOf(rates, r.track, pop));
       }
     }
   }

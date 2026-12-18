@@ -35,7 +35,7 @@ export async function onRequestGet(context) {
   const byYear = new Map(); // year -> counts
   const byCourse = new Map(); // "track|course_type|distance" -> { track, course_type, distance, counts }
 
-  await forEachJockeyRide(env.DB, ({ key, display, race, pos, style }) => {
+  await forEachJockeyRide(env.DB, ({ key, display, race, pos, style, ex }) => {
     if (key !== targetKey) return;
     if (!displayName) displayName = display;
     const date = race.race_date || "";
@@ -44,13 +44,13 @@ export async function onRequestGet(context) {
       if (!to || date > to) to = date;
     }
 
-    addRide(total, pos);
-    addRide(byStyle[byStyle[style] ? style : 0], pos);
+    addRide(total, pos, ex);
+    addRide(byStyle[byStyle[style] ? style : 0], pos, ex);
 
     const year = Number(date.slice(0, 4));
     if (Number.isInteger(year) && year > 0) {
       if (!byYear.has(year)) byYear.set(year, emptyRideCounts());
-      addRide(byYear.get(year), pos);
+      addRide(byYear.get(year), pos, ex);
     }
 
     const track = race.track || null;
@@ -62,7 +62,7 @@ export async function onRequestGet(context) {
       c = { track, course_type: courseType, distance, counts: emptyRideCounts() };
       byCourse.set(courseKey, c);
     }
-    addRide(c.counts, pos);
+    addRide(c.counts, pos, ex);
   });
 
   if (!total.rides) return jsonError("該当する騎手の騎乗データがありません", 404);

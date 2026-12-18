@@ -3316,6 +3316,9 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 /* データ検索「騎手検索」タブ(2026-10-03)。年度・コース名の列は左寄せ・折り返さない */
 .js-stats-table td, .js-stats-table th { white-space: nowrap; text-align: right; }
 .js-stats-table .js-label-cell { text-align: left; }
+/* 人気から見込む率と差(2026-12-18。騎手検索タブ・予想登録画面の騎手の同コース成績) */
+.js-exp-cell, .pace-exp-cell { line-height: 1.25; white-space: nowrap; }
+.js-exp-cell span, .pace-exp-cell span { font-size: 11px; }
 /* 騎手の候補の見出し(中央 / 地方・大井 …。2026-10-29)。見出しごとに行を改める */
 .js-group-head { flex-basis: 100%; font-size: 13px; font-weight: 700; color: var(--ink-soft); margin-top: 6px; }
 .js-group-head:first-child { margin-top: 0; }

@@ -1110,7 +1110,15 @@ function paceStyleSectionHtml(entries) {
 // ③ 騎手の同コース成績(2026-10-12追加): GET /api/data-search/jockey-course。展開・時計タブを開いたときに
 //    レースごとに1回だけ取得する。最初は馬番順、見出しの「騎乗」「単勝率」「複勝率」で並べ替え(レースを切り替えても保つ)。
 let jockeyCourse = null; // { raceId, status: "loading"|"done"|"error"|"paused", data }
-let paceJockeySort = "number"; // "number" | "rides" | "win" | "show"
+let paceJockeySort = "number"; // "number" | "rides" | "win" | "show" | "windiff" | "showdiff"(差の順。2026-12-18)
+
+// 人気から見込む率と実際との差のセル(2026-12-18。騎手の同コース成績)。上に見込み、下に差(ポイント。プラスは緑・マイナスは赤)
+function paceExpCellHtml(exp, diff) {
+  if (exp === null || exp === undefined || diff === null || diff === undefined) return "—";
+  const d = diff * 100;
+  const cls = d > 0.05 ? "profit-plus" : d < -0.05 ? "profit-minus" : "";
+  return `${pacePct(exp)}<br><span class="${cls}">${d > 0 ? "+" : ""}${d.toFixed(1)}</span>`;
+}
 
 function ensureJockeyCourse() {
   if (!selectedRace || !isPaceView()) return;
@@ -1147,7 +1155,7 @@ function paceJockeySectionHtml() {
 
   const list = [...(st.data.jockeys || [])];
   const num = (x) => (x.horse_number === null || x.horse_number === undefined ? 999 : Number(x.horse_number));
-  const val = { rides: (s) => s.rides, win: (s) => s.winRate, show: (s) => s.showRate }[paceJockeySort];
+  const val = { rides: (s) => s.rides, win: (s) => s.winRate, show: (s) => s.showRate, windiff: (s) => s.winDiff ?? -Infinity, showdiff: (s) => s.showDiff ?? -Infinity }[paceJockeySort];
   list.sort((a, b) => {
     if (val) {
       // 騎手が空欄の馬は最後。同じ値なら騎乗の多い順→馬番順
@@ -1161,7 +1169,7 @@ function paceJockeySectionHtml() {
   const rows = list.map(x => {
     const s = x.stats;
     const horse = paceHorseLabelHtml({ horse_number: x.horse_number, waku_number: x.waku_number, horse_name: x.horse_name });
-    if (!s) return `<tr><td class="pace-time-horse">${horse}</td><td>—</td><td colspan="4" class="pace-none">騎手未定</td></tr>`;
+    if (!s) return `<tr><td class="pace-time-horse">${horse}</td><td>—</td><td colspan="6" class="pace-none">騎手未定</td></tr>`;
     return `
       <tr>
         <td class="pace-time-horse">${horse}</td>
@@ -1169,13 +1177,15 @@ function paceJockeySectionHtml() {
         <td>${s.rides}</td>
         <td>${s.first}-${s.second}-${s.third}-${s.other}</td>
         <td>${s.rides ? pacePct(s.winRate) : "—"}</td>
+        <td class="pace-exp-cell">${paceExpCellHtml(s.expWinRate, s.winDiff)}</td>
         <td>${s.rides ? pacePct(s.showRate) : "—"}</td>
+        <td class="pace-exp-cell">${paceExpCellHtml(s.expShowRate, s.showDiff)}</td>
       </tr>`;
   }).join("");
   return `${heading}
     <div class="table-wrap">
       <table class="horse-history-table pace-time-table pace-jockey-table">
-        <thead><tr>${sortTh("number", "馬")}<th>騎手</th>${sortTh("rides", "騎乗")}<th>着度数</th>${sortTh("win", "単勝率")}${sortTh("show", "複勝率")}</tr></thead>
+        <thead><tr>${sortTh("number", "馬")}<th>騎手</th>${sortTh("rides", "騎乗")}<th>着度数</th>${sortTh("win", "単勝率")}${sortTh("windiff", "見込み/差")}${sortTh("show", "複勝率")}${sortTh("showdiff", "見込み/差")}</tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;

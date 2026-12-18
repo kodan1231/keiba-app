@@ -35,20 +35,29 @@ function jsSortCourses(rows) {
 
 // 通算・脚質別・年度別・コース別で共通の表。labelHead が null なら先頭の見出し列を出さない(通算)。
 // 列の並び(2026-10-27変更): 単勝率・連対率・複勝率 → 騎乗数・1着・2着・3着・着外(以前は騎乗数が先で率が後ろ)。
+// 2026-12-18: 単勝率・複勝率の後ろに「見込み/差」(単勝人気から見込む率と、実際との差。ポイント)
 function jsTableHeadHtml(labelHead) {
   return `
     <thead><tr>
       ${labelHead ? `<th class="js-label-cell">${escapeHtml(labelHead)}</th>` : ""}
-      <th>単勝率</th><th>連対率</th><th>複勝率</th>
+      <th>単勝率</th><th title="単勝人気から見込む単勝率と、実際との差(ポイント)">見込み/差</th><th>連対率</th><th>複勝率</th><th title="単勝人気から見込む複勝率と、実際との差(ポイント)">見込み/差</th>
       <th>騎乗数</th><th>1着</th><th>2着</th><th>3着</th><th>着外</th>
     </tr></thead>`;
+}
+
+// 見込みと差のセル(上に見込み、下に差。プラスは緑・マイナスは赤)
+function jsExpCellHtml(exp, diff) {
+  if (exp === null || exp === undefined || diff === null || diff === undefined) return "—";
+  const d = diff * 100;
+  const cls = d > 0.05 ? "profit-plus" : d < -0.05 ? "profit-minus" : "";
+  return `${jsPct(exp)}<br><span class="${cls}">${d > 0 ? "+" : ""}${d.toFixed(1)}</span>`;
 }
 
 function jsRowHtml(r, label, attrs = "") {
   return `
       <tr${attrs}>
         ${label !== null ? `<td class="js-label-cell">${escapeHtml(label)}</td>` : ""}
-        <td>${jsPct(r.winRate)}</td><td>${jsPct(r.quinellaRate)}</td><td>${jsPct(r.showRate)}</td>
+        <td>${jsPct(r.winRate)}</td><td class="js-exp-cell">${jsExpCellHtml(r.expWinRate, r.winDiff)}</td><td>${jsPct(r.quinellaRate)}</td><td>${jsPct(r.showRate)}</td><td class="js-exp-cell">${jsExpCellHtml(r.expShowRate, r.showDiff)}</td>
         <td>${r.rides}</td><td>${r.first}</td><td>${r.second}</td><td>${r.third}</td><td>${r.other}</td>
       </tr>`;
 }
@@ -70,7 +79,7 @@ function jsCourseTableHtml(rows) {
   const body = groups
     .map((g, i) => {
       const head = `
-      <tr class="js-track-row"><td colspan="9" class="js-label-cell">
+      <tr class="js-track-row"><td colspan="11" class="js-label-cell">
         <button type="button" class="js-track-toggle" data-group="${i}" aria-expanded="false">${escapeHtml(g.track)}</button>
       </td></tr>`;
       const course = (r) => (r.course_type || r.distance ? formatCourseText(r.course_type, r.distance) || "コース不明" : "コース不明");
