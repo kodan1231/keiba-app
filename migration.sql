@@ -594,3 +594,9 @@ INSERT INTO schema_migrations (name) VALUES ('race_results_rating');
 -- 1着の本賞金(万円。2026-12-15。netkeiba の取り込みで入る。競馬場をまたいだ格の強さの目安。docs/design/race-class.md。列を足すだけで既存の行は書き換えない)
 ALTER TABLE races ADD COLUMN prize_1st REAL;
 INSERT INTO schema_migrations (name) VALUES ('races_prize_1st');
+
+-- @STEP: race_results_winner_index
+-- 1着の行だけの部分インデックス(2026-12-19)。勝ちタイムのキャッシュを全件で作り直すとき、全着順を全部読まず1着の行だけを読む。
+-- 作るときに1回だけ全着順を読み(約26万行)、1着の行の数(約2万行)を書く
+CREATE INDEX IF NOT EXISTS idx_race_results_winner ON race_results(race_id, time_text) WHERE finish_position = 1 AND status = 'finished';
+INSERT INTO schema_migrations (name) VALUES ('race_results_winner_index');

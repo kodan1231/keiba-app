@@ -129,6 +129,9 @@ CREATE TABLE IF NOT EXISTS race_results (
 -- idx_race_results_race_id は 2026-10-16 に削除(@STEP: drop_redundant_indexes。一意制約・他のインデックスと重複、または使う問い合わせが無い。D1 はインデックス1つにつき書き込みが1行増える)
 -- idx_race_results_horse_name は 2026-10-16 に削除(@STEP: drop_redundant_indexes。一意制約・他のインデックスと重複、または使う問い合わせが無い。D1 はインデックス1つにつき書き込みが1行増える)
 CREATE INDEX IF NOT EXISTS idx_race_results_horse_key ON race_results(horse_key);
+-- 1着の行だけの部分インデックス(2026-12-19。@STEP: race_results_winner_index)。勝ちタイムのキャッシュ(_lib/race-time-cache.js)を
+-- 全件で作り直すときに全着順(約26万行)を全部読まず、1着の行(約2万行)だけを読む。12/17 は全件の作り直しが8回で約206万行だった
+CREATE INDEX IF NOT EXISTS idx_race_results_winner ON race_results(race_id, time_text) WHERE finish_position = 1 AND status = 'finished';
 
 -- ============================================================
 -- 3. 通常購入

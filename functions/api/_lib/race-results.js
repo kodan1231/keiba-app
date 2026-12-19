@@ -42,6 +42,18 @@ const UPSERT_ONLY_IF_CHANGED = `WHERE ${[
   "race_results.finish_position IS NOT excluded.finish_position",
 ].join(" OR ")}`;
 
+// 既にある行(existing: race_results の行)が、この値(values)の UPSERT で書き換わるか(2026-12-19)。UPSERT_SET・UPSERT_ONLY_IF_CHANGED と同じ規則:
+// 残す列は「取り込んだ値が null なら今の値」、状態・着順はいつも取り込んだ値。型まで同じときだけ「同じ」とみなす
+// (数と文字列のように型が違えば「変わる」とみなして文を送り、SQL の側で比べ直す。送り過ぎても書き換わりはしない)
+export function rowWouldChange(existing, values) {
+  const same = (a, b) => a === b || ((a === null || a === undefined) && (b === null || b === undefined));
+  for (const c of UPSERT_KEEP_COLUMNS) {
+    const v = values[c] === null || values[c] === undefined ? existing[c] : values[c];
+    if (!same(existing[c], v)) return true;
+  }
+  return !same(existing.status, values.status) || !same(existing.finish_position, values.finish_position);
+}
+
 // 確定単勝オッズ(2026-12-07)。1.0〜9999.9 の数だけ。それ以外は null(今の値を残す)
 function ratingOf(v) {
   if (v === null || v === undefined || v === "") return null;
@@ -143,12 +155,14 @@ export async function upsertRaceResultsBulk(db, raceRecordsList) {
 
   const raceIds = targets.map((x) => x.raceId);
   const placeholders = raceIds.map(() => "?").join(",");
+  // 比べる列も一緒に読む(読む行は同じ。2026-12-19)。値が1つも変わらない行は文を送らない:
+  // 送ると何も書き換えなくても1文あたり約11行の読み取り(一意制約・インデックス)になり、過去の取り込み直しの多い日はこれだけで1日20万行を超えていた
   const { results } = await db
-    .prepare(`SELECT race_id, horse_number, incident_note, waku_number FROM race_results WHERE race_id IN (${placeholders})`)
+    .prepare(`SELECT race_id, horse_number, status, finish_position, ${UPSERT_KEEP_COLUMNS.join(", ")} FROM race_results WHERE race_id IN (${placeholders})`)
     .bind(...raceIds)
     .all();
   const existingMap = new Map(
-    (results || []).map((r) => [`${r.race_id}_${r.horse_number}`, { incident_note: r.incident_note || "", waku_number: r.waku_number ?? null }])
+    (results || []).map((r) => [`${r.race_id}_${r.horse_number}`, { ...r, incident_note: r.incident_note || "", waku_number: r.waku_number ?? null, raw: r }])
   );
 
   const statements = [];
@@ -168,6 +182,27 @@ export async function upsertRaceResultsBulk(db, raceRecordsList) {
 
       const wakuToSave = (r.waku_number !== null && r.waku_number !== undefined) ? r.waku_number : (existing ? existing.waku_number : null);
 
+      const values = {
+        waku_number: wakuToSave,
+        horse_name: r.horse_name || null,
+        sex_age: r.sex_age || null,
+        weight_carried: r.weight_carried ?? null,
+        jockey: r.jockey || null,
+        status: r.status || "finished",
+        finish_position: r.finish_position ?? null,
+        time_text: r.time_text || null,
+        margin: r.margin || null,
+        corner_positions: r.corner_positions || null,
+        final_furlong_time: r.final_furlong_time ?? null,
+        body_weight: r.body_weight ?? null,
+        body_weight_change: r.body_weight_change || null,
+        win_popularity: r.win_popularity ?? null,
+        win_odds: winOddsOf(r.win_odds),
+        rating: ratingOf(r.rating),
+        incident_note: incidentToSave,
+        horse_key: r.horse_name ? horseAliasKeyOf(r.horse_name) : null,
+      };
+      if (existing && !rowWouldChange(existing.raw, values)) continue;
       statements.push(
         db
           .prepare(
@@ -181,28 +216,11 @@ export async function upsertRaceResultsBulk(db, raceRecordsList) {
              ${UPSERT_ONLY_IF_CHANGED}`
           )
           .bind(
-            raceId,
-            horseNumber,
-            wakuToSave,
-            r.horse_name || null,
-            r.sex_age || null,
-            r.weight_carried ?? null,
-            r.jockey || null,
-            r.status || "finished",
-            r.finish_position ?? null,
-            r.time_text || null,
-            r.margin || null,
-            r.corner_positions || null,
-            r.final_furlong_time ?? null,
-            r.body_weight ?? null,
-            r.body_weight_change || null,
-            r.win_popularity ?? null,
-            winOddsOf(r.win_odds),
-            ratingOf(r.rating),
-            incidentToSave,
-            (r.horse_name ? horseAliasKeyOf(r.horse_name) : null),
-            now,
-            now
+            raceId, horseNumber,
+            values.waku_number, values.horse_name, values.sex_age, values.weight_carried, values.jockey,
+            values.status, values.finish_position, values.time_text, values.margin, values.corner_positions, values.final_furlong_time,
+            values.body_weight, values.body_weight_change, values.win_popularity, values.win_odds, values.rating, values.incident_note, values.horse_key,
+            now, now
           )
       );
       stmtRaceIds.push(raceId);

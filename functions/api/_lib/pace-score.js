@@ -291,7 +291,9 @@ function resolvePaceWeights(specifics, d, pace, kind = "axis") {
 //   同じ馬の戦績を読み直さない。以前はレース30件の塊・重賞・コースごとに出走馬の全戦績を読み直し、計算方法の版を変えて全部を計算し直した
 //   2026-10-22 は1晩でこの問い合わせだけで約290万行(D1 の1日の上限の6割)を読んでいた。採点は戦績の配列を書き換えない(絞り込んだ写しを使う)
 // pastOf(2026-11-07。重賞の採点のとき): Map(レースID -> その重賞の過去の年のレースID)。帯の要素(馬番帯・性齢・体重帯)の元の成績
-async function scoreRaces(db, races, { missingScore = DEFAULT_MISSING_SCORE, prevOf = null, pastOf = null, runsCache = null } = {}) {
+// resultsByRace(2026-12-19。省略可): Map(レースID -> そのレースの race_results の行)。夜間の Node が 2a で全着順をメモリに読んだ回に渡し、
+//   対象レースの出走馬を D1 に問い合わせない(同じ回は runsCache にも全馬の戦績を先に入れてある)。12/18 はこの2つの問い合わせで約77万行
+async function scoreRaces(db, races, { missingScore = DEFAULT_MISSING_SCORE, prevOf = null, pastOf = null, runsCache = null, resultsByRace = null } = {}) {
   if (!races.length) return [];
   // 騎手名エイリアスは使い回し版(読み取り専用。同じ Map なら race-factors API と下ごしらえ〈createFactorContext〉も共有される)
   // 斤量の補正の秒数(2026-10-15)は設定から(app_settings 1行。2分使い回し)
@@ -300,13 +302,15 @@ async function scoreRaces(db, races, { missingScore = DEFAULT_MISSING_SCORE, pre
   const [lineups, aliasMap, raceTimes, scoreSettings, distanceRatios, courseHistory] = await Promise.all([getRaceLineups(db), loadJockeyAliasMapCached(db), getRaceTimes(db), getPaceScoreSettings(db), getDistanceRatios(db), getCourseHistory(db).catch(() => null)]);
   // 対象レースは呼び出し側で最大 BACKTEST_CHUNK_MAX(6)件または重賞の11件に絞る(100バインド上限に届かない)
   const ids = races.map((r) => Number(r.id));
-  const { results: rrRows } = await db
-    .prepare(
-      `SELECT race_id, horse_key, horse_name, horse_number, jockey, sex_age, weight_carried, status, finish_position
-         FROM race_results WHERE race_id IN (${ids.map(() => "?").join(",")})`
-    )
-    .bind(...ids)
-    .all();
+  const rrRows = resultsByRace
+    ? ids.flatMap((id) => resultsByRace.get(id) || [])
+    : (await db
+      .prepare(
+        `SELECT race_id, horse_key, horse_name, horse_number, jockey, sex_age, weight_carried, status, finish_position
+           FROM race_results WHERE race_id IN (${ids.map(() => "?").join(",")})`
+      )
+      .bind(...ids)
+      .all()).results;
   const runnersByRace = new Map();
   for (const r of rrRows || []) {
     if (r.status !== "finished" && r.status !== "stopped") continue;

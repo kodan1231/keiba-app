@@ -84,8 +84,10 @@ if (D1_TOKEN) {
 // 2026-12-18〜 「今の見込み+次の段で読む見込み(estRows)」が READ_LIMIT_PERCENT(既定 98%)に届くまで進める(ユーザー要望:
 // 80% を超えても進められるところまで進め、翌日への積み残しを減らす。80% を超えた時点で昼の重い機能は自動一時停止で止まっている)。
 // 以前は既定 75% で止めていて、昼に 89% 使った 12/17 の晩は3回とも何もしなかった。積み残しは 9:17 の回(下の cron)で処理する。
+// 2026-12-19〜 95%(ユーザー判断。98% だと 22時〜5時の画面の利用だけで100%を超え、9時まで全画面が止まるおそれがあるため少し残す)。
+// 届いて残した分は 5:17 の回(判定しない時間)で進める。
 // 実績(12/13〜12/17): 定時の1回 5万〜79万行(1〜16%)、比率の計算1件 数千〜1万数千行。
-const READ_LIMIT_PERCENT = Number(process.env.NIGHTLY_READ_LIMIT_PERCENT) || 98;
+const READ_LIMIT_PERCENT = Number(process.env.NIGHTLY_READ_LIMIT_PERCENT) || 95;
 const USAGE_TOKEN = process.env.CF_ANALYTICS_TOKEN || D1_TOKEN;
 const USAGE_REFRESH_MS = 10 * 60 * 1000;
 let usageBase = null; // { at, rowsRead(分析API), localAt(そのときこの実行が読んだ行数) }
@@ -122,10 +124,31 @@ async function withinBudget(what, estRows = 0) {
 
 // 出走馬の全戦績を1回の実行の間使い回す(2026-10-27。D1 の読み取りを減らす。_lib/pace-score.js の scoreRaces の runsCache)
 const runsCache = new Map();
+// 2a で全着順・レースをメモリに読んだ回は、採点の出走馬(レースごと)と全馬の戦績をそこから作り、D1 に問い合わせない(2026-12-19。
+// 12/18 は比率の計算のこの2つの問い合わせで約77万行〈1日の読み取りの約23%〉。2a を読まなかった回は以前どおり D1 から)
+let memResultsByRace = null;
+function useMemoryResults(results, races) {
+  const byRace = new Map();
+  runsCache.clear();
+  for (const x of results) {
+    const rid = Number(x.race_id);
+    if (!byRace.has(rid)) byRace.set(rid, []);
+    byRace.get(rid).push(x);
+    const r = races.get(rid);
+    if (!x.horse_key || !r) continue; // D1 の問い合わせ(races と JOIN・horse_key の IN)と同じ行だけ
+    if (!runsCache.has(x.horse_key)) runsCache.set(x.horse_key, []);
+    runsCache.get(x.horse_key).push({
+      horse_key: x.horse_key, race_id: x.race_id, status: x.status, finish_position: x.finish_position, corner_positions: x.corner_positions,
+      time_text: x.time_text, final_furlong_time: x.final_furlong_time, body_weight: x.body_weight, jockey: x.jockey, weight_carried: x.weight_carried,
+      race_date: r.race_date, race_number: r.race_number, track: r.track, course_type: r.course_type, distance: r.distance, track_condition: r.track_condition,
+    });
+  }
+  memResultsByRace = byRace;
+}
 async function fetchChunk(kind, key, offset) {
   if (d1) {
     const s = await getPaceScoreSettings(d1);
-    const r = await backtestChunk(d1, kind, key, offset, LOCAL_CHUNK, { missingScore: s.missing_score, chunkMax: LOCAL_CHUNK, runsCache });
+    const r = await backtestChunk(d1, kind, key, offset, LOCAL_CHUNK, { missingScore: s.missing_score, chunkMax: LOCAL_CHUNK, runsCache, resultsByRace: memResultsByRace });
     // 重賞が見つからない等は採点するレースが無いのと同じ扱い(計算待ちから外す)
     if (r.error) return { kind, key: String(key), label: key, total: 0, offset, races: [], missing_score: s.missing_score, adjust_default: s.adjust, note: r.error };
     return { ...r, adjust_default: s.adjust };
@@ -347,6 +370,7 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
       // win_popularity(2026-12-07)は予想人気の式の材料、win_odds(同日。@STEP: race_results_win_odds)は予想人気の検証用(読む行は同じ)
       results = await readAll("SELECT id, horse_key, horse_name, race_id, status, finish_position, time_text, corner_positions, final_furlong_time, horse_number, jockey, sex_age, weight_carried, body_weight, body_weight_change, win_popularity, win_odds FROM race_results", 5000);
       marker = results.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
+      useMemoryResults(results, races);
       // 出走回数・勝利回数のトップ10(失敗しても換算の比は続ける)
       try {
         const ranking = computeHorseRanking(results, races, await loadHorseAliasMap(d1));
