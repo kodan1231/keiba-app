@@ -120,7 +120,7 @@
 複数レースをまとめて処理するバルク版(`upsertRaceResultsBulk()`は
 `functions/api/_lib/race-results.js`・`recomputeTicketPayoutsForRaces()`は
 `functions/api/_lib/ticket-payout.js`)を新設し、`results-import.js`から利用している。単一レースのみを扱う既存の
-`upsertRaceResults()`・`recomputeTicketPayoutsForRace()`(単数形)は、他の呼び出し元
+`upsertRaceResults()`(2026-12-19 に呼び出し元が無くなり削除)・`recomputeTicketPayoutsForRace()`(単数形)は、他の呼び出し元
 (`functions/api/races/[id].js`・`entries-import.js`・`functions/api/tickets/bulk.js`)の
 ために変更せずそのまま維持している。この関数(および同様に「1件ごとにDBへ問い合わせる
 ループ」を含む実装)を今後変更・追加する際は、同じ問題を再発させないよう注意すること。

@@ -392,8 +392,8 @@ JRA公式・netkeiba の取り込み(出走馬一覧・結果。ブックマー�
   - `functions/api/_lib/entries-merge.js`: `mergeEntriesByHorseName()`・
     `backfillHorseNamesForRace()`・`linkUnregisteredImportsToRace()`・
     `computeWakuNumberFromHorseNumber()`(非export・内部)
-  - `functions/api/_lib/race-results.js`: `upsertRaceResults()`・
-    `upsertRaceResultsBulk()`(複数レース一括版)
+  - `functions/api/_lib/race-results.js`: `upsertRaceResultsBulk()`(複数レース一括版)・`rowWouldChange()`
+    (1レース版の `upsertRaceResults()` は2026-12-19削除)
   - `functions/api/_lib/jockey-alias.js`: `loadJockeyAliasMap()`・
     `applyJockeyAliasMap()`・`normalizeExistingJockeyNames()`
 

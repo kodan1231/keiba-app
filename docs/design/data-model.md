@@ -307,6 +307,10 @@ Cloudflare Workers のCPU時間上限を超えるようになった(`exceededRes
   重賞検索は140重賞すべてで旧方式と出力が一致(CPU 平均約33ms→約9ms)
 - `races_cache`(全カラム)は `GET /api/races`(`?index` も `?since` も無い全件取得)だけが使う。画面からの全件取得は
   無くなったが、API としては残している
+- **2026-12-19〜 行の末尾に着順の上位3頭(v3)**: 各行の `RACE_INDEX_FIELDS` の後ろ(`RACE_INDEX_TOP3` 番目)に、着順の上位3頭の馬番の配列
+  (着順が無ければ null)を持つ。購入一覧(`GET /api/tickets` の全件)が races を JOIN せずに着順・払戻の印を付けるため。
+  画面へ返す `GET /api/races?index=1` では外す(送る量は変わらない)。版を上げた後の全件の作り直しは約2万行
+  (本番で200レース分が201行。この形の `json_each` は読み取り行数にほとんど数えられない)
 
 ### GET /api/tickets・GET /api/ticket-imports の範囲限定(?since / ?race_id)(2026-09-29〜)
 
@@ -367,6 +371,19 @@ D1無料枠の日次上限に関する注意〈上記〉とは別の障害)。
 - 馬券購入画面の表のレース(出走馬込み)も選んだ日の分だけ(`GET /api/races?since=その日&until=その日`。本番で約36レース・73行)。
   日付を選ぶたびにその日を取り、取った日は覚えておく。カレンダーの「レースのある日」の印は一覧用の軽いキャッシュ(`?index=1`)から作る。
   以前は開くたびに1か月分(約450レース・1回約900行。10/17 は231回で21万行)を読んでいた。
+
+### 購入一覧(GET /api/tickets)の全件は races を JOIN しない(2026-12-19〜。ユーザー承認済み)
+
+- **全件**(`?race_id`・`?since` が無い。購入履歴画面・集計画面): 購入(tickets)だけを読み、レース側の項目は
+  レース一覧の軽いキャッシュ(`races_index_cache`。範囲の版を約100行・同じ実行環境で使い回し)から付ける。
+  以前は馬券1枚ごとに races を JOIN してレースの行も読み(12/18 は1回約2.2万行・10回で約22万行)、払戻の JSON(`race_payouts`)を
+  枚数分送っていた。読み取りは約半分、送る量も払戻の JSON の分だけ減る。
+- **1レース分・期間指定**(`?race_id`・`?since`): 対象が少ないので今までどおり races を JOIN する(キャッシュの範囲の版を読むより少ない)。
+- どちらも同じ形で返す(`tests/tickets-list.test.mjs` で確かめる):
+  `race_course_type` `race_distance` `race_base_name` `race_category` は以前どおり。
+  `race_finish_order` は着順の上位3頭の馬番の配列の JSON 文字列(例 `"[13,12,8]"`。着順が無ければ null。以前は着順の全部)。
+  `race_payouts` はやめ、`race_cancelled`(取りやめ)・`race_settled`(払戻レートが1件以上。`hasSettledPayoutRates` と同じ規則。取りやめも true)。
+  集計画面(`public/stats.js`)は上位3頭と取りやめ・確定の印しか使っていなかった。ETag の形の版 `TICKET_VIEW_SHAPE` は 14。
 
 ### 購入履歴(CSV 取込)の全期間の応答をまとめる(2026-11-18〜。ユーザー要望・仕様確認済み)
 

@@ -70,6 +70,18 @@ async function api(path, init = {}) {
 
 // 採点: Node(D1 を API で読む)か、従来の採点の API
 let d1 = null, backtestChunk = null, getPaceScoreSettings = null;
+// 表の全行を主キー(id)の順に page 行ずつ読む(2026-12-19。以前は点検の回・2a・ランキングに同じ関数が3つあった)。
+// sql は WHERE の無い SELECT。onPage(last, rows) は1回読むごとに呼ぶ(途中経過用。省略可)
+async function readAllById(sql, page = 5000, onPage = null) {
+  const out = [];
+  for (let last = 0; ;) {
+    const { results } = await d1.prepare(`${sql} WHERE id > ? ORDER BY id LIMIT ${page}`).bind(last).all();
+    out.push(...results);
+    if (results.length) last = results[results.length - 1].id;
+    if (onPage) await onPage(last, results);
+    if (results.length < page) return out;
+  }
+}
 if (D1_TOKEN) {
   d1 = createD1Rest({ accountId: ACCOUNT_ID, databaseId: DATABASE_ID, token: D1_TOKEN });
   ({ backtestChunk } = await import("../functions/api/_lib/pace-score.js"));
@@ -221,14 +233,7 @@ if (FORCE_AUDIT) {
   // 主キーの順に読む。読み進めた id と最大の id で進み具合を出す
   const readAll = async (table, cols, page, stage, label) => {
     const max = Number((await d1.prepare(`SELECT MAX(id) AS m FROM ${table}`).first())?.m) || 0;
-    const out = [];
-    for (let last = 0; ;) {
-      const { results } = await d1.prepare(`SELECT ${cols} FROM ${table} WHERE id > ? ORDER BY id LIMIT ${page}`).bind(last).all();
-      out.push(...results);
-      if (results.length) last = results[results.length - 1].id;
-      await progress(stage, label, Math.min(last, max), max);
-      if (results.length < page) return out;
-    }
+    return readAllById(`SELECT ${cols} FROM ${table}`, page, (last) => progress(stage, label, Math.min(last, max), max));
   };
   // 使用量による見送りはしない(2026-12-16 ユーザー要望「その日の使用量を元に勝手に中断するのはやめてほしい」。約22万行で上限の約5%)
   try {
@@ -353,15 +358,7 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     const started = Date.now();
     let races = null, results = null, marker = 0;
     if (doConversion || rankingMissing || historyMissing || pickStatsMissing || auditMissing) {
-      const readAll = async (sql, page) => {
-        const out = [];
-        for (let last = 0; ;) {
-          const { results } = await d1.prepare(`${sql} WHERE id > ? ORDER BY id LIMIT ${page}`).bind(last).all();
-          out.push(...results);
-          if (results.length < page) return out;
-          last = results[results.length - 1].id;
-        }
-      };
+      const readAll = readAllById;
       // race_name・class_flags・payouts(2026-11-10)は推奨馬比較用(読む行は同じ。払戻の JSON で1行が大きいので1回1000行)
       // weather・finish_order(2026-12-12)はデータ点検用(読む行は同じ)
       races = new Map((await readAll("SELECT id, race_date, race_number, track, course_type, distance, track_condition, weather, finish_order, race_name, class_flags, payouts FROM races", 1000)).map((r) => [r.id, r]));
@@ -601,7 +598,21 @@ for (let round = 0; round < 2 && pending.length; round++) {
 // 2026-11-04〜 上の 2a で保存した晩は「やることが無い」で終わる(D1 を読めないときの予備と、古い比率の作業の片付け)
 let distanceFailed = null;
 // SKIP_DISTANCE=true(2026-10-25): 管理画面の「今すぐ計算」から頼まれた手動実行。比率だけをすぐ計算し、距離の換算の比は夜間に任せる
-if (SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true") {
+// 2026-12-19〜 D1 を読める回(2a を計算できる回)は、Cloudflare 側の1歩ずつの計算を新しく始めない(途中のものだけ続ける)。
+// 2a が打ち切り等で計算しなかった晩に、こちらが新しく始めて D1 を少しずつ読んでいた(7日で約100万行)。2a は 5:17 の回・次の晩に計算する。
+// 途中のもの(pace_jobs の distance)が残っていると 2a が「そちらに任せる」で計算しないので、それは最後まで進める
+let distanceSkip = null;
+if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true") {
+  try {
+    const { distanceRatiosState } = await import("../functions/api/_lib/distance-ratios.js");
+    const st2 = await distanceRatiosState(d1);
+    if (!st2.running) distanceSkip = "Cloudflare 側の1歩ずつの計算は始めない(2a が計算する)";
+  } catch (e) {
+    console.error(`距離の換算の比: 状態の確認に失敗(以前どおり進める) ${e.message}`);
+  }
+}
+if (distanceSkip) console.log(`距離の換算の比: ${distanceSkip}`);
+if (SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && !distanceSkip) {
   let steps = 0;
   try {
     for (; steps < DISTANCE_STEPS_MAX; steps++) {
@@ -632,15 +643,7 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング", 300000)))
     if (ageH < 12 && process.env.FORCE_USER_RANKING !== "1") {
       console.log(`ランキング: 計算しない(前回 ${saved.computed_at})`);
     } else {
-      const pageAll = async (sql, page = 5000) => {
-        const out = [];
-        for (let last = 0; ;) {
-          const { results } = await d1.prepare(`${sql} WHERE id > ? ORDER BY id LIMIT ${page}`).bind(last).all();
-          out.push(...results);
-          if (results.length < page) return out;
-          last = results[results.length - 1].id;
-        }
-      };
+      const pageAll = readAllById;
       const users = await pageAll("SELECT id, username FROM users");
       const tickets = await pageAll("SELECT id, user_id, race_id, race_date, track, race_number, bet_type, amount, payout, refunded, selections FROM tickets");
       const groups = new Map((await pageAll("SELECT id, user_id, race_id, race_date, track, race_number FROM imported_ticket_groups")).map((g) => [g.id, g]));

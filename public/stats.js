@@ -187,15 +187,16 @@ function computeHitRate(tickets) {
   for (const raceTickets of byRace.values()) {
     const t0 = raceTickets[0];
     // レースの取りやめ(2026-10-23。全部返還)は的中率の判定対象にしない(不的中のレースとして分母に入れない)
-    if (parsePayoutsJson(t0?.race_payouts)?.race_cancelled === true) continue;
+    if (t0?.race_cancelled === true) continue;
     const hasTicketPayout = raceTickets.some((t) => t.payout !== null && t.payout !== undefined);
-    // race_payoutsはJOIN元(races.payouts)のJSON文字列そのままなので、判定前にパースする。
+    // race_settled(2026-12-19〜。以前は races.payouts の JSON〈race_payouts〉をここでパースしていた)は、サーバーが
+    // hasSettledPayoutRates()(public/utils.js)と同じ規則で付ける印。
     // 2026-08-23修正: payouts.refunds(取消・除外・中止馬の馬番/枠番の記録であり、
     // 実際の払戻レートではない)のみが入っている場合に、着順未確定でも「結果確定済」と
     // 誤って的中率の判定対象(分母)に含めてしまう不具合があった。実際の払戻レートが
     // 1件以上あるかどうかで判定する共通関数 hasSettledPayoutRates()(public/utils.js)を
     // 使うよう修正した。
-    const raceResultKnown = hasRaceResult(t0?.race_finish_order) || hasSettledPayoutRates(parsePayoutsJson(t0?.race_payouts));
+    const raceResultKnown = hasRaceResult(t0?.race_finish_order) || t0?.race_settled === true;
     const judged = hasTicketPayout || raceResultKnown;
     if (!judged) continue;
     judgedRaces++;
@@ -217,16 +218,6 @@ function hasRaceResult(value) {
   return true;
 }
 
-// race_payouts(races.payoutsのJSON文字列)を安全にパースする。
-// 不正な値・空値の場合はnullを返し、呼び出し側のhasSettledPayoutRates()がfalseを返す。
-function parsePayoutsJson(value) {
-  if (!value) return null;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
 
 function groupBy(items, keyFn) {
   const map = new Map();
@@ -692,7 +683,7 @@ function computeJockeyTop3(jockey, tickets) {
   let count = 0;
   for (const raceTickets of byRace.values()) {
     const t0 = raceTickets[0];
-    if (raceTickets.some((t) => parsePayoutsJson(t.race_payouts)?.race_cancelled === true)) continue;
+    if (raceTickets.some((t) => t.race_cancelled === true)) continue;
     const text = raceTickets.find((t) => hasRaceResult(t.race_finish_order))?.race_finish_order
       ?? (t0?.race_id != null ? finishOrderByRaceId.get(t0.race_id) : null);
     let order = null;

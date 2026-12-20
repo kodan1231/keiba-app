@@ -65,8 +65,8 @@ CREATE TABLE horse_aliases (
 以降は `applyHorseAliasMap(map, name)` でメモリ参照のみで正規化する(N+1 回避。
 `jockey_aliases` と同じパターン)。マッチしない表記は変更しない(誤爆防止)。
 
-`race_results` への書き込み(`_lib/race-results.js` の `upsertRaceResults` /
-`upsertRaceResultsBulk`)は、渡された(=呼び出し元で既にエイリアス正規化済みの)
+`race_results` への書き込み(`_lib/race-results.js` の
+`upsertRaceResultsBulk`。1レース版の `upsertRaceResults` は2026-12-19削除)は、渡された(=呼び出し元で既にエイリアス正規化済みの)
 `horse_name` から `horse_key = horseAliasKeyOf(horse_name)` を計算して同じ行に保存する。
 
 **(1') 読み取り時の正規化**

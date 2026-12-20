@@ -33,7 +33,8 @@ export async function onRequestGet(context) {
     const memoKey = `${snap.sig}|${guestView ? `${win.from}~${win.to}` : "all"}`;
     let built = indexBodyMemo.get(memoKey);
     if (!built) {
-      let rows = snap.rows;
+      // 末尾の画面へ返さない列(RACE_INDEX_TOP3 以降。2026-12-19)は外す
+      let rows = snap.rows.map((r) => (r.length > RACE_INDEX_FIELDS.length ? r.slice(0, RACE_INDEX_FIELDS.length) : r));
       if (guestView) {
         const di = RACE_INDEX_FIELDS.indexOf("race_date"), ti = RACE_INDEX_FIELDS.indexOf("track");
         rows = rows.filter((r) => isGuestRace({ race_date: r[di], track: r[ti] }, win));

@@ -29,8 +29,8 @@ import {
 // 方式へ書き直した。race_results UPSERT(upsertRaceResultsBulk)・tickets.payout再計算
 // (recomputeTicketPayoutsForRaces)はいずれも複数レースをまとめて処理するバルク版を
 // functions/api/_shared.js に新設し、そちらを使う(単一レース向けの
-// upsertRaceResults()・recomputeTicketPayoutsForRace() は他の呼び出し元
-// ([id].js・entries-import.js・tickets/bulk.js)のためにそのまま維持している)。
+// recomputeTicketPayoutsForRace() は他の呼び出し元のためにそのまま維持している。
+// upsertRaceResults() は呼び出し元が無くなったため 2026-12-19 に削除)。
 // 業務ロジック(fill-empty/overwrite/skip-existingの各モード・entries共通マージ・
 // 騎手名エイリアス正規化・incident_noteの保護ルール等)自体は変更していない。
 
