@@ -172,7 +172,8 @@ export function computePickStats({ races, results, records = new Map(), horseInf
       }));
     }
     // totals(2026-12-01): 自信度の式の材料(合計の1〜3位。_lib/race-confidence.js)
-    return { numbers: RECOMMEND_MARKS.map((mark) => picked.find((p) => p.mark === mark)?.x.horse_number ?? null), totals: confidenceTotals(horses), popularity };
+    // pickIdx(2026-12-22): 印の付いた馬の出走馬の並びでの位置。過去のレースの目印「硬」「荒」をまとめて書くとき(夜間の計算)に仮想着順と比べる
+    return { numbers: RECOMMEND_MARKS.map((mark) => picked.find((p) => p.mark === mark)?.x.horse_number ?? null), totals: confidenceTotals(horses), popularity, pickIdx: picked.map((p) => horses.indexOf(p.x)).filter((i) => i >= 0) };
   };
   // 自信度の式を作る材料(2026-12-01): 今の印で採点した全レース(記録した印のレースも、今の採点で数える。目印は今の採点で付けるため)
   const confidenceRows = [];
@@ -207,7 +208,7 @@ export function computePickStats({ races, results, records = new Map(), horseInf
     }
     if (cur?.popularity) {
       const winner = cur.popularity.findIndex((h) => h.fin === 1);
-      popularityRows.push({ id: Number(race.id), date: String(race.race_date), track: String(race.track || "").trim(), no: race.race_number, race_name: race.race_name || "", local: isLocalRace(race), n: runnersAll.length, tan: winner >= 0 ? rateOf(pay, "tan", runnersAll[winner].horse_number) : 0, horses: cur.popularity });
+      popularityRows.push({ id: Number(race.id), date: String(race.race_date), track: String(race.track || "").trim(), no: race.race_number, race_name: race.race_name || "", local: isLocalRace(race), n: runnersAll.length, tan: winner >= 0 ? rateOf(pay, "tan", runnersAll[winner].horse_number) : 0, horses: cur.popularity, pick_idx: cur.pickIdx });
     }
     const numbers = recPicks || cur?.numbers || null;
     if (!numbers) continue;

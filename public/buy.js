@@ -43,18 +43,20 @@ const KEY_RACE_TITLES = { "": "勝負レース(なし)", "★": "勝負レース
 // レース一覧の目印「複」「ワ」(2026-11-01。docs/design/screens.md「レース一覧の目印(複・ワ)」)。全ユーザー共通の計算結果。
 // 日付を選んだら保存済みの分(GET /api/data-search/race-signals)を出し、計算し直しが要るレース(pending)を
 // 表示中の競馬場の上から2件ずつ GET /api/data-search/race-signal で計算して、その行の目印だけ書き換える
-const raceSignals = new Map(); // レースID -> "高" | "低"(古い保存の "複" "ワ" は出さない)
+const raceSignals = new Map(); // レースID -> "硬" | "荒"(古い保存の "複" "ワ" "高" "低" は出さない)
 const signalLoadedDates = new Set();
 let signalPending = []; // 計算待ちのレースID
 let signalWorkers = 0;
 const SIGNAL_WORKERS_MAX = 2;
 // 2026-12-01〜 「複」「ワ」をやめ、自信度「高」「低」(◎の複勝の見込みの上位・下位20%。_lib/race-confidence.js)。
 // 過去のレースに残っている「複」「ワ」の保存は出さない
+// 2026-12-22〜 自信度「高」「低」をやめ、推奨馬の印 ◎〇▲☆ と仮想着順の1〜4位の重なりで「硬」(4頭)・「荒」(0〜1頭)。
+// 自分で付ける「堅」「荒」(KEY_RACE_CYCLE)とは、色の付いた小さな札の形で見分ける。古い「高」「低」の保存は出さない
 const SIGNAL_TITLES = {
-  高: "自信度 高: ◎が3着内に入る見込みが高いレース(直近1年の上位20%)",
-  低: "自信度 低: ◎が3着内に入る見込みが低いレース(直近1年の下位20%)",
+  硬: "硬: 推奨馬の印 ◎〇▲☆ の4頭がすべて仮想着順の1〜4位にも入っている、堅く収まりやすいレース",
+  荒: "荒: 推奨馬の印 ◎〇▲☆ のうち仮想着順の1〜4位にも入っているのが1頭以下の、荒れやすいレース",
 };
-const SIGNAL_CLASSES = { 高: "high", 低: "low" };
+const SIGNAL_CLASSES = { 硬: "hard", 荒: "rough" };
 
 function normalizeHorseNameForMemoCheck(v) {
   return String(v ?? "").replace(/[\u3000\s]+/g, " ").trim();

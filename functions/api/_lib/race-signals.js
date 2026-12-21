@@ -210,7 +210,22 @@ export const SIGNAL_MIN_RUNNERS = 5;
 // 3(2026-11-10): 推奨馬の印(列 marks)も保存するようにしたので、保存済みの行に印を入れるため計算し直す
 // 4(2026-11-23): ▲の選び方を「残りの補正タイムの点+軸指数の1位」に変えたので、保存済みの印を計算し直す
 // 5(2026-12-01): 目印を「複」「ワ」から自信度「高」「低」に変えたので計算し直す
-const SIGNAL_RULE_VERSION = 5;
+// 6(2026-12-22): 目印を自信度「高」「低」から、推奨馬の印と仮想着順の重なりの「硬」「荒」に変えたので計算し直す
+const SIGNAL_RULE_VERSION = 6;
+
+// レース一覧の目印「硬」「荒」(2026-12-22。ユーザー要望・仕様確認済み。docs/design/screens.md「レース一覧の目印(硬・荒)」)。
+// 推奨馬の印 ◎〇▲☆ の4頭のうち、仮想着順(_lib/popularity.js の predictFinish)の1〜4位にも入る頭数(重なり)で、
+// 4頭なら「硬」、0〜1頭なら「荒」、2〜3頭は無印。過去約2万レースで3連単の配当の中央値は 重なり4頭 約1.1万円・1頭 約3.2万円・0頭 約7.4万円。
+// pickIdx: 印の付いた馬の出走馬の並びでの位置(◎〇▲☆の順。4頭未満もある)、finishHorses: predictFinish の horses(出走馬の並び)
+// → { level: "硬"|"荒"|"", overlap } | null(仮想着順が無い・印が無い・頭数が足りない)
+export const ROUGH_HARD_OVERLAP = 4;
+export const ROUGH_ROUGH_OVERLAP_MAX = 1;
+export function roughnessOf(pickIdx, finishHorses) {
+  if (!Array.isArray(pickIdx) || !pickIdx.length || !Array.isArray(finishHorses) || finishHorses.length < SIGNAL_MIN_RUNNERS) return null;
+  const overlap = pickIdx.filter((i) => Number(finishHorses[i]?.rank) >= 1 && Number(finishHorses[i].rank) <= 4).length;
+  const level = overlap >= ROUGH_HARD_OVERLAP ? "硬" : overlap <= ROUGH_ROUGH_OVERLAP_MAX ? "荒" : "";
+  return { level, overlap };
+}
 
 // 総合推奨馬の表と同じ軸指数・相手指数(body: getRaceFactorsBody の戻り値、weights: getPaceWeights の戻り値)
 function indexedHorses(body, weights) {
@@ -240,9 +255,11 @@ export function raceConfidenceOfBody(body, weights, model, race) {
   return raceConfidenceOf(model, { t1, t2, t3, field: body.horses.length, local: isLocalRace(race), turf: String(race.course_type || "").trim() === "芝" });
 }
 
-// レース一覧の目印 → "" | "高" | "低"
-export function raceSignalsOf(body, weights, model, race) {
-  return raceConfidenceOfBody(body, weights, model, race)?.level || "";
+// 推奨馬の印の付いた馬の、出走馬の並び(body.horses)での位置(◎〇▲☆の順)
+function pickIndexesOf(body, weights) {
+  if (!body.pace_type || !body.horses.length) return [];
+  const horses = indexedHorses(body, weights);
+  return pickRecommended(horses).map((p) => horses.indexOf(p.x)).filter((i) => i >= 0);
 }
 
 export const todayJst = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
@@ -260,10 +277,10 @@ export function raceSignalStale(race, saved, today = todayJst()) {
 }
 
 // body(getRaceFactorsBody の戻り値)から目印と推奨馬の印を出す。比率は主キーで最大3行。
-// 戻り値: { signals: "" | "高" | "低", marks: JSON 文字列(racePicksOf。点数を出せなければ ""), confidence: raceConfidenceOfBody の戻り値 }
-// 読み取りは比率(主キーで最大3行)と自信度の式(主キーで1行。2分使い回し)
+// 戻り値: { signals: "" | "硬" | "荒", marks: JSON 文字列(racePicksOf。点数を出せなければ ""), confidence: raceConfidenceOfBody の戻り値(予想登録画面の自信度), rough: roughnessOf の戻り値 }
+// 読み取りは比率(主キーで最大3行)と自信度の式・予想人気の式(どちらも主キーで1行。2分使い回し)
 export async function signalsOfBody(db, race, body) {
-  if (!body.pace_type) return { signals: "", marks: "", confidence: null };
+  if (!body.pace_type) return { signals: "", marks: "", confidence: null, rough: null };
   const gradedMap = await loadGradedRaceMapCached(db);
   const graded = gradedRaceOf(gradedMap, race);
   const [weights, model] = await Promise.all([
@@ -272,8 +289,12 @@ export async function signalsOfBody(db, race, body) {
   ]);
   const picks = racePicksOf(body, weights);
   const confidence = raceConfidenceOfBody(body, weights, model, race);
-  // noModel: 自信度の式がまだ無い(夜間の計算の前)。保存の計算日を空にして、次に一覧を開いたときに計算し直させる
-  return { signals: confidence?.level || "", marks: picks.length ? JSON.stringify(picks) : "", confidence, noModel: !model, weights };
+  // 目印「硬」「荒」は仮想着順との重なり(2026-12-22)。仮想着順の式(予想人気の式の fin)は夜間の計算が作る
+  const popModel = await loadPopularityModel(db).catch(() => null);
+  const { finish } = popModel ? await popularityAndFinishOfBody(db, race, body, weights) : { finish: null };
+  const rough = roughnessOf(pickIndexesOf(body, weights), finish?.horses);
+  // noModel: 仮想着順の式がまだ無い(夜間の計算の前)。保存の計算日を空にして、次に一覧を開いたときに計算し直させる
+  return { signals: rough?.level || "", marks: picks.length ? JSON.stringify(picks) : "", confidence, rough, noModel: !popModel?.fin, weights };
 }
 
 // 予想人気・予想オッズの目安(2026-12-07。_lib/popularity.js。docs/design/screens.md「予想人気・予想オッズ」)。
@@ -320,7 +341,7 @@ async function saveRaceSignal(db, race, { signals, marks, noModel = false }) {
 // 過去のレースの目印をまとめて書く(2026-12-01。POST /api/cron/race-signals から。夜間の計算を backfill_signals で手動実行したとき)。
 // 過去の日は一覧で計算し直さないため、規則を変えた後に過去の分も出したいとき用。夜間の計算がメモリ上で出した「高」「低」だけを受け取る
 // (無印のレースは書かない。過去の日は行が無ければ何も出ないため)。
-// items: [[レースID, "高"|"低"], ...](1回最大 BACKFILL_SIGNALS_MAX 件)。今日より前のレースで、点数を出せるものだけ書く。
+// items: [[レースID, "硬"|"荒"], ...](1回最大 BACKFILL_SIGNALS_MAX 件。2026-12-22〜 以前は "高"|"低")。今日より前のレースで、点数を出せるものだけ書く。
 // 既にある行は目印と指紋だけ替える(推奨馬の印 marks と計算日は残す。結果の登録の直前の印の記録〈race_pick_records〉に関わるため)。
 // 読み取り: races を主キーで件数分(90件ずつ)。書き込み: 件数分の行(+日付の索引)
 export const BACKFILL_SIGNALS_MAX = 450;
@@ -328,7 +349,7 @@ export async function backfillPastRaceSignals(db, items) {
   const levelById = new Map();
   for (const it of items) {
     const id = Number(it?.[0]);
-    if (Number.isInteger(id) && id > 0 && (it[1] === "高" || it[1] === "低")) levelById.set(id, it[1]);
+    if (Number.isInteger(id) && id > 0 && (it[1] === "硬" || it[1] === "荒")) levelById.set(id, it[1]);
   }
   const ids = [...levelById.keys()];
   const today = todayJst();
