@@ -1,6 +1,7 @@
 // 予想人気・予想オッズの目安(2026-12-07)。本体は functions/api/_lib/popularity.js、仕様は docs/design/screens.md「予想人気・予想オッズ」。
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { finishFromScores, tunedFinishScores } from "../public/finish-calc.js";
 import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, buildPopularityModel, predictPopularity, buildFinishModel, predictFinish, POPULARITY_VERSION } from "../functions/api/_lib/popularity.js";
 
 function rng(seed) {
@@ -142,6 +143,13 @@ test("仮想着順: 強い馬を上に並べ、1着のタイムは同じ条件�
   const far = { ...pm, fin: { ...pm.fin, gm: { "0|1": [0.5, 0.01], "0|2": [0.8, 0.01], "0|3": [1, 0.01] } } };
   const dClose = byRank(predictFinish(close, inputs, raceOf())), dFar = byRank(predictFinish(far, inputs, raceOf()));
   assert.ok(dClose[1] - dClose[0] < dFar[1] - dFar[0]);
+  // その日の傾向で調整(2026-12-22): 軸指数・相手指数に足した点を calc で当てると、材料を変えて計算し直したのと同じ並び・タイムになる
+  const adds = [0, 0, 3, 0];
+  const tuned = predictFinish(pm, inputs.map((h, i) => ({ ...h, ax: h.ax + adds[i], pa: h.pa + adds[i] })), raceOf());
+  const s2 = tunedFinishScores(out.calc, adds);
+  tuned.calc.s.forEach((v, i) => assert.ok(Math.abs(v - s2[i]) < 1e-3, `点 ${i}: ${v} と ${s2[i]}`));
+  assert.deepEqual(finishFromScores(s2, out.calc).map((h) => h.rank), tuned.horses.map((h) => h.rank));
+  assert.deepEqual(finishFromScores(out.calc.s, out.calc), out.horses);
 });
 
 test("オッズの目安: 点の差から出すので、人気の順とオッズの順が逆転せず、拮抗したレースは近いオッズになる", () => {

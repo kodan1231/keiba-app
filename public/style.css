@@ -3613,6 +3613,8 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 /* 総合推奨馬のデータ不足の注記(2026-11-04。地方だけ) */
 .pace-data-shortage { margin: 6px 0 0; font-size: 13px; color: var(--ink-soft); }
 .pace-confidence { margin: 6px 0 0; font-size: 13px; color: var(--ink-soft); }
+/* 推奨馬の評価の名前(2026-12-22。◎総合・〇爆走・△安定・★展開) */
+.pace-pick-label { margin-left: 1px; font-size: 11px; color: var(--ink-soft); }
 /* おすすめの買い目(2026-12-22。prediction.js の paceAdviceHtml。推奨馬の先頭) */
 .pace-advice { margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--line, #ddd); border-radius: 6px; font-size: 13px; }
 .pace-advice-head { margin: 0; font-weight: 700; }

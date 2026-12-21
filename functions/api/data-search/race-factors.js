@@ -1,5 +1,5 @@
 import { parsePositiveIntId, jsonError, getRaceFactorsBody, RACE_FACTOR_COLUMNS, canScoreRace, syncRaceSignal, signalsOfBody, popularityAndFinishOfBody } from "../_shared.js";
-import { betAdviceOf } from "../_lib/bet-advice.js";
+import { betAdviceOf } from "../../../public/bet-advice.js";
 import { isLocalRace } from "../_lib/race-factors.js";
 
 // 予想登録画面「展開・時計」タブの総合推奨馬・推奨馬(2026-10-13追加)。
@@ -61,5 +61,6 @@ export async function onRequestGet(context) {
     else await sync;
   }
   const advice = betAdviceOf({ local: isLocalRace(race), rough, confidence });
-  return Response.json({ ...body, confidence, rough, popularity, finish, advice });
+  // local(2026-12-22): 地方のレースか(画面がその日の傾向で調整した印・仮想着順でおすすめの買い目を出し直すため)
+  return Response.json({ ...body, confidence, rough, popularity, finish, advice, local: isLocalRace(race) });
 }

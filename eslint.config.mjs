@@ -26,7 +26,7 @@ const BROWSER = ro([
 
 // public/ の従来のスクリプト(<script src>)は、同じページの他のファイルの関数・変数を使う。全ファイルの一番外側の宣言を
 // まとめて「ある」ものとして扱う(ファイルをまたいだ名前の誤りまでは見ない。ファイルの中の誤りは見つかる)
-const PUBLIC_MODULES = ["public/pace-search.js", "public/race-class.js", "public/recommend-marks.js"];
+const PUBLIC_MODULES = ["public/pace-search.js", "public/race-class.js", "public/recommend-marks.js", "public/finish-calc.js", "public/bet-advice.js"];
 const publicGlobals = {};
 for (const name of readdirSync("public")) {
   if (!name.endsWith(".js") || PUBLIC_MODULES.includes(`public/${name}`)) continue;

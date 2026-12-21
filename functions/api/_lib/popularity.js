@@ -14,6 +14,7 @@
 // 夜間の計算(scripts/pace-nightly.mjs の 2a。推奨馬比較と同じ採点のついで)が式を作り、POST /api/cron/pick-stats で
 // app_settings の1行(key = popularity_model)に保存する。予想登録画面の race-factors が読んで当てはめる(主キーで1行。2分使い回し)。
 import { memoized } from "./memo-cache.js";
+import { finishFromScores } from "../../../public/finish-calc.js";
 import { FACTOR_KEYS } from "./race-factors.js";
 import { RACE_CLASSES, raceClassOf } from "./race-classification.js";
 import { timeTextToSeconds } from "./graded-race-search.js";
@@ -306,9 +307,7 @@ const FIN_BASE_MIN = 3;   // 勝ちタイムの平均を使う最低のレース
 const FIN_CLASS_MIN = 5;  // クラスの差を使う最低のレース数
 const FIN_GAP_MIN = 20;   // 着差の平均を使う最低の頭数
 const FIN_GAP_MAX = 10;   // 勝ち馬との差がこれ(秒)を超える馬は着差の平均に入れない(大きく離された馬・記録の誤り)
-// 着差の比の上下限(2026-12-11。仮想 k 位の点の差 ÷ その順位の平均の点の差)
-const FIN_GM_RATIO_MIN = 0.25;
-const FIN_GM_RATIO_MAX = 3;
+// 着差の比の上下限(2026-12-11。仮想 k 位の点の差 ÷ その順位の平均の点の差)は public/finish-calc.js の FIN_GM_RATIO_MIN・MAX(2026-12-22 に移した)
 const finBand = (n) => (n <= 10 ? 0 : n <= 14 ? 1 : 2);
 const finBaseKey = (track, ct, dist, cond) => (cond ? `${track}|${ct}|${dist}|${cond}` : `${track}|${ct}|${dist}`);
 const dotW = (x, w) => x.reduce((t, v, i) => t + v * (w[i] || 0), 0);
@@ -435,10 +434,6 @@ export function predictFinish(model, inputs, race) {
   const fin = model?.fin;
   if (!model || model.v !== POPULARITY_VERSION || !Array.isArray(model.w) || !Array.isArray(fin?.w) || !inputs || inputs.length < 2) return null;
   const s = inputs.map((h) => dotW(finFeatures(h, model), fin.w));
-  const m = Math.max(...s);
-  const e = s.map((v) => Math.exp(v - m));
-  const Z = e.reduce((a, b) => a + b, 0);
-  const order = s.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[1]);
   const dist = Number(race?.distance);
   const km = dist / 1000;
   const cond = race?.track_condition || "良";
@@ -446,34 +441,30 @@ export function predictFinish(model, inputs, race) {
   const base = winTimeOf(fin, race, cond);
   const winTime = base === null ? null : base + (top !== null ? (fin.ta || 0) * top * km : 0);
   const band = finBand(inputs.length);
-  const smax = s[order[0]];
-  const horses = new Array(inputs.length);
-  let prevGap = 0;
-  order.forEach((i, rank) => {
-    let gapSec = 0;
+  // 順位ごとの物差し(表に無い順位は一つ上の順位)。並び・タイムの計算は public/finish-calc.js(画面と共用。2026-12-22)
+  const gm = [null];
+  const gap = [];
+  for (let rank = 0; rank < inputs.length; rank++) {
     if (rank > 0) {
-      let gm = null;
-      for (let k = rank; k >= 1 && !gm; k--) gm = fin.gm?.[`${band}|${k}`] || null;
-      if (gm) {
-        // 着順ごとの実際の着差の平均 ×(点の差 ÷ その順位の平均の点の差)。前の馬より前には出さない
-        const ratio = gm[1] > 0 ? Math.min(FIN_GM_RATIO_MAX, Math.max(FIN_GM_RATIO_MIN, (smax - s[i]) / gm[1])) : 1;
-        gapSec = Math.max(prevGap, gm[0] * ratio * km);
-      } else if (Number.isFinite(fin.gb) && Number.isFinite(fin.gc)) gapSec = Math.max(0, fin.gc + fin.gb * (smax - s[i])) * km;
-      else {
-        // 以前の式(gb・gc が無い): 頭数帯×順位の平均。表に無い順位は一つ上の順位の差
-        let g = null;
-        for (let k = rank; k >= 0 && g === null; k--) g = fin.gap?.[`${band}|${k}`] ?? null;
-        gapSec = (g || 0) * km;
-      }
+      let g = null;
+      for (let k = rank; k >= 1 && !g; k--) g = fin.gm?.[`${band}|${k}`] || null;
+      gm.push(g);
     }
-    prevGap = gapSec;
-    horses[i] = {
-      rank: rank + 1,
-      win: Math.round((e[i] / Z) * 1000) / 1000,
-      time: winTime === null ? null : Math.round((winTime + gapSec) * 10) / 10,
-    };
-  });
-  return { cond, cond_assumed: !race?.track_condition, horses };
+    let g = null;
+    for (let k = rank; k >= 0 && g === null; k--) g = fin.gap?.[`${band}|${k}`] ?? null;
+    gap.push(g);
+  }
+  // 軸指数・相手指数が1増えたときの点の増え方(特徴の先頭が z(軸指数)・z(相手指数)。z = (v−50)/10。最後の特徴は予想人気の点)
+  const L = fin.w.length - 1;
+  const dax = (fin.w[0] + fin.w[L] * (model.w[0] || 0)) / 10;
+  const dpa = (fin.w[1] + fin.w[L] * (model.w[1] || 0)) / 10;
+  const calc = {
+    s: s.map((v) => Math.round(v * 1e5) / 1e5), dax: Math.round(dax * 1e6) / 1e6, dpa: Math.round(dpa * 1e6) / 1e6,
+    winTime, km: Number.isFinite(km) ? km : 0, gm, gb: Number.isFinite(fin.gb) ? fin.gb : null, gc: Number.isFinite(fin.gc) ? fin.gc : null, gap,
+  };
+  const horses = finishFromScores(s, calc);
+  // calc(2026-12-22): 予想登録画面がその日の傾向で調整した点で並べ直すための材料(public/finish-calc.js)
+  return { cond, cond_assumed: !race?.track_condition, horses, calc };
 }
 
 export async function savePopularityModel(db, model) {

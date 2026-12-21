@@ -10,12 +10,14 @@
 import { computeRaceFactors, FACTOR_KEYS, GLOBAL_ADJUST_KEYS, isLocalRace } from "./race-factors.js";
 import { confidenceTotals } from "./race-confidence.js";
 import { indexedHorse, pickRecommended, RECOMMEND_MARKS } from "./pace-score.js";
+import { LEGACY_RECOMMEND_MARKS } from "../../../public/recommend-marks.js";
 import { gradedRaceOf } from "./race-classification.js";
 import { horseAliasKeyOf } from "./horse-alias.js";
 import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf } from "./popularity.js";
 
 export const PICK_STATS_KEY = "pick_stats";
-export const PICK_STATS_VERSION = 2;
+// 3(2026-12-22): 推奨馬の選び方を ◎総合・〇爆走・△安定・★展開 に変えたので数え直す
+export const PICK_STATS_VERSION = 3;
 export const PICK_STATS_COURSE_TYPES = ["芝", "ダート"]; // 障害は数えない
 export const PICK_STATS_SOURCES = ["r", "c"]; // 記録した印・今の印
 export const PICK_MIN_RUNNERS = 5; // 馬券購入画面の目印(SIGNAL_MIN_RUNNERS)と同じ。これ未満のレースは数えない
@@ -100,8 +102,9 @@ function recordedPicks(marksJson, runners) {
   if (!Array.isArray(arr) || !arr.length) return null;
   const byNumber = new Map(runners.map((h) => [Number(h.horse_number), h]));
   const byName = new Map(runners.map((h) => [horseAliasKeyOf(h.horse_name || ""), h]));
-  return RECOMMEND_MARKS.map((mark) => {
-    const m = arr.find((x) => Array.isArray(x) && x[0] === mark);
+  // 2026-12-22〜 印の字が ◎〇△★ に変わった。以前の記録の ◎〇▲☆ は同じ並び(何番目の印か)として読む
+  return RECOMMEND_MARKS.map((mark, i) => {
+    const m = arr.find((x) => Array.isArray(x) && (x[0] === mark || x[0] === LEGACY_RECOMMEND_MARKS[i]));
     if (!m) return null;
     const h = (m[1] != null ? byNumber.get(Number(m[1])) : null) || (m[2] ? byName.get(horseAliasKeyOf(m[2])) : null);
     // 馬番で当たっても馬名が違えば(馬番の付け直し等)馬名を優先する

@@ -68,7 +68,7 @@ function grPicksHtml(data) {
       <div class="gr-year-head">
         <span class="gr-year">${y.year}年</span>
         <span class="ticket-sub">${escapeHtml([formatDate(y.race_date), `${y.field_size}頭`, `${GR_PACE_LABEL[y.pace_type] || ""}ペース予想`].filter(Boolean).join(" "))}</span>
-        <span class="gr-picks-hits">◎${y.axis_show ? (y.axis_win ? "1着" : "3着以内") : "×"} / 〇▲☆${partnerHits(y).length ? `${partnerHits(y).join(",")}着` : "×"}</span>
+        <span class="gr-picks-hits">◎${y.axis_show ? (y.axis_win ? "1着" : "3着以内") : "×"} / 〇△★${partnerHits(y).length ? `${partnerHits(y).join(",")}着` : "×"}</span>
       </div>
       <div class="table-wrap">
         <table class="horse-history-table gr-picks-table">

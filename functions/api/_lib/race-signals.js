@@ -211,22 +211,12 @@ export const SIGNAL_MIN_RUNNERS = 5;
 // 4(2026-11-23): ▲の選び方を「残りの補正タイムの点+軸指数の1位」に変えたので、保存済みの印を計算し直す
 // 5(2026-12-01): 目印を「複」「ワ」から自信度「高」「低」に変えたので計算し直す
 // 6(2026-12-22): 目印を自信度「高」「低」から、推奨馬の印と仮想着順の重なりの「硬」「荒」に変えたので計算し直す
-const SIGNAL_RULE_VERSION = 6;
+// 7(2026-12-22): 推奨馬の選び方を ◎総合・〇爆走・△安定・★展開 に変えたので、印と目印を計算し直す
+const SIGNAL_RULE_VERSION = 7;
 
-// レース一覧の目印「硬」「荒」(2026-12-22。ユーザー要望・仕様確認済み。docs/design/screens.md「レース一覧の目印(硬・荒)」)。
-// 推奨馬の印 ◎〇▲☆ の4頭のうち、仮想着順(_lib/popularity.js の predictFinish)の1〜4位にも入る頭数(重なり)で、
-// 4頭なら「硬」、0〜1頭なら「荒」、2〜3頭は無印。過去約2万レースで3連単の配当の中央値は 重なり4頭 約1.1万円・1頭 約3.2万円・0頭 約7.4万円。
-// pickIdx: 印の付いた馬の出走馬の並びでの位置(◎〇▲☆の順。4頭未満もある)、finishHorses: predictFinish の horses(出走馬の並び)
-// → { level: "硬"|"荒"|"", overlap } | null(仮想着順が無い・印が無い・頭数が足りない)
-export const ROUGH_HARD_OVERLAP = 4;
-export const ROUGH_ROUGH_OVERLAP_MAX = 1;
-export function roughnessOf(pickIdx, finishHorses) {
-  if (!Array.isArray(pickIdx) || !pickIdx.length || !Array.isArray(finishHorses) || finishHorses.length < SIGNAL_MIN_RUNNERS) return null;
-  const overlap = pickIdx.filter((i) => Number(finishHorses[i]?.rank) >= 1 && Number(finishHorses[i].rank) <= 4).length;
-  const level = overlap >= ROUGH_HARD_OVERLAP ? "硬" : overlap <= ROUGH_ROUGH_OVERLAP_MAX ? "荒" : "";
-  return { level, overlap };
-}
-
+// レース一覧の目印「硬」「荒」(2026-12-22)の判定 roughnessOf は public/bet-advice.js(予想登録画面と共用。その日の傾向で調整した印・仮想着順でも使う)
+export { roughnessOf, ROUGH_HARD_OVERLAP, ROUGH_ROUGH_OVERLAP_MAX } from "../../../public/bet-advice.js";
+import { roughnessOf } from "../../../public/bet-advice.js";
 // 総合推奨馬の表と同じ軸指数・相手指数(body: getRaceFactorsBody の戻り値、weights: getPaceWeights の戻り値)
 function indexedHorses(body, weights) {
   const pick = (d) => (body.pace_type && d.paces?.[body.pace_type]) || d;
