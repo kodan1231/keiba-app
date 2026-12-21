@@ -220,25 +220,29 @@ function setupNetkeibaBookmarklet() {
   // docs/design/netkeiba-bookmarklet.md「地方の一括取り込み」。2026-12-07〜 中央(race.netkeiba.com)も同じ(「中央の一括取り込み」)
   // 2026-12-07〜 結果ページ(result.html)では HTML に加えてページの中の race_id も送り(race_ids)、まとめて取り込むなら
   // 一覧と同じく頼まれたページを読んで返す(「結果ページからまとめて」)
+  // 2026-12-21〜 v:2。1ページずつ頼まれたら("nk-fetch1")すぐ読んで返すだけにし、1.5秒の間隔は表に出ている馬券帳のタブが取る。
+  // 以前は netkeiba のタブが1.5秒ずつ待っていたが、裏に回ったタブのタイマーを Chrome が遅らせ、数レースごとに止まっていた
+  // (タブを一度表に出すと進む)。"nk-fetch"(まとめて頼む)は以前の馬券帳のタブのために残す
   const code = `(()=>{const o=${JSON.stringify(origin)};const H=location.hostname,P=location.pathname;` +
     `const one=(["race.netkeiba.com","nar.netkeiba.com"].includes(H)&&["/race/shutuba_past.html","/race/result.html"].includes(P))||(H==="db.netkeiba.com"&&/^\\/race\\/\\d{12}\\/?$/.test(P))||(H==="www.jra.go.jp"&&P.startsWith("/JRADB/"));` +
     `const NK=["race.netkeiba.com","nar.netkeiba.com"].includes(H),isRes=NK&&P==="/race/result.html";const list=(!one&&NK)||isRes;` +
     `const ids=()=>[...new Set([new URLSearchParams(location.search).get("race_id"),...[...document.querySelectorAll('a[href*="race_id="]')].map(a=>(a.href.match(/race_id=(\\d{12})/)||[])[1])].filter(x=>/^\\d{12}$/.test(x||"")))];` +
     `if(!one&&!list){alert("netkeibaの馬柱(5走)・結果・過去レース(db.netkeiba.com)のページ、netkeibaのレース一覧、またはJRAの出走馬一覧・レース結果のページで押してください");return;}` +
-    `let d;if(one){d={type:"nk-page",url:location.href,html:document.documentElement.outerHTML};if(isRes)d.race_ids=ids();try{navigator.clipboard.writeText(JSON.stringify(d)).catch(()=>{});}catch(e){}}` +
-    `else{const r=ids();if(!r.length){alert("このページにレースが見つかりません。netkeibaのレース一覧のページで押してください");return;}d={type:"nk-list",url:location.href,race_ids:r};}` +
+    `let d;if(one){d={type:"nk-page",v:2,url:location.href,html:document.documentElement.outerHTML};if(isRes)d.race_ids=ids();try{navigator.clipboard.writeText(JSON.stringify(d)).catch(()=>{});}catch(e){}}` +
+    `else{const r=ids();if(!r.length){alert("このページにレースが見つかりません。netkeibaのレース一覧のページで押してください");return;}d={type:"nk-list",v:2,url:location.href,race_ids:r};}` +
     `const w=window.open(o+"/races.html?nk=1","_blank");let busy=false,stop=false;` +
     `const dec=async r=>{const b=await r.arrayBuffer();let c=((r.headers.get("content-type")||"").match(/charset=([\\w-]+)/i)||[])[1];` +
     `if(!c)c=(new TextDecoder("windows-1252").decode(b.slice(0,4096)).match(/charset=["']?([\\w-]+)/i)||[])[1];try{return new TextDecoder(c||"utf-8").decode(b);}catch(e){return new TextDecoder().decode(b);}};` +
     `const h=async e=>{if(e.origin!==o||!w||e.source!==w)return;` +
     `if(e.data==="nk-ready"){w.postMessage(d,o);if(!list)removeEventListener("message",h);return;}` +
-    `const m=e.data;if(list&&m&&m.type==="nk-fetch-cancel"){stop=true;return;}` +
-    `if(!list||busy||!m||m.type!=="nk-fetch"||!Array.isArray(m.urls))return;busy=true;stop=false;` +
-    `for(const u of m.urls){if(stop)break;let x=null;try{x=new URL(u);}catch(err){}` +
-    `if(!x||x.origin!==location.origin||!/^\\/race\\/(shutuba_past|result)\\.html$/.test(x.pathname)||!/^\\?race_id=\\d{12}$/.test(x.search)){w.postMessage({type:"nk-fetched",url:String(u),error:"対象外のURL"},o);continue;}` +
+    `const get=async u=>{let x=null;try{x=new URL(u);}catch(err){}` +
+    `if(!x||x.origin!==location.origin||!/^\\/race\\/(shutuba_past|result)\\.html$/.test(x.pathname)||!/^\\?race_id=\\d{12}$/.test(x.search)){w.postMessage({type:"nk-fetched",url:String(u),error:"対象外のURL"},o);return;}` +
     `try{const r=await fetch(x.href,{credentials:"include"});if(!r.ok)throw new Error("HTTP "+r.status);w.postMessage({type:"nk-fetched",url:x.href,html:await dec(r)},o);}` +
-    `catch(err){w.postMessage({type:"nk-fetched",url:x.href,error:String(err&&err.message||err)},o);}` +
-    `await new Promise(s=>setTimeout(s,1500));}` +
+    `catch(err){w.postMessage({type:"nk-fetched",url:x.href,error:String(err&&err.message||err)},o);}};` +
+    `const m=e.data;if(list&&m&&m.type==="nk-fetch-cancel"){stop=true;return;}` +
+    `if(list&&m&&m.type==="nk-fetch1"&&typeof m.url==="string"){get(m.url);return;}` +
+    `if(!list||busy||!m||m.type!=="nk-fetch"||!Array.isArray(m.urls))return;busy=true;stop=false;` +
+    `for(const u of m.urls){if(stop)break;await get(u);await new Promise(s=>setTimeout(s,1500));}` +
     `busy=false;w.postMessage({type:"nk-fetch-done"},o);};` +
     `addEventListener("message",h);})()`;
   link.href = "javascript:" + encodeURIComponent(code);

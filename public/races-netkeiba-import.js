@@ -141,7 +141,7 @@ function nkHandlePage(data) {
     }
     if (ids.length > 1 && window.opener
       && confirm(`この日の${groupDates ? `${groupDates.size}場・` : ""}${ids.length}レースをまとめて取り込めます。\nOK: まとめて取り込む(レースを選ぶ画面へ)\nキャンセル: このレースだけ取り込む`)) {
-      nkHandleNarList({ url: data.url, race_ids: ids }, groupDates);
+      nkHandleNarList({ url: data.url, race_ids: ids, v: data.v }, groupDates);
       return;
     }
     const record = nkParseResult(doc);
@@ -501,8 +501,11 @@ const NAR_TRACK_BY_CODE = {
 };
 const NAR_KIND_LABELS = { umabashira: "馬柱(5走)", result: "結果" };
 const NAR_STALL_MS = 30000; // この間 netkeiba のタブから何も届かなければ案内を出す
+// 2026-12-21〜 ブックマークレットが v:2 を知らせてきたら(drive)、こちらが1ページずつ頼み("nk-fetch1")、届いたら1.5秒おいて次を頼む。
+// netkeiba のタブは裏に回っていてタイマーを Chrome に遅らされ、数レースごとに止まっていたため、間隔は表に出ているこちらのタブで取る
+const NAR_INTERVAL_MS = 1500;
 
-let nkNar = null; // { infos, kind, fetchKind, pending: Map<url, info>, parsed: [], total, stallTimer, origin, jra }
+let nkNar = null; // { infos, kind, fetchKind, pending: Map<url, info>, parsed: [], total, stallTimer, origin, jra, drive, queue, nextTimer }
 
 // 中央: 開催日は race_id に無いので、一覧ページの URL の kaisai_date(無ければ null。登録済みの判定ができないだけ)
 function nkJraIdInfo(id, listDate) {
@@ -562,7 +565,7 @@ function nkHandleNarList(data, groupDates = null) {
   nkFinishReceive(`netkeiba${jra ? "中央" : "地方"}の${groupDates ? "結果ページ" : "レース一覧"}からレースを受け取りました(${infos.length}レース)`);
   window.addEventListener("message", nkOnNarFetchMessage);
   nkNar = { infos, kind: "result", fetchKind: "result", pending: new Map(), parsed: [], total: 0, stallTimer: null,
-    origin: jra ? JRA_NK_ORIGIN : NAR_ORIGIN, jra };
+    origin: jra ? JRA_NK_ORIGIN : NAR_ORIGIN, jra, drive: Number(data.v) >= 2, queue: [], nextTimer: null };
   if (infos[0].race_date) showRaceDate(infos[0].race_date);
   nkRenderNarSelect();
 }
@@ -713,11 +716,40 @@ function nkNarStartFetch() {
   document.getElementById("nk-batch-preview").innerHTML = "";
   nkNarSetSummary(`${NAR_KIND_LABELS[nkNar.fetchKind]}を読み込んでいます… 0/${ids.length}(1.5秒おき。netkeibaのタブは閉じないでください)`);
   nkNarArmStall();
+  if (nkNar.drive) {
+    nkNar.queue = [...nkNar.pending.keys()];
+    nkNarRequestNext();
+    return;
+  }
   try {
     window.opener.postMessage({ type: "nk-fetch", urls: [...nkNar.pending.keys()] }, nkNar.origin);
   } catch {
     alert("netkeibaのタブへ頼めませんでした。netkeibaのタブでもう一度ブックマークを押してください。");
   }
+}
+
+// 次の1ページを netkeiba のタブへ頼む(drive のとき)。残りが無ければ確認画面へ
+function nkNarRequestNext() {
+  if (!nkNar || nkBatch?.kind !== "nar-fetching") return;
+  const url = nkNar.queue.shift();
+  if (!url) { nkNarFinishFetch(); return; }
+  try {
+    window.opener.postMessage({ type: "nk-fetch1", url }, nkNar.origin);
+  } catch {
+    alert("netkeibaのタブへ頼めませんでした。netkeibaのタブでもう一度ブックマークを押してください。");
+  }
+}
+
+// 読み終わった(届かなかったレースは「届きませんでした」にする)
+function nkNarFinishFetch() {
+  clearTimeout(nkNar.stallTimer);
+  clearTimeout(nkNar.nextTimer);
+  for (const info of nkNar.pending.values()) nkNar.parsed.push({ info, error: "netkeibaのタブから届きませんでした" });
+  nkNar.pending = new Map();
+  nkNar.queue = [];
+  // 騎手名を確かめられなくても確認画面は出す(略称のまま。未登録の数は出ない)
+  if (nkNar.jra) nkJraPrepare().catch(() => {}).then(nkRenderNarConfirm);
+  else nkRenderNarConfirm();
 }
 
 function nkNarArmStall() {
@@ -727,14 +759,18 @@ function nkNarArmStall() {
     const msg = document.getElementById("nk-batch-message");
     msg.hidden = false;
     msg.className = "submit-message error";
-    msg.textContent = `netkeibaのタブから応答がありません。netkeibaのタブを閉じていないか、ブックマークを登録し直したか(${nkNar.jra ? "2026-12-07" : "2026-11-30"}以降のもの)を確かめてください。`;
+    msg.textContent = nkNar.drive
+      ? "netkeibaのタブから応答がありません。netkeibaのタブを閉じていないか確かめ、一度netkeibaのタブを表に出してからこちらへ戻ってください。"
+      : "netkeibaのタブから応答がありません。netkeibaのタブを閉じていないか確かめてください。数レースごとに止まる場合は、管理画面からブックマークを登録し直してください(2026-12-21以降のもの。netkeibaのタブが裏で待たされて止まるのを直しました)。";
   }, NAR_STALL_MS);
 }
 
 function nkNarCancel() {
   if (!nkNar) return;
   clearTimeout(nkNar.stallTimer);
-  if (nkBatch?.kind === "nar-fetching") {
+  clearTimeout(nkNar.nextTimer);
+  nkNar.queue = [];
+  if (nkBatch?.kind === "nar-fetching" && !nkNar.drive) {
     try { window.opener?.postMessage({ type: "nk-fetch-cancel" }, nkNar.origin); } catch { /* 無視 */ }
   }
   nkNar.pending = new Map();
@@ -753,13 +789,13 @@ function nkOnNarFetchMessage(e) {
     nkNarSetSummary(`${NAR_KIND_LABELS[nkNar.fetchKind]}を読み込んでいます… ${nkNar.parsed.length}/${nkNar.total}(1.5秒おき。netkeibaのタブは閉じないでください)`);
     document.getElementById("nk-batch-message").hidden = true;
     nkNarArmStall();
-  } else if (data.type === "nk-fetch-done") {
-    clearTimeout(nkNar.stallTimer);
-    for (const info of nkNar.pending.values()) nkNar.parsed.push({ info, error: "netkeibaのタブから届きませんでした" });
-    nkNar.pending = new Map();
-    // 騎手名を確かめられなくても確認画面は出す(略称のまま。未登録の数は出ない)
-    if (nkNar.jra) nkJraPrepare().catch(() => {}).then(nkRenderNarConfirm);
-    else nkRenderNarConfirm();
+    if (nkNar.drive) {
+      clearTimeout(nkNar.nextTimer);
+      if (nkNar.queue.length) nkNar.nextTimer = setTimeout(nkNarRequestNext, NAR_INTERVAL_MS);
+      else nkNarFinishFetch();
+    }
+  } else if (data.type === "nk-fetch-done" && !nkNar.drive) {
+    nkNarFinishFetch();
   }
 }
 
