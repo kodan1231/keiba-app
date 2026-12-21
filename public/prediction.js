@@ -1228,6 +1228,20 @@ function paceConfidenceHtml(c) {
   return `<p class="pace-confidence ${cls}" title="◎が3着内に入る見込み。点数の差・頭数などから過去のレースで作った式で、直近1年の上位20%を高、下位20%を低にしています。%は同じ組の過去のレースの実際の割合(今の比率で採点し直したレースを含むため、少し高めに出ます)">自信度 ${label}${rate}</p>`;
 }
 
+// おすすめの買い目(2026-12-22。サーバーの race-factors の advice。functions/api/_lib/bet-advice.js)。推奨馬の先頭に出す。
+// レース一覧の目印「硬」「荒」(推奨馬の印と仮想着順の重なり)と自信度の組で、中央・地方ごとに過去の回収率の高かった買い方
+function paceAdviceHtml(a) {
+  if (!a) return "";
+  const sig = a.sig ? `<span class="race-signal-badge race-signal-${a.sig === "硬" ? "hard" : "rough"}">${escapeHtml(a.sig)}</span>` : `<span class="pace-advice-plain">目印なし</span>`;
+  const conf = a.conf || "中";
+  const bets = a.bets.map((b) => `<li><b>${escapeHtml(b.text)}</b>${b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%</span></li>`).join("");
+  return `<div class="pace-advice">
+      <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span></p>
+      ${a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
+      ${bets ? `<ul class="pace-advice-bets">${bets}</ul>` : ""}
+    </div>`;
+}
+
 let raceFactors = null; // { raceId, status: "loading"|"done"|"error"|"paused", data }
 
 // ---- 予想人気・予想オッズの目安(2026-12-07。docs/design/screens.md「予想人気・予想オッズ」。計算はサーバーの _lib/popularity.js) ----
@@ -1534,6 +1548,7 @@ function paceTotalSectionHtml(entries) {
   // 「予想を反映」(2026-10-26): 押した人の予想印のうち、この4頭の印だけを上書きする(ゲストは予想印が無いので出さない)
   const pickHtml = `
     <div class="pace-pick">
+      ${paceAdviceHtml(rf.advice)}
       <div class="pace-pick-row">
         ${marks.size ? [...marks].map(([x, m]) => `<span class="pace-chip"><b class="pace-pick-mark">${m}</b> ${paceHorseLabelHtml(x.e)}</span>`).join("") : `<span class="pace-none">—</span>`}
         ${marks.size && !GUEST_VIEW ? `<button type="button" class="ghost-btn pace-apply-marks-btn">予想を反映</button><span class="pace-apply-marks-msg ticket-sub"></span>` : ""}</div>

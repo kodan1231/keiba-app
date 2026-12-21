@@ -60,6 +60,8 @@
 
 | 状態 | 内容 | 詳細 |
 |---|---|---|
+| 🔵 実機検証未完了 | 予想登録画面の推奨馬の先頭に「おすすめの買い目」(2026-12-22): 目印(硬・無印・荒)× 自信度(高・中・低)の組ごとに、中央・地方で別々の買い目と過去の回収率(_lib/bet-advice.js の ADVICE。race-factors の応答に rough・advice。docs/design/screens.md「おすすめの買い目(硬・荒×自信度)」) | 中央・地方のレースで、目印・自信度に合った買い目が出るか。見送りの組の出方 |
+| 🔵 実機検証未完了 | 馬券購入画面のレース一覧の目印を自信度「高」「低」から「硬」「荒」に(2026-12-22): 推奨馬の印 ◎〇▲☆ と仮想着順の1〜4位の重なりが4頭なら硬・0〜1頭なら荒(_lib/race-signals.js の roughnessOf・SIGNAL_RULE_VERSION 6。予想登録画面の自信度はそのまま。docs/design/screens.md「レース一覧の目印(硬・荒)」) | 今日以降のレースの一覧で硬・荒が出るか(1割強・1割弱ほど)。自分で付ける堅・荒と見分けられるか。過去の日は backfill_signals=true の手動実行の後 |
 | 🔵 実機検証未完了 | netkeiba のまとめて取り込みが数レースごとに止まる(「netkeibaのタブから応答がありません」)のを修正(2026-12-21): 1.5秒の間隔を裏の netkeiba のタブではなく馬券帳のタブが取る(ブックマークレット v:2・nk-fetch1。docs/design/netkeiba-bookmarklet.md) | 管理画面からブックマークを登録し直し、netkeiba のタブを裏にしたまま最後まで止まらずに読めるか |
 | 🔵 実機検証未完了 | D1 の読み取りの削減その3(2026-12-21): E 夜間の計算は races・race_results の写しを GitHub Actions のキャッシュに置き、前回から変わったレースだけ D1 から読む(点検・2a・比率の採点・ランキング。控え cache_dirty の tbl='nightly_snapshot'・POST /api/cron/snapshot-dirty・@STEP: nightly_snapshot_dirty) G 範囲キャッシュの読み込みを同じ実行環境で3秒使い回す(docs/design/ops.md「夜間の計算の写し」・data-model.md) | マイグレーションの適用後、夜間の計算のログの「写し: 変わった N レースだけ読んだ」と「D1 の読み取り」が小さいか。データ点検・推奨馬比較・ランキングの数字が以前どおりか |
 | 🔵 実機検証未完了 | D1 の読み取りの削減その2(2026-12-19): A 購入一覧(GET /api/tickets の全件)は races を JOIN せず、レース一覧のキャッシュ(v3。末尾に着順の上位3頭)から付ける。race_payouts をやめ race_cancelled・race_settled B 夜間の計算は Cloudflare 側の距離の比の1歩ずつの計算を新しく始めない D 1レース版 upsertRaceResults の削除・夜間の計算の全件読みの関数を1つに(docs/design/data-model.md・ops.md) | 購入履歴画面・集計画面(的中率・騎手別の3着内率・コース別・重賞のみ)が以前と同じ数字か。予想登録画面・レース管理画面のレース一覧が以前どおりか |

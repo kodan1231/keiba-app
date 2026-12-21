@@ -1,4 +1,6 @@
 import { parsePositiveIntId, jsonError, getRaceFactorsBody, RACE_FACTOR_COLUMNS, canScoreRace, syncRaceSignal, signalsOfBody, popularityAndFinishOfBody } from "../_shared.js";
+import { betAdviceOf } from "../_lib/bet-advice.js";
+import { isLocalRace } from "../_lib/race-factors.js";
 
 // 予想登録画面「展開・時計」タブの総合推奨馬・推奨馬(2026-10-13追加)。
 // GET /api/data-search/race-factors?race_id=N
@@ -8,6 +10,8 @@ import { parsePositiveIntId, jsonError, getRaceFactorsBody, RACE_FACTOR_COLUMNS,
 //      popularity: [{ rank: 予想人気, odds: 単勝オッズの目安 | null }](horses と同じ並び)| null(2026-12-07。_lib/popularity.js。式が無ければ null),
 //      finish: { cond, cond_assumed, horses: [{ rank: 仮想の着順, win: 勝つ見込み, time: ゴールタイム秒 | null }] } | null }
 //        (2026-12-07。仮想着順タブ。_lib/popularity.js の predictFinish。式〈popularity_model の fin〉が無ければ null。読みは増えない)
+//      rough: { level: "硬"|"荒"|"", overlap } | null(2026-12-22。レース一覧の目印と同じ。_lib/race-signals.js の roughnessOf),
+//      advice: { area, sig, conf, races, skip, bets: [{ text, ret, points }] } | null(2026-12-22。おすすめの買い目。_lib/bet-advice.js。読みは増えない)
 // 2026-12-07〜 予想登録画面はページを開いたときに読む(出馬表にも予想人気を出すため。以前は展開・時計タブを開いたときだけ)。
 //   予想人気の追加の読み取りは式の1行(主キー。2分使い回し)だけ
 // 点数の規則は _lib/race-factors.js(重賞の比率の自動算出と同じ1か所)。仕様は docs/design/screens.md「総合推奨馬」。
@@ -35,6 +39,7 @@ export async function onRequestGet(context) {
   // 自信度は応答にも入れる(予想登録画面に出す)。追加の読み取りは比率(主キーで最大3行)+自信度の式(主キーで1行。2分使い回し)+
   // 保存済みの目印1行。書き込みは目印か指紋が違ったときだけ race_signals 1行
   let confidence = null;
+  let rough = null;
   let popularity = null;
   let finish = null;
   if (canScoreRace(race)) {
@@ -42,6 +47,7 @@ export async function onRequestGet(context) {
     try {
       computed = await signalsOfBody(db, race, body);
       confidence = computed.confidence || null;
+      rough = computed.rough || null;
     } catch (e) {
       console.error("race confidence failed (ignored)", e);
     }
@@ -54,5 +60,6 @@ export async function onRequestGet(context) {
     if (typeof context.waitUntil === "function") context.waitUntil(sync);
     else await sync;
   }
-  return Response.json({ ...body, confidence, popularity, finish });
+  const advice = betAdviceOf({ local: isLocalRace(race), rough, confidence });
+  return Response.json({ ...body, confidence, rough, popularity, finish, advice });
 }
