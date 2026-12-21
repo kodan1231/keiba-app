@@ -196,7 +196,24 @@ async function readChunkRows(db, table, version) {
 // incremental(2026-12-17): 変わったレースが MAX_PATCH_RACES を超えても範囲・全件を作り直さず、1回に MAX_PATCH_RACES 件までの範囲を
 // 差し替え、残りは少し古い内容のまま使って次の読み込みで続きを差し替える(控えは残るので取りこぼさない)。patch を持つ表だけ。
 // 12/16 は過去の取り込み直しが多く、馬名ごとのレース数(horse_names_cache)の全件の作り直しが7回・約180万行で、D1 の読み取り上限を超えた
-export async function loadRangeChunks(db, table, build, { version = PAYLOAD_VERSION, patch = null, minRebuildMs = 0, incremental = false } = {}) {
+// 同じ実行環境で、読み込んだ結果を RECENT_TTL_MS だけ使い回す(2026-12-21)。同時に来たリクエスト(1つの画面が API を続けて呼ぶ等)は
+// 1回の読み込みを待ち合わせる。以前は呼ぶたびに控えの印付け・各行の版(レース一覧で約106行)・MAX(id) を読んでいた(1日 約4万行)。
+// 保存の直後でも、別のリクエストが3秒以内に読んだ結果を返すことがある(3秒たてば読み直す)。失敗した読み込みは使い回さない
+const RECENT_TTL_MS = 3000;
+const recentLoadsByDb = new WeakMap(); // db -> Map<`${table}|${version}`, { at, promise }>(テストのように DB が違えば分ける)
+export function loadRangeChunks(db, table, build, opts = {}) {
+  if (!recentLoadsByDb.has(db)) recentLoadsByDb.set(db, new Map());
+  const recentLoads = recentLoadsByDb.get(db);
+  const key = `${table}|${opts.version ?? PAYLOAD_VERSION}`;
+  const hit = recentLoads.get(key);
+  if (hit && Date.now() - hit.at < RECENT_TTL_MS) return hit.promise.then((out) => out.slice());
+  const promise = loadRangeChunksFresh(db, table, build, opts);
+  recentLoads.set(key, { at: Date.now(), promise });
+  promise.catch(() => { if (recentLoads.get(key)?.promise === promise) recentLoads.delete(key); });
+  return promise.then((out) => out.slice());
+}
+
+async function loadRangeChunksFresh(db, table, build, { version = PAYLOAD_VERSION, patch = null, minRebuildMs = 0, incremental = false } = {}) {
   const dirtyIds = await claimDirty(db, table);
   const [cacheRes, maxRes] = await Promise.all([
     readChunkRows(db, table, version),

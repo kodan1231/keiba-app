@@ -60,6 +60,8 @@
 
 | 状態 | 内容 | 詳細 |
 |---|---|---|
+| 🔵 実機検証未完了 | netkeiba のまとめて取り込みが数レースごとに止まる(「netkeibaのタブから応答がありません」)のを修正(2026-12-21): 1.5秒の間隔を裏の netkeiba のタブではなく馬券帳のタブが取る(ブックマークレット v:2・nk-fetch1。docs/design/netkeiba-bookmarklet.md) | 管理画面からブックマークを登録し直し、netkeiba のタブを裏にしたまま最後まで止まらずに読めるか |
+| 🔵 実機検証未完了 | D1 の読み取りの削減その3(2026-12-21): E 夜間の計算は races・race_results の写しを GitHub Actions のキャッシュに置き、前回から変わったレースだけ D1 から読む(点検・2a・比率の採点・ランキング。控え cache_dirty の tbl='nightly_snapshot'・POST /api/cron/snapshot-dirty・@STEP: nightly_snapshot_dirty) G 範囲キャッシュの読み込みを同じ実行環境で3秒使い回す(docs/design/ops.md「夜間の計算の写し」・data-model.md) | マイグレーションの適用後、夜間の計算のログの「写し: 変わった N レースだけ読んだ」と「D1 の読み取り」が小さいか。データ点検・推奨馬比較・ランキングの数字が以前どおりか |
 | 🔵 実機検証未完了 | D1 の読み取りの削減その2(2026-12-19): A 購入一覧(GET /api/tickets の全件)は races を JOIN せず、レース一覧のキャッシュ(v3。末尾に着順の上位3頭)から付ける。race_payouts をやめ race_cancelled・race_settled B 夜間の計算は Cloudflare 側の距離の比の1歩ずつの計算を新しく始めない D 1レース版 upsertRaceResults の削除・夜間の計算の全件読みの関数を1つに(docs/design/data-model.md・ops.md) | 購入履歴画面・集計画面(的中率・騎手別の3着内率・コース別・重賞のみ)が以前と同じ数字か。予想登録画面・レース管理画面のレース一覧が以前どおりか |
 | 🔵 実機検証未完了 | D1 の読み取りの削減と24時間止めない対策(2026-12-19): ①夜間の比率の計算は 2a でメモリに読んだ全着順・レースを使い、出走馬・戦績を D1 に問い合わせない(12/18 約77万行) ②結果の取り込みで値が同じ行は文を送らない ③1着の行だけの部分インデックス(勝ちタイムのキャッシュの全件の作り直しが約26万→約2万行。**@STEP: race_results_winner_index の適用が必要**) ④夜間の打ち切りを 98%→95%、5:17 の回を追加(docs/design/ops.md・results-import.md・data-model.md) | 翌日以降の1日の読み取りが減ったか(管理画面「D1の使用量」)。夜間の計算の比率の結果が以前と同じように保存されるか。取り込み直しの「更新/変更なし」が以前どおりか |
 | 🔵 実機検証未完了 | push 時のチェックの強化: 読み込みチェック(scripts/check-imports.mjs)と ESLint(eslint.config.mjs。宣言していない変数等の確実な誤りだけ)を ci.yml に追加(2026-12-19 ユーザー要望。docs/design/ops.md) | push 後の GitHub Actions の ci で「読み込みチェック」「ESLint」が通っているか |

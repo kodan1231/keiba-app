@@ -20,6 +20,8 @@
 //   2a''''.(2026-12-12)同じ読み取りで、データ点検(過去のレース・全着順の不足)を数えて POST /api/cron/data-audit で保存する(同じ条件。docs/design/data-audit.md)。
 //   3.(2026-12-12)集計画面のランキング。同じ読み取りで、データ点検の「払戻が未確定の購入」も数える。
 //   FORCE_AUDIT=1(2026-12-16〜 点検だけの回。管理画面「点検し直す」・毎朝 7:47 の定時起動): 上の段はどれもせず、データ点検だけを数えて終わる。
+// races・race_results(2026-12-21〜): 前の回の写し(GitHub Actions のキャッシュ。scripts/lib/d1-snapshot.mjs)に、前回から変わったレースだけ
+//   D1 から読んで差し替えたものを、点検・2a・比率の採点で使う(以前は回ごとに全件を読み直していた)。NIGHTLY_SNAPSHOT_FILE で置き場所を変えられる
 // 失敗した条件は計算待ちに残し、最後に1分待ってもう一度やり直す。それでも残ったものを一覧に出し、終了コード1(GitHub のメールで分かる)。
 // 環境変数: KEIBA_BASE_URL(管理者用アプリ)、KEIBA_CRON_SECRET(管理者用アプリの秘密情報 PACE_CRON_SECRET と同じ値。ヘッダー X-Cron-Secret)
 //   CF_D1_TOKEN(D1 を読める Cloudflare の API トークン)、CF_ACCOUNT_ID・CF_D1_DATABASE_ID(省略時は本番の値)
@@ -27,6 +29,7 @@
 //   手で動かすときは KEIBA_CRON_SECRET の代わりに KEIBA_API_TOKEN(管理者の API トークン)でもよい(2 の距離の比は秘密情報が要る)
 import { collectAndChoose } from "../public/pace-search.js";
 import { createD1Rest } from "./lib/d1-rest.mjs";
+import { loadNightlyData, readSnapshotFile } from "./lib/d1-snapshot.mjs";
 
 const BASE = String(process.env.KEIBA_BASE_URL || "").replace(/\/+$/, "");
 const SECRET = process.env.KEIBA_CRON_SECRET || "";
@@ -82,6 +85,43 @@ async function readAllById(sql, page = 5000, onPage = null) {
     if (results.length < page) return out;
   }
 }
+// IN 句の ? は 1文につき最大90個(D1 の上限 100)。sql の ?IDS を ? の並びに置き換える
+async function readByIds(sql, ids, onChunk = null) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const { results } = await d1.prepare(sql.replace("?IDS", part.map(() => "?").join(","))).bind(...part).all();
+    out.push(...results);
+    if (onChunk) await onChunk(Math.min(i + 90, ids.length), ids.length);
+  }
+  return out;
+}
+
+// ---- races・race_results の写し(2026-12-21。scripts/lib/d1-snapshot.mjs・docs/design/ops.md「夜間の計算の写し」) ----
+// 1回の実行で1回だけ用意し、点検・2a・比率の採点で使い回す。用意したらすぐ写しを保存する(後の段が失敗しても次の回が使える)。
+// DRY_RUN は控えの印を付け替えない(秘密情報が無い)ので全件を読み、写しは保存しない
+const SNAPSHOT_FILE = process.env.NIGHTLY_SNAPSHOT_FILE || ".nightly-snapshot/data.json.gz";
+let nightlyData = null;
+const snapshotUsable = () => !!readSnapshotFile(SNAPSHOT_FILE).snap;
+async function getNightlyData(readTable = (table, cols, page) => readAllById(`SELECT ${cols} FROM ${table}`, page)) {
+  if (nightlyData) return nightlyData;
+  const t0 = Date.now(), r0 = localRowsRead();
+  const data = await loadNightlyData({
+    file: SNAPSHOT_FILE,
+    claimDirty: DRY_RUN ? async () => ({ ready: false, race_ids: [] }) : (body) => api("/api/cron/snapshot-dirty", { method: "POST", body: JSON.stringify(body) }),
+    readTable,
+    readByIds: (sql, ids) => readByIds(sql, ids),
+  });
+  let saved = "保存しない";
+  if (data.save) {
+    try { saved = `保存 ${(data.save() / 1024 / 1024).toFixed(1)}MB`; } catch (e) { saved = `保存に失敗 ${e.message}`; }
+  }
+  console.log(`写し: ${data.mode === "delta" ? `変わった ${data.changed}レースだけ読んだ` : `全件を読んだ(${data.reason})`} → レース${data.races.size}件・全着順${data.results.length}行・D1 ${localRowsRead() - r0}行(${((Date.now() - t0) / 1000).toFixed(1)}秒)・${saved}`);
+  useMemoryResults(data.results, data.races);
+  nightlyData = data;
+  return data;
+}
+
 if (D1_TOKEN) {
   d1 = createD1Rest({ accountId: ACCOUNT_ID, databaseId: DATABASE_ID, token: D1_TOKEN });
   ({ backtestChunk } = await import("../functions/api/_lib/pace-score.js"));
@@ -136,8 +176,8 @@ async function withinBudget(what, estRows = 0) {
 
 // 出走馬の全戦績を1回の実行の間使い回す(2026-10-27。D1 の読み取りを減らす。_lib/pace-score.js の scoreRaces の runsCache)
 const runsCache = new Map();
-// 2a で全着順・レースをメモリに読んだ回は、採点の出走馬(レースごと)と全馬の戦績をそこから作り、D1 に問い合わせない(2026-12-19。
-// 12/18 は比率の計算のこの2つの問い合わせで約77万行〈1日の読み取りの約23%〉。2a を読まなかった回は以前どおり D1 から)
+// 写し(getNightlyData)を用意した回は、採点の出走馬(レースごと)と全馬の戦績をそこから作り、D1 に問い合わせない(2026-12-19。
+// 12/18 は比率の計算のこの2つの問い合わせで約77万行〈1日の読み取りの約23%〉。2026-12-21〜 計算待ちがあれば写しを用意する)
 let memResultsByRace = null;
 function useMemoryResults(results, races) {
   const byRace = new Map();
@@ -208,6 +248,8 @@ async function processItem(it) {
 //   "full"(毎朝 7:47 の定時起動): 全件を読む(約22万行)。新しく不足が出たレースもここで見つける
 //   "flagged"(管理画面の「点検し直す」): 前回の点検で不足のあったレース(races の部分の race_ids)だけを id で読み直す(数千〜数万行)。
 //   12/16 は「点検し直す」を約11回押し、全件読みで約220万行を使って D1 の読み取り上限を超えたため。保存済みの一覧が無ければ全件
+// 2026-12-21〜 写し(getNightlyData)を使えるときは、どちらも写しで全件を数える(D1 は変わったレースだけ読む)。
+//   写しが使えない回の "flagged" だけ、以前どおり不足のあったレースを id で読む(全件を読んで写しを作るより軽い)
 const FORCE_AUDIT = process.env.FORCE_AUDIT === "1";
 if (FORCE_AUDIT) {
   let failed = null;
@@ -245,6 +287,8 @@ if (FORCE_AUDIT) {
     const RESULT_COLS = "id, race_id, status, jockey, time_text, corner_positions, final_furlong_time, win_popularity, body_weight, body_weight_change, win_odds";
     let flaggedIds = null;
     let saved = null;
+    const useSnapshot = scope === "full" || snapshotUsable();
+    if (useSnapshot) scope = "full";
     if (scope === "flagged") {
       saved = await loadDataAudit(d1).catch(() => null);
       if (Array.isArray(saved?.races?.race_ids)) flaggedIds = saved.races.race_ids.map(Number).filter(Number.isInteger);
@@ -252,26 +296,17 @@ if (FORCE_AUDIT) {
     }
     let races, results;
     if (flaggedIds) {
-      // 不足のあったレースだけを id で読む(IN 句の ? は 1文につき最大90個。D1 の上限 100)
-      const readByIds = async (sql, stage, label) => {
-        const out = [];
-        for (let i = 0; i < flaggedIds.length; i += 90) {
-          const ids = flaggedIds.slice(i, i + 90);
-          const { results: rows } = await d1.prepare(sql.replace("?IDS", ids.map(() => "?").join(","))).bind(...ids).all();
-          out.push(...rows);
-          await progress(stage, label, Math.min(i + 90, flaggedIds.length), flaggedIds.length);
-        }
-        return out;
-      };
-      await progress(1, `不足のあった${flaggedIds.length}レースを読んでいます`);
-      races = new Map((await readByIds(`SELECT ${RACE_COLS} FROM races WHERE id IN (?IDS)`, 1, `不足のあった${flaggedIds.length}レースを読んでいます`)).map((r) => [r.id, r]));
+      // 不足のあったレースだけを id で読む
+      const label1 = `不足のあった${flaggedIds.length}レースを読んでいます`;
+      await progress(1, label1);
+      races = new Map((await readByIds(`SELECT ${RACE_COLS} FROM races WHERE id IN (?IDS)`, flaggedIds, (d, t) => progress(1, label1, d, t))).map((r) => [r.id, r]));
       await progress(2, "その全着順を読んでいます");
-      results = await readByIds(`SELECT ${RESULT_COLS} FROM race_results WHERE race_id IN (?IDS)`, 2, "その全着順を読んでいます");
+      results = await readByIds(`SELECT ${RESULT_COLS} FROM race_results WHERE race_id IN (?IDS)`, flaggedIds, (d, t) => progress(2, "その全着順を読んでいます", d, t));
     } else {
+      // 写し(前回から変わったレースだけ D1 から読む。写しが無ければ全件を読み、途中経過を出す)。列は写しのほうが多い(点検の列を含む)
       await progress(1, "レースを読んでいます");
-      races = new Map((await readAll("races", RACE_COLS, 1000, 1, "レースを読んでいます")).map((r) => [r.id, r]));
-      await progress(2, "全着順を読んでいます");
-      results = await readAll("race_results", RESULT_COLS, 5000, 2, "全着順を読んでいます");
+      ({ races, results } = await getNightlyData((table, cols, page) =>
+        table === "races" ? readAll("races", cols, page, 1, "レースを読んでいます") : progress(2, "全着順を読んでいます").then(() => readAll("race_results", cols, page, 2, "全着順を読んでいます"))));
     }
     const audit = computeRaceAudit(races, results, today);
     if (flaggedIds) {
@@ -318,7 +353,8 @@ let historyFailed = null;
 let pickStatsFailed = null;
 let auditFailed = null;
 // FORCE_AUDIT=1 は 2026-12-16〜 上の「点検だけの回」で終わる(12/14〜12/16 はここで 2a の読み取りをして点検と一緒に他も数え直していた)
-if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await withinBudget("換算の比と偏り(2a)", 400000))) {
+// 読む行の見込み: 写しが使えれば変わったレースの分だけ(多くて数万行)、無ければ全件(約30万行)
+if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await withinBudget("換算の比と偏り(2a)", snapshotUsable() ? 50000 : 400000))) {
   try {
     const { distanceRatiosState, computeConversionTables } = await import("../functions/api/_lib/distance-ratios.js");
     const { computeHorseRanking, loadHorseRanking } = await import("../functions/api/_lib/horse-ranking.js");
@@ -359,15 +395,12 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     let races = null, results = null, marker = 0;
     if (doConversion || rankingMissing || historyMissing || pickStatsMissing || auditMissing) {
       const readAll = readAllById;
-      // race_name・class_flags・payouts(2026-11-10)は推奨馬比較用(読む行は同じ。払戻の JSON で1行が大きいので1回1000行)
-      // weather・finish_order(2026-12-12)はデータ点検用(読む行は同じ)
-      races = new Map((await readAll("SELECT id, race_date, race_number, track, course_type, distance, track_condition, weather, finish_order, race_name, class_flags, payouts FROM races", 1000)).map((r) => [r.id, r]));
-      // corner_positions・final_furlong_time(2026-11-07)は展開・同コースの物差し用(読む行は同じ)
-      // horse_number・jockey・sex_age・weight_carried・body_weight(2026-11-10)は推奨馬比較の採点用(読む行は同じ)
-      // win_popularity(2026-12-07)は予想人気の式の材料、win_odds(同日。@STEP: race_results_win_odds)は予想人気の検証用(読む行は同じ)
-      results = await readAll("SELECT id, horse_key, horse_name, race_id, status, finish_position, time_text, corner_positions, final_furlong_time, horse_number, jockey, sex_age, weight_carried, body_weight, body_weight_change, win_popularity, win_odds FROM race_results", 5000);
+      // races・race_results は写し(2026-12-21〜。getNightlyData。列は scripts/lib/d1-snapshot.mjs の SNAP_RACE_COLS・SNAP_RESULT_COLS)。
+      // race_name・class_flags・payouts(2026-11-10)は推奨馬比較用、weather・finish_order(2026-12-12)はデータ点検用、
+      // corner_positions・final_furlong_time(2026-11-07)は展開・同コースの物差し用、horse_number・jockey・sex_age・weight_carried・body_weight(2026-11-10)は
+      // 推奨馬比較の採点用、win_popularity・win_odds(2026-12-07)は予想人気の式の材料と検証用
+      ({ races, results } = await getNightlyData());
       marker = results.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
-      useMemoryResults(results, races);
       // 出走回数・勝利回数のトップ10(失敗しても換算の比は続ける)
       try {
         const ranking = computeHorseRanking(results, races, await loadHorseAliasMap(d1));
@@ -567,6 +600,15 @@ if (process.env.ADJUST_DEFAULT === "true" && (await withinBudget("評価点の�
 // ---- 1. 比率 ----
 const items = await loadQueue();
 console.log(`比率の計算待ち ${items.length}件(採点: ${d1 ? "Node〈D1 を API で読む〉" : "採点の API"})`);
+// 計算待ちがあれば写しを用意し、採点の出走馬・戦績を D1 に問い合わせない(2026-12-21。12/20 は 2a を読まなかった回が計算待ち14件を
+// D1 の問い合わせで採点し約27万行)。写しが無い回は全件を読むことになる(約30万行)ので、計算待ちが多いときだけ(1件 約2万行)
+if (d1 && !nightlyData && items.some((it) => !it.manual) && (snapshotUsable() || items.length >= 10) && (await withinBudget("写しの用意", snapshotUsable() ? 50000 : 400000))) {
+  try {
+    await getNightlyData();
+  } catch (e) {
+    console.error(`写し: 用意に失敗(D1 の問い合わせで採点する) ${e.message}`);
+  }
+}
 let pending = items;
 const failures = new Map();
 const doneKeys = new Set(); // 計算し終えた条件(2026-11-18。打ち切りで始めなかった条件を「完了」に数えないため)
@@ -652,7 +694,11 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング", 300000)))
         const g = groups.get(it.group_id);
         if (g) imported.push({ user_id: g.user_id, race_id: g.race_id, race_date: g.race_date, track: g.track, race_number: g.race_number, bet_type: it.bet_type, amount: it.amount, payout: it.payout, selections: it.selections });
       }
-      const cancelled = new Set((await pageAll("SELECT id, json_extract(payouts, '$.race_cancelled') AS c FROM races", 5000)).filter((r) => Number(r.c) === 1).map((r) => Number(r.id)));
+      // 取りやめのレース: 写しを用意した回はそこから(D1 を読まない)
+      const cancelledOf = (payouts) => { try { return Number(JSON.parse(payouts || "null")?.race_cancelled) === 1; } catch { return false; } }; // json_extract と同じ(true は 1)
+      const cancelled = nightlyData
+        ? new Set([...nightlyData.races.values()].filter((r) => cancelledOf(r.payouts)).map((r) => Number(r.id)))
+        : new Set((await pageAll("SELECT id, json_extract(payouts, '$.race_cancelled') AS c FROM races", 5000)).filter((r) => Number(r.c) === 1).map((r) => Number(r.id)));
       // 払戻が未確定の購入のレースだけ、結果(着順か払戻レート)が出ているかを見る(90件ずつ。100バインド上限)
       const pendingIds = [...new Set(tickets.filter((t) => t.payout == null && t.race_id != null).map((t) => Number(t.race_id)))];
       const raceRows = [];

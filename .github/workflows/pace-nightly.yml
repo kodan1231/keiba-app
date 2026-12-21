@@ -13,6 +13,9 @@
 # 4時間遅れても開催日の朝までに終わるよう夜のうちに始め、3:17 は遅い時間に取り込んだ結果の分を拾う。
 # 2026-12-16: 日本時間 7:47 にデータ点検の数え直しを足した(ユーザー要望。D1 の1日の上限が戻る朝9時の前に、その日の最新の状況を数える。
 # 「点検し直す」と同じ: FORCE_AUDIT=1 の「点検だけの回」(2026-12-16〜 点検だけを数えて終わる)。混み合う0分を避け、少し遅れても9時までに終わるよう 8時より前にした)。
+# 2026-12-21: races・race_results の写し(.nightly-snapshot。scripts/lib/d1-snapshot.mjs)を GitHub Actions のキャッシュに置き、次の回が持ち帰る。
+# 次の回は前回から変わったレースだけ D1 から読む(以前は回ごとに全件約30万行を読み直していた)。キャッシュの名前は回ごとに変え(上書きできないため)、
+# 持ち帰るのはいちばん新しいもの。写しにはレースと全着順(公開されている競走の情報)だけを入れる(公開リポジトリのため購入・ユーザーの情報は入れない)。
 name: pace-nightly
 
 on:
@@ -66,6 +69,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      # 前の回の写し(無ければ全件を読む)
+      - name: 前の回の races・race_results の写しを持ち帰る
+        uses: actions/cache/restore@v4
+        with:
+          path: .nightly-snapshot
+          key: nightly-snapshot-v1-${{ github.run_id }}
+          restore-keys: nightly-snapshot-v1-
       - name: 比率の計算待ちと距離の換算の比を計算して保存
         run: node scripts/pace-nightly.mjs
         env:
@@ -79,3 +89,10 @@ jobs:
           AUDIT_SCOPE: ${{ github.event.schedule == '47 22 * * *' && 'full' || 'flagged' }}
           ADJUST_DEFAULT: ${{ inputs.adjust_default || 'false' }}
           BACKFILL_SIGNALS: ${{ inputs.backfill_signals || 'false' }}
+      # 写しを作った回だけ保存する(計算が途中で失敗しても、写しは用意した時点で書いてある)
+      - name: races・race_results の写しを保存する
+        if: always() && hashFiles('.nightly-snapshot/data.json.gz') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .nightly-snapshot
+          key: nightly-snapshot-v1-${{ github.run_id }}-${{ github.run_attempt }}

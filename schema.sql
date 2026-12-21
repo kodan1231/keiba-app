@@ -836,6 +836,50 @@ BEGIN
      WHERE OLD.race_id IS NOT NEW.race_id OR OLD.horse_name IS NOT NEW.horse_name
     ON CONFLICT(tbl, race_id) DO UPDATE SET claimed = 0 WHERE claimed = 1;
 END;
+-- 2026-12-21(@STEP: nightly_snapshot_dirty)。夜間の計算の races・race_results の写し(scripts/lib/d1-snapshot.mjs。docs/design/ops.md「夜間の計算の写し」)の
+-- 「前回から変わったレース」の控え(tbl='nightly_snapshot')。写しに入れる列が本当に変わったときだけ控える。すでに控えてあれば書かない
+-- (書き込みは変わったレース1件につき1行。取り込みの1行ごとには増えない)。claimed は夜間の計算の回の token(0 = まだ写しに入れていない)。
+-- 処理中(claimed <> 0)に変わったら 0 に戻し、次の回にもう一度読ませる。印の付け替え・消すのは POST /api/cron/snapshot-dirty
+CREATE TRIGGER IF NOT EXISTS trg_nsnap_races_ins AFTER INSERT ON races
+BEGIN
+  INSERT INTO cache_dirty (tbl, race_id) VALUES ('nightly_snapshot', NEW.id)
+    ON CONFLICT(tbl, race_id) DO UPDATE SET claimed = 0 WHERE claimed <> 0;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_nsnap_races_del AFTER DELETE ON races
+BEGIN
+  INSERT INTO cache_dirty (tbl, race_id) VALUES ('nightly_snapshot', OLD.id)
+    ON CONFLICT(tbl, race_id) DO UPDATE SET claimed = 0 WHERE claimed <> 0;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_nsnap_races_upd AFTER UPDATE ON races
+BEGIN
+  INSERT INTO cache_dirty (tbl, race_id)
+    SELECT 'nightly_snapshot', NEW.id
+     WHERE OLD.id IS NOT NEW.id OR OLD.race_date IS NOT NEW.race_date OR OLD.race_number IS NOT NEW.race_number OR OLD.track IS NOT NEW.track
+        OR OLD.course_type IS NOT NEW.course_type OR OLD.distance IS NOT NEW.distance OR OLD.track_condition IS NOT NEW.track_condition OR OLD.weather IS NOT NEW.weather
+        OR OLD.finish_order IS NOT NEW.finish_order OR OLD.race_name IS NOT NEW.race_name OR OLD.class_flags IS NOT NEW.class_flags OR OLD.payouts IS NOT NEW.payouts
+    ON CONFLICT(tbl, race_id) DO UPDATE SET claimed = 0 WHERE claimed <> 0;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_nsnap_rr_ins AFTER INSERT ON race_results
+BEGIN
+  INSERT INTO cache_dirty (tbl, race_id) VALUES ('nightly_snapshot', NEW.race_id)
+    ON CONFLICT(tbl, race_id) DO UPDATE SET claimed = 0 WHERE claimed <> 0;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_nsnap_rr_del AFTER DELETE ON race_results
+BEGIN
+  INSERT INTO cache_dirty (tbl, race_id) VALUES ('nightly_snapshot', OLD.race_id)
+    ON CONFLICT(tbl, race_id) DO UPDATE SET claimed = 0 WHERE claimed <> 0;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_nsnap_rr_upd AFTER UPDATE ON race_results
+BEGIN
+  INSERT INTO cache_dirty (tbl, race_id)
+    SELECT 'nightly_snapshot', r FROM (SELECT NEW.race_id AS r UNION SELECT OLD.race_id)
+     WHERE OLD.id IS NOT NEW.id OR OLD.race_id IS NOT NEW.race_id OR OLD.horse_key IS NOT NEW.horse_key OR OLD.horse_name IS NOT NEW.horse_name
+        OR OLD.status IS NOT NEW.status OR OLD.finish_position IS NOT NEW.finish_position OR OLD.time_text IS NOT NEW.time_text OR OLD.corner_positions IS NOT NEW.corner_positions
+        OR OLD.final_furlong_time IS NOT NEW.final_furlong_time OR OLD.horse_number IS NOT NEW.horse_number OR OLD.jockey IS NOT NEW.jockey OR OLD.sex_age IS NOT NEW.sex_age
+        OR OLD.weight_carried IS NOT NEW.weight_carried OR OLD.body_weight IS NOT NEW.body_weight OR OLD.body_weight_change IS NOT NEW.body_weight_change OR OLD.win_popularity IS NOT NEW.win_popularity
+        OR OLD.win_odds IS NOT NEW.win_odds
+    ON CONFLICT(tbl, race_id) DO UPDATE SET claimed = 0 WHERE claimed <> 0;
+END;
 
 -- ============================================================
 -- 16. アプリの設定(app_settings)

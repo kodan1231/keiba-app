@@ -7,3 +7,5 @@ node_modules/
 Thumbs.db
 .dev.vars
 sample/
+# 夜間の計算の races・race_results の写し(scripts/lib/d1-snapshot.mjs。手元で動かしたとき)
+.nightly-snapshot/
