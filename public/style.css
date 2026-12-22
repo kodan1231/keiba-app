@@ -3787,3 +3787,5 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .race-sim-info { min-width: 9em; color: var(--muted, #666); }
 .race-sim canvas { display: block; max-width: 100%; height: auto !important; border: 1px solid var(--line, #ddd); border-radius: 6px; background: #fbfaf6; }
 .race-sim-strip { margin-top: 6px; }
+.race-sim-box > summary { cursor: pointer; list-style: revert; }
+.race-sim-box:not([open]) { margin-bottom: 12px; }

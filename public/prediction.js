@@ -1819,15 +1819,33 @@ function paceFinishSectionHtml(rf, horses, tuned) {
 // レースシミュレーション(2026-12-22 ユーザー要望。仮想着順の下)。材料が無ければ出さない。ゲストも見られる
 function raceSimSectionHtml() {
   if (!raceSimInput || !raceSimModule) return "";
-  return `<h3 class="pace-heading">レースシミュレーション</h3>
-    <p class="finish-note">脚質と予想ペースで序盤の隊列を作り、残り約600mから仮想着順の着差へ寄せた予測の動きです。コースは1周と直線の長さだけ合わせた楕円です。</p>
-    <div class="race-sim"></div>`;
+  // 開け閉めできる(2026-12-22 ユーザー要望)。開いているかは端末に覚える(最初は開く)
+  return `<details class="race-sim-box" ${raceSimOpen() ? "open" : ""}>
+    <summary class="pace-heading">レースシミュレーション</summary>
+    <p class="finish-note">近走の位置取りと予想ペースで序盤の隊列を作り、残り約600mから仮想着順の着差へ寄せた予測の動きです。コースは1周と直線の長さだけ合わせた楕円です。</p>
+    <div class="race-sim"></div>
+  </details>`;
+}
+
+const RACE_SIM_OPEN_KEY = "raceSimOpen";
+function raceSimOpen() {
+  try { return localStorage.getItem(RACE_SIM_OPEN_KEY) !== "0"; } catch { return true; }
 }
 
 function setupRaceSim() {
   if (raceSimStop) { raceSimStop(); raceSimStop = null; }
-  const root = recommendEl?.querySelector(".race-sim");
+  const box = recommendEl?.querySelector(".race-sim-box");
+  const root = box?.querySelector(".race-sim");
   if (!root || !raceSimInput || !raceSimModule) return;
+  if (!box.dataset.bound) {
+    box.dataset.bound = "1";
+    box.addEventListener("toggle", () => {
+      try { localStorage.setItem(RACE_SIM_OPEN_KEY, box.open ? "1" : "0"); } catch { /* 保存できなくても開閉はできる */ }
+      if (box.open) setupRaceSim();
+      else { if (raceSimStop) { raceSimStop(); raceSimStop = null; } root.innerHTML = ""; }
+    });
+  }
+  if (!box.open) return; // 閉じている間は作らない(開いたときに作る)
   const sim = raceSimModule.buildRaceSim(raceSimInput);
   if (!sim) { root.innerHTML = `<p class="pace-none">距離・仮想着順が無いため出せません</p>`; return; }
   raceSimStop = raceSimModule.mountRaceSim(root, sim);
