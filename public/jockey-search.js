@@ -1,6 +1,6 @@
 // データ検索画面「騎手検索」タブ(2026-10-03追加)。仕様は docs/design/data-search.md「騎手検索タブ」。
 //   GET /api/data-search/jockeys             … 騎手の全件一覧(タブを初めて開いたときに1回だけ取得)
-//   GET /api/data-search/jockey-stats?name=  … 通算・脚質別・年度別・コース別の成績
+//   GET /api/data-search/jockey-stats?name=  … 通算・脚質別・年度別・距離別・コース別の成績
 // 候補の絞り込み(部分一致)は取得済みの一覧から画面側で行う(入力のたびにAPIを呼ばない)。
 // escapeHtml / escapeAttr / formatCourseText は utils.js のものを使う。
 // data-search.js のタブ切り替えから jsInit() が1回だけ呼ばれる。
@@ -113,6 +113,11 @@ function jsRenderDetail(data) {
   jsEls.yearTable.innerHTML = years.length
     ? jsTableHtml("年度", years, (r) => `${r.year}年`)
     : `<tbody><tr><td>過去${JS_YEAR_TABLE_YEARS}年(${fromYear}年以降)の騎乗データはありません</td></tr></tbody>`;
+  // 距離別(2026-12-22。全競馬場の通算。芝 → ダート → 障害、その中は短距離 → 長距離。API が距離帯の順で返す)
+  const distRows = [...(data.byDistance || [])].sort((a, b) => courseTypeOrderIndex(a.course_type) - courseTypeOrderIndex(b.course_type));
+  jsEls.distanceTable.innerHTML = distRows.length
+    ? jsTableHtml("距離", distRows, (r) => `${r.course_type || "不明"} ${r.band}`)
+    : "<tbody><tr><td>騎乗データがありません</td></tr></tbody>";
   jsEls.courseTable.innerHTML = jsCourseTableHtml(data.byCourse || []);
   jsSetupCourseToggles(jsEls.courseTable);
   jsEls.detail.hidden = false;
@@ -212,6 +217,7 @@ function jsInit() {
   jsEls.totalTable = document.getElementById("js-total-table");
   jsEls.styleTable = document.getElementById("js-style-table");
   jsEls.yearTable = document.getElementById("js-year-table");
+  jsEls.distanceTable = document.getElementById("js-distance-table");
   jsEls.courseTable = document.getElementById("js-course-table");
 
   jsEls.search.addEventListener("input", jsRenderCandidates);
