@@ -66,6 +66,18 @@ test("buildRaceSim: タイムが無ければ既定の速さ、材料が足りな
   assert.equal(buildRaceSim({ ...base, horses: horses.slice(0, 1) }), null);
 });
 
+test("buildRaceSim: 1角・3角・4角の時点(短い距離は1角が無い。直線のコースは無し)", () => {
+  const sim = buildRaceSim({ ...base, distance: 2000, track: "中山" });
+  assert.deepEqual(sim.corners.map((c) => c.label), ["1角", "3角", "4角"]);
+  for (const c of sim.corners) {
+    const lead = Math.max(...sim.at(c.t).map((r) => r.x));
+    assert.ok(lead <= c.x + 1e-6 && c.x - lead < 10, c.label); // 道中は先頭の馬が基準の点より少し後ろのことがある
+  }
+  assert.ok(sim.corners[0].t < sim.corners[1].t && sim.corners[1].t < sim.corners[2].t);
+  assert.deepEqual(buildRaceSim({ ...base, distance: 1200, track: "中山" }).corners.map((c) => c.label), ["3角", "4角"]);
+  assert.deepEqual(buildRaceSim({ ...base, distance: 1000, track: "新潟" }).corners, []);
+});
+
 test("coursePoint・courseShapeOf: 1周で元の点に戻る。新潟芝1000は直線", () => {
   const c = { ...courseShapeOf("中山", "芝", 2000), dir: "右" };
   const a = coursePoint(c, 0), b = coursePoint(c, c.lap);

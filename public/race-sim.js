@@ -156,7 +156,28 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
     return rows;
   };
   const dir = direction === "左" || direction === "右" ? direction : LEFT_TRACKS.has(String(track || "").trim()) ? "左" : "右";
-  return { distance: D, duration, winTime, course: { ...courseShapeOf(track, courseType, D), dir }, horses: sims, at };
+  const course = { ...courseShapeOf(track, courseType, D), dir };
+  // 先頭がその地点に着く時刻(二分法)
+  const timeAtLead = (x) => {
+    let lo = 0, hi = winTime;
+    for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (leadAt(mid) < x) lo = mid; else hi = mid; }
+    return hi;
+  };
+  const corners = cornerPointsOf(course, D).map((c) => ({ ...c, t: timeAtLead(c.x) }));
+  return { distance: D, duration, winTime, course, horses: sims, at, corners };
+}
+
+// 1角・3角・4角の地点(スタートからの距離。2026-12-22 ユーザー要望。ボタンでその時点へ飛ぶ)。最後の周の角を、ゴール前の直線の手前の
+// 曲がり(3角・4角)と、その前の曲がり(1角・2角)の中で近似する(角の通過順と同じ考え方)。スタートより前(距離の5%未満)の角は出さない。直線のコースは無し
+export function cornerPointsOf(course, D) {
+  if (course.straightOnly) return [];
+  const S = course.straight, turn = Math.PI * ((course.lap - 2 * S) / (2 * Math.PI));
+  const pts = [
+    { label: "1角", x: D - S - turn - S - 0.75 * turn },
+    { label: "3角", x: D - S - 0.75 * turn },
+    { label: "4角", x: D - S - 0.25 * turn },
+  ];
+  return pts.filter((p) => p.x >= 0.05 * D);
 }
 
 // コース上の点(m)。u はゴールから進む向きに測った長さ(0 = ゴール)。lane は内からの位置(1 = 約1.5m)
@@ -198,6 +219,7 @@ export function mountRaceSim(root, sim) {
     <div class="race-sim-controls">
       <button type="button" class="ghost-btn race-sim-play">▶ 再生</button>
       <button type="button" class="ghost-btn race-sim-reset">最初から</button>
+      ${(sim.corners || []).map((c, i) => `<button type="button" class="ghost-btn race-sim-corner" data-corner="${i}">${c.label}</button>`).join("")}
       <label>速さ <select class="race-sim-speed"><option value="1">×1</option><option value="2">×2</option><option value="4" selected>×4</option><option value="8">×8</option></select></label>
       <input type="range" class="race-sim-seek" min="0" max="1000" value="0" aria-label="レースの進み">
       <span class="race-sim-info"></span>
@@ -333,6 +355,11 @@ export function mountRaceSim(root, sim) {
   const pause = () => { playing = false; cancelAnimationFrame(raf); playBtn.textContent = "▶ 再生"; };
   playBtn.addEventListener("click", () => (playing ? pause() : play()));
   root.querySelector(".race-sim-reset").addEventListener("click", () => { pause(); t = 0; drawFrame(0); });
+  // 角のボタン: 先頭がその角に着いた時点の並びへ飛ぶ(一時停止する)
+  root.querySelectorAll(".race-sim-corner").forEach((btn) => btn.addEventListener("click", () => {
+    pause(); t = sim.corners[Number(btn.dataset.corner)].t; drawFrame(t);
+    info.textContent = `${sim.corners[Number(btn.dataset.corner)].label}・${info.textContent}`;
+  }));
   seek.addEventListener("input", () => { pause(); t = (Number(seek.value) / 1000) * sim.duration; drawFrame(t); });
   drawFrame(0); // 自動では再生しない(押したときだけ)
   return () => { stopped = true; cancelAnimationFrame(raf); };
