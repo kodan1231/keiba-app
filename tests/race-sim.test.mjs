@@ -39,6 +39,11 @@ test("buildRaceSim: ハイペースはスローより隊列が長い。回りは
   assert.equal(buildRaceSim({ ...base, track: "東京", direction: "右" }).course.dir, "右");
 });
 
+test("buildRaceSim: 5着の馬がゴールしたところで終わる", () => {
+  const six = [1, 2, 3, 4, 5, 6].map((i) => ({ num: i, waku: i, style: "差し", rank: i, time: 95 + i * 0.2 }));
+  assert.equal(buildRaceSim({ ...base, horses: six }).duration, 96.0);
+});
+
 test("buildRaceSim: タイムが無ければ既定の速さ、材料が足りなければ null", () => {
   const sim = buildRaceSim({ ...base, horses: horses.map((h) => ({ ...h, time: null })) });
   assert.ok(sim.winTime > 90 && sim.winTime < 100);

@@ -43,6 +43,7 @@ const MID_SHIFT = 0.2;      // 道中で仮想着順の着差へ寄せておく�
 const DEFAULT_SPEED = 16.5; // 1着のタイムが無いときの速さ(m/秒)
 const DEFAULT_GAP_SEC = 0.3; // タイムが無いときの1着順あたりの差(秒)
 const MAX_LANE = 7;
+const END_RANK = 5; // この着順の馬がゴールしたら終わり
 
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
@@ -105,7 +106,8 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
     if (s > straightFrom && h.early > h.final + 2) return h.lane + 2 * smooth((s - straightFrom) / (1 - straightFrom) * 2);
     return h.lane;
   };
-  const duration = Math.max(...sims.map((h) => h.time));
+  // 5着の馬がゴールしたところで終える(2026-12-22 ユーザー要望。5頭未満は最後の馬まで)
+  const duration = [...sims].sort((a, b) => a.rank - b.rank)[Math.min(END_RANK, sims.length) - 1].time;
   const at = (t) => {
     const s = Math.min(1, Math.max(0, t / winTime));
     const rows = sims.map((h) => {
@@ -259,7 +261,7 @@ export function mountRaceSim(root, sim) {
     }
     for (const h of rows) dot(sctx, gx(leadX - h.x), 26 + Math.min(MAX_LANE + 2, h.lane) * 9.5, 8, h);
     const rest = Math.max(0, sim.distance - leadX);
-    info.textContent = rows.every((h) => h.done) ? "ゴール" : `残り ${Math.ceil(rest / 10) * 10}m・${t.toFixed(1)}秒`;
+    info.textContent = t >= sim.duration ? "ゴール" : `残り ${Math.ceil(rest / 10) * 10}m・${t.toFixed(1)}秒`;
     seek.value = String(Math.round((t / sim.duration) * 1000));
   };
 
