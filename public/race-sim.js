@@ -254,7 +254,15 @@ export function mountRaceSim(root, sim) {
     mark(0, "#d0231c", "ゴール");
   };
 
-  const drawFrame = (t) => {
+  // 隊列の図の向き(2026-12-22 ユーザー要望。中継のように): 先頭の馬が画面の上で右へ進んでいれば右が先頭、左へ進んでいれば左が先頭。
+  // 曲がりで向きが変わると、約0.6秒かけて図を裏返す(途中は真ん中に寄って入れ替わる)。stripDir: 1 = 右が先頭・-1 = 左が先頭
+  let stripDir = null;
+  const travelDirAt = (x) => {
+    const a = toScreen(coursePoint(c, uOf(sim, x), 0)), b = toScreen(coursePoint(c, uOf(sim, x) + 5, 0));
+    const dx = b.x - a.x, len = Math.hypot(dx, b.y - a.y) || 1;
+    return dx / len > 0.35 ? 1 : dx / len < -0.35 ? -1 : 0; // ほぼ縦に進む間(曲がりの途中)は前の向きのまま
+  };
+  const drawFrame = (t, dtReal = null) => {
     drawTrack();
     const rows = sim.at(t);
     for (const h of [...rows].reverse()) {
@@ -267,7 +275,10 @@ export function mountRaceSim(root, sim) {
     const leadX = Math.max(...rows.map((h) => h.x));
     const maxGap = Math.max(20, ...rows.map((h) => leadX - h.x));
     const pad = 22;
-    const gx = (g) => (mirror ? pad + ((W - 2 * pad) * g) / maxGap : W - pad - ((W - 2 * pad) * g) / maxGap);
+    const want = travelDirAt(Math.min(sim.distance - 1, leadX)) || (stripDir != null ? Math.sign(stripDir) || 1 : mirror ? -1 : 1);
+    if (stripDir == null || dtReal == null) stripDir = want; // 最初・つまみで動かしたときはすぐ合わせる
+    else stripDir += Math.max(-1, Math.min(1, want - stripDir)) * Math.min(1, dtReal / 0.3);
+    const gx = (g) => W / 2 + stripDir * (W / 2 - pad - ((W - 2 * pad) * g) / maxGap);
     sctx.strokeStyle = "#ddd"; sctx.lineWidth = 1; sctx.fillStyle = "#888"; sctx.font = "10px sans-serif"; sctx.textAlign = "center";
     const stepM = maxGap > 60 ? 20 : maxGap > 30 ? 10 : 5;
     for (let g = 0; g <= maxGap; g += stepM) {
@@ -287,7 +298,7 @@ export function mountRaceSim(root, sim) {
     const dt = last ? (now - last) / 1000 : 0;
     last = now;
     t = Math.min(sim.duration, t + dt * Number(speedSel.value || 4));
-    drawFrame(t);
+    drawFrame(t, dt);
     if (t >= sim.duration) { playing = false; playBtn.textContent = "▶ 再生"; return; }
     raf = requestAnimationFrame(loop);
   };
