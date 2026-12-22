@@ -215,10 +215,10 @@ export function mountRaceSim(root, sim) {
   const ctx = canvas.getContext("2d");
   const sctx = strip.getContext("2d");
   ctx.scale(dpr, dpr); sctx.scale(dpr, dpr);
-  // どちらの回りでもゴール前の直線を左から右へ走る(隊列の図の「右が先頭」とそろえる。2026-12-22 ユーザー要望)。
-  // 左回りはそのまま(直線が下)、右回りは上下を反転(直線が上)。以前は右回りを左右反転していた(直線を右から左へ走った)
-  const flipY = c.dir === "右";
-  const toScreen = (p) => ({ x: W / 2 + p.x * scale, y: H / 2 + (flipY ? p.y : -p.y) * scale });
+  // 向き(2026-12-22 ユーザー要望で2回変更): 回りに合わせる。左回りはゴール前の直線(下)を左から右へ、右回りは左右を反転して右から左へ走る。
+  // 隊列の図も同じ向き(左回りは右が先頭、右回りは左が先頭)。途中は「どちらも左から右へ(右回りは上下反転)」だった
+  const mirror = c.dir === "右";
+  const toScreen = (p) => ({ x: W / 2 + (mirror ? -p.x : p.x) * scale, y: H / 2 - p.y * scale });
 
   const dot = (g, x, y, rad, h) => {
     const [bg, ink] = WAKU_COLORS[Number(h.waku)] || ["#888", "#fff"];
@@ -267,7 +267,7 @@ export function mountRaceSim(root, sim) {
     const leadX = Math.max(...rows.map((h) => h.x));
     const maxGap = Math.max(20, ...rows.map((h) => leadX - h.x));
     const pad = 22;
-    const gx = (g) => W - pad - ((W - 2 * pad) * g) / maxGap;
+    const gx = (g) => (mirror ? pad + ((W - 2 * pad) * g) / maxGap : W - pad - ((W - 2 * pad) * g) / maxGap);
     sctx.strokeStyle = "#ddd"; sctx.lineWidth = 1; sctx.fillStyle = "#888"; sctx.font = "10px sans-serif"; sctx.textAlign = "center";
     const stepM = maxGap > 60 ? 20 : maxGap > 30 ? 10 : 5;
     for (let g = 0; g <= maxGap; g += stepM) {
