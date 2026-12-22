@@ -33,13 +33,21 @@ const LEFT_TRACKS = new Set(["東京", "中京", "新潟", "船橋", "川崎", "
 const JRA_TRACKS = new Set(["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"]);
 
 // 序盤の位置(先頭からの差。m)。脚質不明は差しと先行の間
-const STYLE_GAP = { 逃げ: 0, 先行: 4, 差し: 11, 追込: 18 };
-const UNKNOWN_STYLE_GAP = 8;
+// 推定の値(過去のレースの通過順で合わせる。分析は params で差し替えて試す)
+export const SIM_PARAMS = {
+  // 2026-12-22 過去約2万レースの通過順で合わせた(近走3回の最初の角の位置の平均 posRatio を主に使う。脚質は posRatio が無いときだけ)。
+  // 以前は 逃げ0・先行4・差し11・追込18m、不明8m、同じ脚質の中は1.2mずつ
+  styleGap: { 逃げ: 0, 先行: 6, 差し: 18, 追込: 30 },
+  unknownGap: 20,
+  groupStep: 0.3,  // 同じ組の中で、仮想着順の1つ下ごとに後ろへ(m)
+  paceSpread: { high: 1.4, middle: 1, slow: 0.7 },
+  lastRunM: 600,   // 残りこの距離から仮想着順の着差へ寄せる
+  midShift: 0.2,   // 道中で仮想着順の着差へ寄せておく割合
+  lastPow: 1.2,    // 終盤の寄せ方(大きいほどゴール近くで寄せる)
+  ratioGap: 36,    // posRatio が 1(最後方)のときの先頭からの差(m)
+};
 const STYLE_LANE = { 逃げ: 0, 先行: 1, 差し: 2.5, 追込: 3.5 };
-const PACE_SPREAD = { high: 1.4, middle: 1, slow: 0.7 };
 const START_PHASE = 0.12;   // スタートから隊列ができるまで(レースの進みの割合)
-const LAST_RUN_M = 600;     // 残りこの距離から仮想着順の着差へ寄せる
-const MID_SHIFT = 0.2;      // 道中で仮想着順の着差へ寄せておく割合
 const DEFAULT_SPEED = 16.5; // 1着のタイムが無いときの速さ(m/秒)
 const DEFAULT_GAP_SEC = 0.3; // タイムが無いときの1着順あたりの差(秒)
 const MAX_LANE = 7;
@@ -57,7 +65,8 @@ export function courseShapeOf(track, courseType, distance) {
 
 // horses: [{ num, waku, style, rank, time }](time は仮想着順のゴールタイム。秒。無ければ null)
 // 返り値: { distance, duration, winTime, course, horses, at(t) } … at(t) は t 秒の各馬 { num, x(スタートからの距離 m), gap(先頭からの差 m), lane, done }
-export function buildRaceSim({ distance, track, courseType, direction, paceType, horses }) {
+export function buildRaceSim({ distance, track, courseType, direction, paceType, horses, params = null }) {
+  const P = params ? { ...SIM_PARAMS, ...params } : SIM_PARAMS;
   const D = Number(distance);
   const list = (horses || []).filter((h) => Number(h.rank) > 0);
   if (!(D > 0) || list.length < 2) return null;
@@ -66,16 +75,20 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
   const winTime = Number(byRank[0].time) > 0 ? Number(byRank[0].time) : D / DEFAULT_SPEED;
   const v = D / winTime;
   const timeOf = (h) => (Number(h.time) > 0 && Number(byRank[0].time) > 0 ? Number(h.time) : winTime + (h.rank - 1) * DEFAULT_GAP_SEC);
-  const spread = (PACE_SPREAD[paceType] || 1) * Math.min(1.3, Math.max(0.6, n / 14));
+  const spread = (P.paceSpread[paceType] || 1) * Math.min(1.3, Math.max(0.6, n / 14));
   // 序盤の差: 脚質の位置+同じ脚質の中は仮想着順の上の馬ほど前(1.2m ずつ)
   const groupIdx = new Map();
   const early = new Map();
   for (const h of byRank) {
-    const base = h.style in STYLE_GAP ? STYLE_GAP[h.style] : UNKNOWN_STYLE_GAP;
-    const k = h.style in STYLE_GAP ? h.style : "?";
+    // posRatio(近走の最初の角の位置 ÷ 頭数の平均。0〜1)があればそれで、無ければ脚質で
+    const ratio = Number(h.posRatio);
+    const hasRatio = h.posRatio != null && Number.isFinite(ratio);
+    const known = h.style in P.styleGap;
+    const base = hasRatio ? ratio * P.ratioGap : known ? P.styleGap[h.style] : P.unknownGap;
+    const k = hasRatio ? "r" : known ? h.style : "?";
     const i = groupIdx.get(k) || 0;
     groupIdx.set(k, i + 1);
-    early.set(h, (base + i * 1.2) * spread);
+    early.set(h, (base + i * P.groupStep) * spread);
   }
   const minEarly = Math.min(...early.values());
   const sims = list.map((h) => ({
@@ -87,16 +100,17 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
     early: early.get(h) - minEarly,
     final: (timeOf(h) - winTime) * v,
     gate: n > 1 ? ((Number(h.num) || 1) - 1) / Math.max(1, Math.max(...list.map((x) => Number(x.num) || 1)) - 1) * MAX_LANE : 0,
-    lane: h.style in STYLE_LANE ? STYLE_LANE[h.style] : 2,
+    // 内外: 近走の位置取りがあれば前の馬ほど内、無ければ脚質で
+    lane: h.posRatio != null && Number.isFinite(Number(h.posRatio)) ? Number(h.posRatio) * 3.5 : h.style in STYLE_LANE ? STYLE_LANE[h.style] : 2,
   }));
-  const lastFrom = Math.max(START_PHASE + 0.05, 1 - LAST_RUN_M / D);
+  const lastFrom = Math.max(START_PHASE + 0.05, 1 - P.lastRunM / D);
   const gapAt = (s, h) => {
     if (s <= START_PHASE) return h.early * smooth(s / START_PHASE);
     if (s >= 1) return h.final;
-    // 道中は少しずつ(MID_SHIFT まで)、残り約600mから残りを寄せる
+    // 道中は少しずつ(midShift まで)、残り lastRunM から残りを寄せる
     const w = s < lastFrom
-      ? MID_SHIFT * smooth((s - START_PHASE) / (lastFrom - START_PHASE))
-      : MID_SHIFT + (1 - MID_SHIFT) * Math.pow(smooth((s - lastFrom) / (1 - lastFrom)), 1.2);
+      ? P.midShift * smooth((s - START_PHASE) / (lastFrom - START_PHASE))
+      : P.midShift + (1 - P.midShift) * Math.pow(smooth((s - lastFrom) / (1 - lastFrom)), P.lastPow);
     return h.early + (h.final - h.early) * w;
   };
   const laneAt = (s, h) => {
@@ -201,8 +215,10 @@ export function mountRaceSim(root, sim) {
   const ctx = canvas.getContext("2d");
   const sctx = strip.getContext("2d");
   ctx.scale(dpr, dpr); sctx.scale(dpr, dpr);
-  const mirror = c.dir === "右";
-  const toScreen = (p) => ({ x: W / 2 + (mirror ? -p.x : p.x) * scale, y: H / 2 - p.y * scale });
+  // どちらの回りでもゴール前の直線を左から右へ走る(隊列の図の「右が先頭」とそろえる。2026-12-22 ユーザー要望)。
+  // 左回りはそのまま(直線が下)、右回りは上下を反転(直線が上)。以前は右回りを左右反転していた(直線を右から左へ走った)
+  const flipY = c.dir === "右";
+  const toScreen = (p) => ({ x: W / 2 + p.x * scale, y: H / 2 + (flipY ? p.y : -p.y) * scale });
 
   const dot = (g, x, y, rad, h) => {
     const [bg, ink] = WAKU_COLORS[Number(h.waku)] || ["#888", "#fff"];

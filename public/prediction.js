@@ -1564,7 +1564,7 @@ function paceTotalSectionHtml(entries) {
   // レースシミュレーション(2026-12-22): 仮想着順(調整した並び)と脚質。描画は renderPace の後(setupRaceSim)
   raceSimInput = finishHorses && finishHorses.length === rf.horses.length ? {
     distance: selectedRace.distance, track: selectedRace.track, courseType: selectedRace.course_type, direction: selectedRace.course_direction, paceType: rf.pace_type,
-    horses: rf.horses.map((h, i) => ({ num: h.horse_number, waku: h.waku_number, style: h.style, rank: finishHorses[i]?.rank, time: finishHorses[i]?.time })),
+    horses: rf.horses.map((h, i) => ({ num: h.horse_number, waku: h.waku_number, style: h.style, posRatio: h.pos_ratio, rank: finishHorses[i]?.rank, time: finishHorses[i]?.time })),
   } : null;
   // 予想人気(2026-12-07。サーバーの popularity。horses と同じ並び)
   const popOf = new Map(Array.isArray(rf.popularity) ? rf.horses.map((h, i) => [h, rf.popularity[i]]) : []);

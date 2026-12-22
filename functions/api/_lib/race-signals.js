@@ -57,7 +57,7 @@ export async function getRaceFactorsBody(db, race) {
 // 4: 2026-12-07 予想人気の材料(馬ごとの prev〈近3走の人気・着順・頭数〉と騎手の parts〈格・腕〉)を応答に入れた
 // 5: 2026-12-07 同日 予想人気の材料を増やした(prev の代わりに hist〈近走・時計差・クラス・間隔・替わり・乗り替わり〉と ped〈調教師・父〉)
 // 6: 2026-12-07 同日 馬ごとの脚質 style(「逃げ」「先行」「差し」「追込」| null)を入れた(予想登録画面の「その日の傾向で調整」)
-const FACTOR_BODY_VERSION = 6;
+const FACTOR_BODY_VERSION = 7; // 7: 各馬に pos_ratio(2026-12-22)
 
 async function factorInputs(db, race) {
   const [scoreSettings, gradedMap, distanceRatios, courseHistory, versions] = await Promise.all([
@@ -176,7 +176,9 @@ async function computeRaceFactorsBody(db, race, entries, inputs) {
     // hist・ped: 予想人気の材料(2026-12-07。_lib/popularity.js の popularityHistoryOf・popularityPedigreeOf)
     const hist = popularityHistoryOf(runsByHorse.get(key), race, e.jockey || null, ctx);
     const ped = popularityPedigreeOf(pedigreeByKey.get(key));
-    return { horse_name: e.horse_name, horse_number: e.horse_number ?? null, waku_number: e.waku_number ?? null, jockey: e.jockey || null, factors, total_adjust: ta, hist, ped, style: rf.styles?.get(key) || null };
+    return { horse_name: e.horse_name, horse_number: e.horse_number ?? null, waku_number: e.waku_number ?? null, jockey: e.jockey || null, factors, total_adjust: ta, hist, ped, style: rf.styles?.get(key) || null,
+      // 近走3回の最初の角の位置の平均(0〜1。レースシミュレーション。2026-12-22)
+      pos_ratio: rf.posRatios?.get(key) != null ? Math.round(rf.posRatios.get(key) * 1000) / 1000 : null };
   });
   return { pace_type: rf.pace_type, counts: rf.counts, horses, data_shortage: dataShortageOf(race, rf, runners) };
 }

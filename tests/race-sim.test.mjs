@@ -39,6 +39,12 @@ test("buildRaceSim: ハイペースはスローより隊列が長い。回りは
   assert.equal(buildRaceSim({ ...base, track: "東京", direction: "右" }).course.dir, "右");
 });
 
+test("buildRaceSim: 近走の位置取り(posRatio)があれば脚質より優先", () => {
+  const hs = horses.map((h) => ({ ...h, posRatio: h.num === 1 ? 0 : 0.8 }));
+  const mid = buildRaceSim({ ...base, horses: hs }).at(48).sort((a, b) => b.x - a.x);
+  assert.equal(mid[0].num, 1); // 脚質は追込でも、近走で先頭なら前
+});
+
 test("buildRaceSim: 5着の馬がゴールしたところで終わる", () => {
   const six = [1, 2, 3, 4, 5, 6].map((i) => ({ num: i, waku: i, style: "差し", rank: i, time: 95 + i * 0.2 }));
   assert.equal(buildRaceSim({ ...base, horses: six }).duration, 96.0);

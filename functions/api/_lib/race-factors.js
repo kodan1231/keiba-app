@@ -56,6 +56,7 @@ import { PACE_FACTOR_KEYS } from "../../../public/recommend-marks.js";
 // 2026-10-14: sexage(性齢)・weight(馬体重)・course(同コース)を追加。2026-10-15: week(週目)を追加
 // 2026-11-24〜 一覧は画面と共用の public/recommend-marks.js に1か所
 export const FACTOR_KEYS = PACE_FACTOR_KEYS;
+const POS_RATIO_RUNS = 3; // 近走の位置取りに使う走の数(レースシミュレーション。2026-12-22)
 // 週目(2026-10-15)
 const MEETING_GAP_DAYS = 14;
 export const WEEK_BAND_LABELS = ["", "開幕1-2週", "3-4週", "5-6週", "7週〜"];
@@ -645,6 +646,11 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
     // 展開の脚質(2026-10-15): 取消・除外・中止を除き、通過順のある一番新しい走の最初のコーナー
     const posRun = runs.find((x) => x.status !== "scratched" && x.status !== "excluded" && x.status !== "stopped" && firstCornerPosition(x.corner_positions));
     const paceStyle = posRun ? runningStyleOf(posRun.corner_positions, ctx.fieldSizeByRace.get(Number(posRun.race_id))) : null;
+    // 近走の位置取り(2026-12-22。レースシミュレーションの序盤の隊列): 完走した近走3回の最初の角の位置の平均(0 = 先頭・1 = 最後方)
+    const posRuns = runs.filter((x) => x.status === "finished" && firstCornerPosition(x.corner_positions) && ctx.fieldSizeByRace.get(Number(x.race_id)) > 1).slice(0, POS_RATIO_RUNS);
+    const posRatio = posRuns.length
+      ? posRuns.reduce((a, x) => a + (firstCornerPosition(x.corner_positions) - 1) / (ctx.fieldSizeByRace.get(Number(x.race_id)) - 1), 0) / posRuns.length
+      : null;
     // 間隔の評価点(2026-10-15): 前走(中止を含む)の6か月後の同じ日以降
     const layoffFrom = last ? addMonthsIso(last.race_date, LAYOFF_MONTHS) : null;
     const layoff = Boolean(layoffFrom && layoffFrom <= date);
@@ -710,7 +716,7 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
     else if (lastSel) { timeMode = "last"; sel = lastSel; }
     else { timeMode = "course"; sel = pickTimeRuns(timeCands, date); }
     if (sel) ({ time, tier: timeTier, run: timeRun, kgAdj: timeKgAdj, used: timeUsed, total: timeTotal } = sel);
-    return { key: h.key, h, time, timeTier, timeRun, l3, l3Tier, bodyWeight: weightRun ? Number(weightRun.body_weight) : null, boardIn, boardOut, ranDistance, ranTrack, rodeBefore, jraJockey, homeJockey, prevPos, paceStyle, layoff, timeKgAdj, timeUsed, timeTotal, timeMode, timeMix };
+    return { key: h.key, h, posRatio, time, timeTier, timeRun, l3, l3Tier, bodyWeight: weightRun ? Number(weightRun.body_weight) : null, boardIn, boardOut, ranDistance, ranTrack, rodeBefore, jraJockey, homeJockey, prevPos, paceStyle, layoff, timeKgAdj, timeUsed, timeTotal, timeMode, timeMix };
   });
   let nige = 0, senko = 0, unknown = 0;
   for (const s of styles) {
@@ -1149,5 +1155,6 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
   if (adjust) for (const x of horses) totalAdjust.set(x.key, totalAdjustOf(flags.get(x.key), adjust));
   // 脚質(前走の位置取り。2026-12-07。予想登録画面の「その日の傾向で調整」が逃げ・先行/差し・追込に加点する)
   const styleByKey = new Map(horses.map((x) => [x.key, x.paceStyle || null]));
-  return { pace_type: paceType, counts: { nige, senko, unknown, n }, factors, flags, totalAdjust, styles: styleByKey };
+  const posRatioByKey = new Map(horses.map((x) => [x.key, x.posRatio]));
+  return { pace_type: paceType, counts: { nige, senko, unknown, n }, factors, flags, totalAdjust, styles: styleByKey, posRatios: posRatioByKey };
 }
