@@ -45,6 +45,15 @@ test("buildRaceSim: 近走の位置取り(posRatio)があれば脚質より優�
   assert.equal(mid[0].num, 1); // 脚質は追込でも、近走で先頭なら前
 });
 
+test("buildRaceSim: ゲートから止まった状態で出て、出た直後はゲートの並びのまま", () => {
+  const sim = buildRaceSim(base);
+  const r1 = sim.at(1);
+  assert.ok(Math.max(...r1.map((r) => r.x)) < 1600 / sim.winTime); // 加速中なので一定の速さより遅い
+  assert.ok(Math.max(...r1.map((r) => r.x)) - Math.min(...r1.map((r) => r.x)) < 1.5);
+  assert.ok(r1.every((r) => r.form > 0.9));
+  assert.ok(sim.at(60).every((r) => r.form === 0));
+});
+
 test("buildRaceSim: 5着の馬がゴールしたところで終わる", () => {
   const six = [1, 2, 3, 4, 5, 6].map((i) => ({ num: i, waku: i, style: "差し", rank: i, time: 95 + i * 0.2 }));
   assert.equal(buildRaceSim({ ...base, horses: six }).duration, 96.0);

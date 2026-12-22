@@ -48,9 +48,11 @@ export const SIM_PARAMS = {
 };
 const STYLE_LANE = { 逃げ: 0, 先行: 1, 差し: 2.5, 追込: 3.5 };
 const START_PHASE = 0.12;   // スタートから隊列ができるまで(レースの進みの割合)
+const START_TAU = 1.2;      // ゲートを出てから速さに乗るまで(秒)
 const DEFAULT_SPEED = 16.5; // 1着のタイムが無いときの速さ(m/秒)
 const DEFAULT_GAP_SEC = 0.3; // タイムが無いときの1着順あたりの差(秒)
 const MAX_LANE = 7;
+const START_VIEW = 25; // 隊列の図で、スタート直後に映す長さ(m)
 const END_RANK = 5; // この着順の馬がゴールしたら終わり
 
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -73,7 +75,11 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
   const n = list.length;
   const byRank = [...list].sort((a, b) => a.rank - b.rank);
   const winTime = Number(byRank[0].time) > 0 ? Number(byRank[0].time) : D / DEFAULT_SPEED;
-  const v = D / winTime;
+  // 先頭の進んだ距離(2026-12-22〜 ゲートから止まった状態で出て、約 START_TAU 秒で速さに乗る。1着のタイムでちょうど D)。
+  // 以前は最初から一定の速さ
+  const lossAt = (t) => START_TAU * (1 - Math.exp(-t / START_TAU));
+  const v = D / (winTime - lossAt(winTime));
+  const leadAt = (t) => v * (t - lossAt(t));
   const timeOf = (h) => (Number(h.time) > 0 && Number(byRank[0].time) > 0 ? Number(h.time) : winTime + (h.rank - 1) * DEFAULT_GAP_SEC);
   const spread = (P.paceSpread[paceType] || 1) * Math.min(1.3, Math.max(0.6, n / 14));
   // 序盤の差: 脚質の位置+同じ脚質の中は仮想着順の上の馬ほど前(1.2m ずつ)
@@ -98,8 +104,9 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
     rank: h.rank,
     time: timeOf(h),
     early: early.get(h) - minEarly,
-    final: (timeOf(h) - winTime) * v,
+    final: leadAt(timeOf(h)) - D, // ゴールタイムにちょうど D に着く差
     gate: n > 1 ? ((Number(h.num) || 1) - 1) / Math.max(1, Math.max(...list.map((x) => Number(x.num) || 1)) - 1) * MAX_LANE : 0,
+    gateFrac: ((Number(h.num) || 1) - 1) / Math.max(1, Math.max(...list.map((x) => Number(x.num) || 1)) - 1), // ゲートの並び(0 = 内・1 = 外)
     // 内外: 近走の位置取りがあれば前の馬ほど内、無ければ脚質で
     lane: h.posRatio != null && Number.isFinite(Number(h.posRatio)) ? Number(h.posRatio) * 3.5 : h.style in STYLE_LANE ? STYLE_LANE[h.style] : 2,
   }));
@@ -123,12 +130,16 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
   // 5着の馬がゴールしたところで終える(2026-12-22 ユーザー要望。5頭未満は最後の馬まで)
   const duration = [...sims].sort((a, b) => a.rank - b.rank)[Math.min(END_RANK, sims.length) - 1].time;
   const at = (t) => {
-    const s = Math.min(1, Math.max(0, t / winTime));
+    const lead = leadAt(Math.max(0, t));
+    const s = Math.min(1, Math.max(0, lead / D));
+    // form: ゲートの並びの残り具合(1 = ゲートの中・0 = 隊列ができた。隊列の図の縦の位置に使う)
+    const form = 1 - smooth(s / START_PHASE);
     const rows = sims.map((h) => {
       const gap = gapAt(s, h);
-      const x = Math.min(D, Math.max(0, v * t - gap));
-      return { num: h.num, waku: h.waku, rank: h.rank, x, gap, lane: Math.min(MAX_LANE, laneAt(s, h)), done: x >= D };
+      const x = Math.min(D, Math.max(0, lead - gap));
+      return { num: h.num, waku: h.waku, rank: h.rank, x, gap, lane: Math.min(MAX_LANE, laneAt(s, h)), gateFrac: h.gateFrac, form, done: x >= D };
     });
+    if (form > 0.05) return rows.sort((a, b) => b.x - a.x); // ゲートを出たばかりの間はずらさない(ゲートの並びのまま)
     // 同じ位置で重ならないよう、近い馬(2.5m 以内)が同じ線にいれば外へずらす(前の馬から順に)
     rows.sort((a, b) => b.x - a.x);
     const placed = [];
@@ -207,7 +218,8 @@ export function mountRaceSim(root, sim) {
   const spanY = c.straightOnly ? 60 : 2 * r + 60;
   const scale = W / spanX;
   const H = Math.round(spanY * scale);
-  const SH = 120;
+  // 隊列の図の高さ: ゲートの並び(1頭ずつ縦に)が収まるように頭数で伸ばす
+  const SH = Math.max(120, 40 + sim.horses.length * 8);
   for (const [cv, h] of [[canvas, H], [strip, SH]]) {
     cv.width = Math.round(W * dpr); cv.height = Math.round(h * dpr);
     cv.style.width = `${W}px`; cv.style.height = `${h}px`;
@@ -273,7 +285,9 @@ export function mountRaceSim(root, sim) {
     sctx.clearRect(0, 0, W, SH);
     sctx.fillStyle = "#f6f4ee"; sctx.fillRect(0, 0, W, SH);
     const leadX = Math.max(...rows.map((h) => h.x));
-    const maxGap = Math.max(20, ...rows.map((h) => leadX - h.x));
+    // 見る位置: 先頭が START_VIEW m 進むまではスタートの地点を後ろの端に置き、ゲートから馬が出ていくように見せる(2026-12-22)。その後は先頭に付いていく
+    const cam = Math.max(leadX, START_VIEW);
+    const maxGap = Math.max(START_VIEW, ...rows.map((h) => cam - h.x));
     const pad = 22;
     const want = travelDirAt(Math.min(sim.distance - 1, leadX)) || (stripDir != null ? Math.sign(stripDir) || 1 : mirror ? -1 : 1);
     if (stripDir == null || dtReal == null) stripDir = want; // 最初・つまみで動かしたときはすぐ合わせる
@@ -286,7 +300,16 @@ export function mountRaceSim(root, sim) {
       sctx.beginPath(); sctx.moveTo(x, 14); sctx.lineTo(x, SH - 4); sctx.stroke();
       sctx.fillText(g === 0 ? "先頭" : `${g}m`, x, 10);
     }
-    for (const h of rows) dot(sctx, gx(leadX - h.x), 26 + Math.min(MAX_LANE + 2, h.lane) * 9.5, 8, h);
+    // スタートの線(見える間だけ)
+    if (cam <= maxGap) {
+      const sx = gx(cam);
+      sctx.strokeStyle = "#1c4e9c"; sctx.lineWidth = 2; sctx.beginPath(); sctx.moveTo(sx, 14); sctx.lineTo(sx, SH - 4); sctx.stroke();
+      sctx.fillStyle = "#1c4e9c"; sctx.fillText("スタート", sx, SH - 6);
+    }
+    // 縦: ゲートの中はゲートの並び(内が上)、隊列ができるにつれて内外の位置へ
+    const laneY = (h) => 24 + Math.min(MAX_LANE + 2, h.lane) * ((SH - 40) / (MAX_LANE + 2));
+    const gateY = (h) => 22 + (h.gateFrac || 0) * (SH - 40);
+    for (const h of rows) dot(sctx, gx(cam - h.x), gateY(h) * h.form + laneY(h) * (1 - h.form), 7, h);
     const rest = Math.max(0, sim.distance - leadX);
     info.textContent = t >= sim.duration ? "ゴール" : `残り ${Math.ceil(rest / 10) * 10}m・${t.toFixed(1)}秒`;
     seek.value = String(Math.round((t / sim.duration) * 1000));
