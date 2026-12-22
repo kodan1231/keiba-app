@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildRaceSim, coursePoint, courseShapeOf } from "../public/race-sim.js";
+
+const horses = [
+  { num: 1, waku: 1, style: "追込", rank: 1, time: 96.0 },
+  { num: 2, waku: 2, style: "逃げ", rank: 3, time: 96.4 },
+  { num: 3, waku: 3, style: "先行", rank: 2, time: 96.2 },
+  { num: 4, waku: 4, style: null, rank: 4, time: 97.0 },
+];
+const base = { distance: 1600, track: "東京", courseType: "芝", direction: null, paceType: "middle", horses };
+
+test("buildRaceSim: スタートは全頭0m、各馬のゴールタイムでちょうどゴール", () => {
+  const sim = buildRaceSim(base);
+  assert.equal(sim.duration, 97.0);
+  for (const h of sim.at(0)) assert.equal(h.x, 0);
+  for (const h of horses) {
+    const row = sim.at(h.time).find((r) => r.num === h.num);
+    assert.ok(Math.abs(row.x - 1600) < 1e-6, `馬番${h.num}`);
+    const before = sim.at(h.time - 0.5).find((r) => r.num === h.num);
+    assert.ok(before.x < 1600);
+  }
+});
+
+test("buildRaceSim: 序盤は逃げが先頭・追込が後ろ、ゴールは仮想着順の順", () => {
+  const sim = buildRaceSim(base);
+  const mid = sim.at(48).sort((a, b) => b.x - a.x).map((r) => r.num);
+  assert.equal(mid[0], 2);
+  assert.equal(mid.at(-1), 1);
+  const end = sim.at(95.99).sort((a, b) => b.x - a.x).map((r) => r.num);
+  assert.deepEqual(end, [1, 3, 2, 4]);
+});
+
+test("buildRaceSim: ハイペースはスローより隊列が長い。回りはレースの値、無ければ競馬場の既定", () => {
+  const len = (p) => { const r = buildRaceSim({ ...base, paceType: p }).at(48); return Math.max(...r.map((x) => x.x)) - Math.min(...r.map((x) => x.x)); };
+  assert.ok(len("high") > len("slow"));
+  assert.equal(buildRaceSim(base).course.dir, "左");
+  assert.equal(buildRaceSim({ ...base, track: "中山" }).course.dir, "右");
+  assert.equal(buildRaceSim({ ...base, track: "東京", direction: "右" }).course.dir, "右");
+});
+
+test("buildRaceSim: タイムが無ければ既定の速さ、材料が足りなければ null", () => {
+  const sim = buildRaceSim({ ...base, horses: horses.map((h) => ({ ...h, time: null })) });
+  assert.ok(sim.winTime > 90 && sim.winTime < 100);
+  assert.equal(buildRaceSim({ ...base, distance: null }), null);
+  assert.equal(buildRaceSim({ ...base, horses: horses.slice(0, 1) }), null);
+});
+
+test("coursePoint・courseShapeOf: 1周で元の点に戻る。新潟芝1000は直線", () => {
+  const c = { ...courseShapeOf("中山", "芝", 2000), dir: "右" };
+  const a = coursePoint(c, 0), b = coursePoint(c, c.lap);
+  assert.ok(Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6);
+  assert.equal(courseShapeOf("新潟", "芝", 1000).straightOnly, true);
+  assert.equal(courseShapeOf("高知", "ダート", 1400).lap, 1100);
+});

@@ -1,0 +1,287 @@
+/* global window, requestAnimationFrame, cancelAnimationFrame */
+// レースシミュレーション(2026-12-22 ユーザー要望)。予想登録画面の推奨馬タブ・仮想着順の下に、スタートからゴールまでの
+// 位置取りの予測を上から見た2Dの動きで出す。仕様は docs/design/screens.md「レースシミュレーション」。
+//
+// 材料は画面に届いているものだけ(D1 の読み取りは増えない):
+//   - 序盤の位置: 各馬の脚質(前走までの最初のコーナーの位置取り。race-factors の horses[].style)
+//   - 隊列の長さ: 予想ペース(pace_type。ハイは縦長・スローは団子)と頭数
+//   - ゴールの順番・着差: 仮想着順(その日の傾向で調整した並びとタイム)
+//   - コース: 競馬場・芝ダ・距離・回り(右/左)。形は1周の長さと直線の長さだけ合わせた楕円(COURSE_SHAPES)
+// 途中の位置は、序盤の隊列のまま進み、残り約600m(上がり3F)から仮想着順の着差へ寄せる推定。外を回る・前が詰まる等は表さない。
+//
+// 計算(buildRaceSim)は DOM を使わない(tests/race-sim.test.mjs)。描画(mountRaceSim)は canvas。
+
+// 楕円の形(1周の長さ・ゴール前の直線の長さ。m。おおよそ)。無い競馬場は芝ダの既定(中央/地方)
+const COURSE_SHAPES = {
+  "東京|芝": [2083, 525], "東京|ダート": [1899, 501],
+  "中山|芝": [1840, 310], "中山|ダート": [1493, 308],
+  "京都|芝": [1894, 404], "京都|ダート": [1608, 329],
+  "阪神|芝": [2089, 474], "阪神|ダート": [1517, 352],
+  "中京|芝": [1705, 412], "中京|ダート": [1530, 410],
+  "新潟|芝": [2223, 659], "新潟|ダート": [1472, 354],
+  "福島|芝": [1600, 292], "福島|ダート": [1444, 296],
+  "小倉|芝": [1615, 293], "小倉|ダート": [1445, 291],
+  "札幌|芝": [1641, 266], "札幌|ダート": [1487, 264],
+  "函館|芝": [1627, 262], "函館|ダート": [1476, 260],
+  "大井|ダート": [1600, 386], "船橋|ダート": [1400, 308], "川崎|ダート": [1200, 300], "浦和|ダート": [1200, 220],
+  "門別|ダート": [1600, 330], "盛岡|ダート": [1600, 300], "盛岡|芝": [1400, 300], "水沢|ダート": [1200, 247],
+  "金沢|ダート": [1200, 236], "笠松|ダート": [1100, 201], "名古屋|ダート": [1180, 240], "園田|ダート": [1051, 213],
+  "姫路|ダート": [1200, 230], "高知|ダート": [1100, 200], "佐賀|ダート": [1100, 200],
+};
+// 回りの既定(レースに回りが無いとき)。ここに無い競馬場は右回り
+const LEFT_TRACKS = new Set(["東京", "中京", "新潟", "船橋", "川崎", "浦和", "盛岡"]);
+const JRA_TRACKS = new Set(["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"]);
+
+// 序盤の位置(先頭からの差。m)。脚質不明は差しと先行の間
+const STYLE_GAP = { 逃げ: 0, 先行: 4, 差し: 11, 追込: 18 };
+const UNKNOWN_STYLE_GAP = 8;
+const STYLE_LANE = { 逃げ: 0, 先行: 1, 差し: 2.5, 追込: 3.5 };
+const PACE_SPREAD = { high: 1.4, middle: 1, slow: 0.7 };
+const START_PHASE = 0.12;   // スタートから隊列ができるまで(レースの進みの割合)
+const LAST_RUN_M = 600;     // 残りこの距離から仮想着順の着差へ寄せる
+const MID_SHIFT = 0.2;      // 道中で仮想着順の着差へ寄せておく割合
+const DEFAULT_SPEED = 16.5; // 1着のタイムが無いときの速さ(m/秒)
+const DEFAULT_GAP_SEC = 0.3; // タイムが無いときの1着順あたりの差(秒)
+const MAX_LANE = 7;
+
+const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+
+export function courseShapeOf(track, courseType, distance) {
+  const t = String(track || "").trim();
+  const ct = String(courseType || "").includes("ダ") ? "ダート" : "芝";
+  if (t === "新潟" && ct === "芝" && Number(distance) === 1000) return { straightOnly: true, lap: 1000, straight: 1000 };
+  const s = COURSE_SHAPES[`${t}|${ct}`] || COURSE_SHAPES[`${t}|ダート`] || (JRA_TRACKS.has(t) ? [1700, 350] : [1200, 230]);
+  return { straightOnly: false, lap: s[0], straight: s[1] };
+}
+
+// horses: [{ num, waku, style, rank, time }](time は仮想着順のゴールタイム。秒。無ければ null)
+// 返り値: { distance, duration, winTime, course, horses, at(t) } … at(t) は t 秒の各馬 { num, x(スタートからの距離 m), gap(先頭からの差 m), lane, done }
+export function buildRaceSim({ distance, track, courseType, direction, paceType, horses }) {
+  const D = Number(distance);
+  const list = (horses || []).filter((h) => Number(h.rank) > 0);
+  if (!(D > 0) || list.length < 2) return null;
+  const n = list.length;
+  const byRank = [...list].sort((a, b) => a.rank - b.rank);
+  const winTime = Number(byRank[0].time) > 0 ? Number(byRank[0].time) : D / DEFAULT_SPEED;
+  const v = D / winTime;
+  const timeOf = (h) => (Number(h.time) > 0 && Number(byRank[0].time) > 0 ? Number(h.time) : winTime + (h.rank - 1) * DEFAULT_GAP_SEC);
+  const spread = (PACE_SPREAD[paceType] || 1) * Math.min(1.3, Math.max(0.6, n / 14));
+  // 序盤の差: 脚質の位置+同じ脚質の中は仮想着順の上の馬ほど前(1.2m ずつ)
+  const groupIdx = new Map();
+  const early = new Map();
+  for (const h of byRank) {
+    const base = h.style in STYLE_GAP ? STYLE_GAP[h.style] : UNKNOWN_STYLE_GAP;
+    const k = h.style in STYLE_GAP ? h.style : "?";
+    const i = groupIdx.get(k) || 0;
+    groupIdx.set(k, i + 1);
+    early.set(h, (base + i * 1.2) * spread);
+  }
+  const minEarly = Math.min(...early.values());
+  const sims = list.map((h) => ({
+    num: h.num,
+    waku: h.waku,
+    style: h.style || null,
+    rank: h.rank,
+    time: timeOf(h),
+    early: early.get(h) - minEarly,
+    final: (timeOf(h) - winTime) * v,
+    gate: n > 1 ? ((Number(h.num) || 1) - 1) / Math.max(1, Math.max(...list.map((x) => Number(x.num) || 1)) - 1) * MAX_LANE : 0,
+    lane: h.style in STYLE_LANE ? STYLE_LANE[h.style] : 2,
+  }));
+  const lastFrom = Math.max(START_PHASE + 0.05, 1 - LAST_RUN_M / D);
+  const gapAt = (s, h) => {
+    if (s <= START_PHASE) return h.early * smooth(s / START_PHASE);
+    if (s >= 1) return h.final;
+    // 道中は少しずつ(MID_SHIFT まで)、残り約600mから残りを寄せる
+    const w = s < lastFrom
+      ? MID_SHIFT * smooth((s - START_PHASE) / (lastFrom - START_PHASE))
+      : MID_SHIFT + (1 - MID_SHIFT) * Math.pow(smooth((s - lastFrom) / (1 - lastFrom)), 1.2);
+    return h.early + (h.final - h.early) * w;
+  };
+  const laneAt = (s, h) => {
+    if (s <= START_PHASE) return h.gate + (h.lane - h.gate) * smooth(s / START_PHASE);
+    // 直線(残り約400m)で、仮想着順で前との差を詰める馬ほど外へ
+    const straightFrom = 1 - Math.min(0.25, 400 / D);
+    if (s > straightFrom && h.early > h.final + 2) return h.lane + 2 * smooth((s - straightFrom) / (1 - straightFrom) * 2);
+    return h.lane;
+  };
+  const duration = Math.max(...sims.map((h) => h.time));
+  const at = (t) => {
+    const s = Math.min(1, Math.max(0, t / winTime));
+    const rows = sims.map((h) => {
+      const gap = gapAt(s, h);
+      const x = Math.min(D, Math.max(0, v * t - gap));
+      return { num: h.num, waku: h.waku, rank: h.rank, x, gap, lane: Math.min(MAX_LANE, laneAt(s, h)), done: x >= D };
+    });
+    // 同じ位置で重ならないよう、近い馬(2.5m 以内)が同じ線にいれば外へずらす(前の馬から順に)
+    rows.sort((a, b) => b.x - a.x);
+    const placed = [];
+    for (const r of rows) {
+      if (r.done) continue; // ゴールした馬はずらさない
+      let lane = r.lane;
+      for (let k = 0; k < 10; k++) {
+        if (!placed.some((p) => Math.abs(p.x - r.x) < 2.5 && Math.abs(p.lane - lane) < 0.9)) break;
+        lane += 1;
+      }
+      r.lane = Math.min(MAX_LANE + 2, lane);
+      placed.push(r);
+    }
+    return rows;
+  };
+  const dir = direction === "左" || direction === "右" ? direction : LEFT_TRACKS.has(String(track || "").trim()) ? "左" : "右";
+  return { distance: D, duration, winTime, course: { ...courseShapeOf(track, courseType, D), dir }, horses: sims, at };
+}
+
+// コース上の点(m)。u はゴールから進む向きに測った長さ(0 = ゴール)。lane は内からの位置(1 = 約1.5m)
+// 返り値は楕円の中心を原点、y が上の座標(m)
+export function coursePoint(course, u, lane = 0) {
+  const off = lane * 1.5 + 2;
+  if (course.straightOnly) return { x: u - course.lap / 2, y: -off };
+  const S = course.straight;
+  const r = (course.lap - 2 * S) / (2 * Math.PI);
+  const L = course.lap;
+  u = ((u % L) + L) % L;
+  let x, y, nx, ny;
+  if (u < Math.PI * r) {
+    const a = -Math.PI / 2 + u / r;
+    nx = Math.cos(a); ny = Math.sin(a);
+    x = S / 2 + r * nx; y = r * ny;
+  } else if (u < Math.PI * r + S) {
+    x = S / 2 - (u - Math.PI * r); y = r; nx = 0; ny = 1;
+  } else if (u < 2 * Math.PI * r + S) {
+    const a = Math.PI / 2 + (u - Math.PI * r - S) / r;
+    nx = Math.cos(a); ny = Math.sin(a);
+    x = -S / 2 + r * nx; y = r * ny;
+  } else {
+    x = -S / 2 + (u - 2 * Math.PI * r - S); y = -r; nx = 0; ny = -1;
+  }
+  return { x: x + nx * off, y: y + ny * off };
+}
+
+// スタートから x m 進んだ馬の、コース上の u(ゴールから進む向き)
+const uOf = (sim, x) => (sim.course.straightOnly ? x : sim.course.lap - (sim.distance - x));
+
+const WAKU_COLORS = [null, ["#ffffff", "#1c1b18"], ["#1c1b18", "#ffffff"], ["#d0231c", "#ffffff"], ["#1c4e9c", "#ffffff"],
+  ["#f2c40f", "#1c1b18"], ["#2e8b3a", "#ffffff"], ["#f08a1c", "#1c1b18"], ["#f2a0b8", "#1c1b18"]];
+
+// 描画。root の中に canvas と操作の部品を作る。返り値は止める関数(作り直す前に呼ぶ)
+export function mountRaceSim(root, sim) {
+  if (!root || !sim) return () => {};
+  root.innerHTML = `
+    <div class="race-sim-controls">
+      <button type="button" class="ghost-btn race-sim-play">▶ 再生</button>
+      <button type="button" class="ghost-btn race-sim-reset">最初から</button>
+      <label>速さ <select class="race-sim-speed"><option value="1">×1</option><option value="2">×2</option><option value="4" selected>×4</option><option value="8">×8</option></select></label>
+      <input type="range" class="race-sim-seek" min="0" max="1000" value="0" aria-label="レースの進み">
+      <span class="race-sim-info"></span>
+    </div>
+    <canvas class="race-sim-canvas"></canvas>
+    <canvas class="race-sim-strip"></canvas>`;
+  const canvas = root.querySelector(".race-sim-canvas");
+  const strip = root.querySelector(".race-sim-strip");
+  const playBtn = root.querySelector(".race-sim-play");
+  const speedSel = root.querySelector(".race-sim-speed");
+  const seek = root.querySelector(".race-sim-seek");
+  const info = root.querySelector(".race-sim-info");
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.max(280, Math.min(760, root.clientWidth || 640));
+  const c = sim.course;
+  const r = c.straightOnly ? 0 : (c.lap - 2 * c.straight) / (2 * Math.PI);
+  const spanX = c.straightOnly ? c.lap + 40 : c.straight + 2 * r + 60;
+  const spanY = c.straightOnly ? 60 : 2 * r + 60;
+  const scale = W / spanX;
+  const H = Math.round(spanY * scale);
+  const SH = 120;
+  for (const [cv, h] of [[canvas, H], [strip, SH]]) {
+    cv.width = Math.round(W * dpr); cv.height = Math.round(h * dpr);
+    cv.style.width = `${W}px`; cv.style.height = `${h}px`;
+  }
+  const ctx = canvas.getContext("2d");
+  const sctx = strip.getContext("2d");
+  ctx.scale(dpr, dpr); sctx.scale(dpr, dpr);
+  const mirror = c.dir === "右";
+  const toScreen = (p) => ({ x: W / 2 + (mirror ? -p.x : p.x) * scale, y: H / 2 - p.y * scale });
+
+  const dot = (g, x, y, rad, h) => {
+    const [bg, ink] = WAKU_COLORS[Number(h.waku)] || ["#888", "#fff"];
+    g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2);
+    g.fillStyle = bg; g.fill(); g.lineWidth = 1; g.strokeStyle = "#555"; g.stroke();
+    g.fillStyle = ink; g.font = `bold ${Math.round(rad * 1.15)}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(String(h.num ?? ""), x, y + 0.5);
+  };
+
+  const drawTrack = () => {
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineCap = "round";
+    const pathOf = (lane) => {
+      ctx.beginPath();
+      const steps = 240;
+      for (let i = 0; i <= steps; i++) {
+        const p = toScreen(coursePoint(c, (c.lap * i) / steps, lane));
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      }
+    };
+    pathOf(4.5);
+    ctx.strokeStyle = "#9cc98a";
+    ctx.lineWidth = Math.max(12, 18 * scale);
+    ctx.stroke();
+    pathOf(-1.3); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2; ctx.stroke();
+    // ゴール(赤)とスタート(青)
+    const mark = (u, color, label) => {
+      const a = toScreen(coursePoint(c, u, -1.3)), b = toScreen(coursePoint(c, u, 10));
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = color; ctx.font = "11px sans-serif"; ctx.textAlign = "center"; ctx.fillText(label, b.x, b.y + (b.y > H / 2 ? 10 : -6));
+    };
+    mark(uOf(sim, 0), "#1c4e9c", "スタート");
+    mark(0, "#d0231c", "ゴール");
+  };
+
+  const drawFrame = (t) => {
+    drawTrack();
+    const rows = sim.at(t);
+    for (const h of [...rows].reverse()) {
+      const p = toScreen(coursePoint(c, uOf(sim, h.x), h.lane));
+      dot(ctx, p.x, p.y, Math.max(6, Math.min(9, 7 * (W / 640))), h);
+    }
+    // 隊列(先頭からの差。横は m、縦は内外)
+    sctx.clearRect(0, 0, W, SH);
+    sctx.fillStyle = "#f6f4ee"; sctx.fillRect(0, 0, W, SH);
+    const leadX = Math.max(...rows.map((h) => h.x));
+    const maxGap = Math.max(20, ...rows.map((h) => leadX - h.x));
+    const pad = 22;
+    const gx = (g) => W - pad - ((W - 2 * pad) * g) / maxGap;
+    sctx.strokeStyle = "#ddd"; sctx.lineWidth = 1; sctx.fillStyle = "#888"; sctx.font = "10px sans-serif"; sctx.textAlign = "center";
+    const stepM = maxGap > 60 ? 20 : maxGap > 30 ? 10 : 5;
+    for (let g = 0; g <= maxGap; g += stepM) {
+      const x = gx(g);
+      sctx.beginPath(); sctx.moveTo(x, 14); sctx.lineTo(x, SH - 4); sctx.stroke();
+      sctx.fillText(g === 0 ? "先頭" : `${g}m`, x, 10);
+    }
+    for (const h of rows) dot(sctx, gx(leadX - h.x), 26 + Math.min(MAX_LANE + 2, h.lane) * 9.5, 8, h);
+    const rest = Math.max(0, sim.distance - leadX);
+    info.textContent = rows.every((h) => h.done) ? "ゴール" : `残り ${Math.ceil(rest / 10) * 10}m・${t.toFixed(1)}秒`;
+    seek.value = String(Math.round((t / sim.duration) * 1000));
+  };
+
+  let t = 0, playing = false, raf = 0, last = 0, stopped = false;
+  const loop = (now) => {
+    if (stopped || !root.isConnected) return;
+    const dt = last ? (now - last) / 1000 : 0;
+    last = now;
+    t = Math.min(sim.duration, t + dt * Number(speedSel.value || 4));
+    drawFrame(t);
+    if (t >= sim.duration) { playing = false; playBtn.textContent = "▶ 再生"; return; }
+    raf = requestAnimationFrame(loop);
+  };
+  const play = () => {
+    if (t >= sim.duration) t = 0;
+    playing = true; last = 0; playBtn.textContent = "⏸ 一時停止";
+    raf = requestAnimationFrame(loop);
+  };
+  const pause = () => { playing = false; cancelAnimationFrame(raf); playBtn.textContent = "▶ 再生"; };
+  playBtn.addEventListener("click", () => (playing ? pause() : play()));
+  root.querySelector(".race-sim-reset").addEventListener("click", () => { pause(); t = 0; drawFrame(0); });
+  seek.addEventListener("input", () => { pause(); t = (Number(seek.value) / 1000) * sim.duration; drawFrame(t); });
+  drawFrame(0); // 自動では再生しない(押したときだけ)
+  return () => { stopped = true; cancelAnimationFrame(raf); };
+}

@@ -1272,9 +1272,10 @@ function ensureRaceFactors() {
   raceFactors = { raceId: rid, status: "loading", data: null };
   // 2026-12-22〜 仮想着順の計算(finish-calc.js)・硬荒とおすすめの買い目(bet-advice.js)も画面で使う(その日の傾向で調整した点で出し直す)
   const marksModule = recommendMarksModule ? Promise.resolve(recommendMarksModule)
-    : Promise.all([import("./recommend-marks.js"), import("./finish-calc.js"), import("./bet-advice.js")]).then(([m, f, b]) => {
+    : Promise.all([import("./recommend-marks.js"), import("./finish-calc.js"), import("./bet-advice.js"), import("./race-sim.js")]).then(([m, f, b, s]) => {
       finishCalcModule = f;
       betAdviceModule = b;
+      raceSimModule = s;
       return m;
     });
   Promise.all([
@@ -1401,6 +1402,9 @@ function paceEffectiveWeights(d, pace) {
 let recommendMarksModule = null;
 let finishCalcModule = null; // public/finish-calc.js(2026-12-22)
 let betAdviceModule = null;  // public/bet-advice.js(2026-12-22)
+let raceSimModule = null;    // public/race-sim.js(2026-12-22。レースシミュレーション)
+let raceSimInput = null;     // 推奨馬の描画で作る、シミュレーションの材料(仮想着順の並び・脚質)
+let raceSimStop = null;      // 動いているシミュレーションを止める関数
 let paceTotalSort = "total"; // 表の並び "total" | "axis" | "partner"(レースを切り替えても保つ。既定は合計〈2026-11-04 ユーザー要望。以前は軸指数〉)
 
 // 軸・相手それぞれの比率(このレースのペース予想の比率)
@@ -1557,6 +1561,11 @@ function paceTotalSectionHtml(entries) {
   const pickIdx = [...marks.keys()].map(x => rows.indexOf(x));
   const rough = betAdviceModule && finishHorses ? betAdviceModule.roughnessOf(pickIdx, finishHorses) : rf.rough || null;
   const advice = betAdviceModule ? betAdviceModule.betAdviceOf({ local: Boolean(rf.local), rough, confidence: rf.confidence }) : rf.advice || null;
+  // レースシミュレーション(2026-12-22): 仮想着順(調整した並び)と脚質。描画は renderPace の後(setupRaceSim)
+  raceSimInput = finishHorses && finishHorses.length === rf.horses.length ? {
+    distance: selectedRace.distance, track: selectedRace.track, courseType: selectedRace.course_type, direction: selectedRace.course_direction, paceType: rf.pace_type,
+    horses: rf.horses.map((h, i) => ({ num: h.horse_number, waku: h.waku_number, style: h.style, rank: finishHorses[i]?.rank, time: finishHorses[i]?.time })),
+  } : null;
   // 予想人気(2026-12-07。サーバーの popularity。horses と同じ並び)
   const popOf = new Map(Array.isArray(rf.popularity) ? rf.horses.map((h, i) => [h, rf.popularity[i]]) : []);
   const popCol = popOf.size > 0;
@@ -1596,7 +1605,7 @@ function paceTotalSectionHtml(entries) {
       ${PACE_FACTOR_KEYS.map(f => `<td>${cell(x.f[f])}</td>`).join("")}
     </tr>`).join("");
   // 2026-12-22〜 先頭に調整と仮想着順、その下に推奨馬(おすすめの買い目・印)と総合推奨馬の表
-  return `${paceTuneHtml(selectedRace, tune, tuneNum, maxNum)}${paceFinishSectionHtml(rf, finishHorses, tuned)}${head}${pickHtml}
+  return `${paceTuneHtml(selectedRace, tune, tuneNum, maxNum)}${paceFinishSectionHtml(rf, finishHorses, tuned)}${raceSimSectionHtml()}${head}${pickHtml}
     <div class="table-wrap">
       <table class="horse-history-table pace-time-table pace-total-table">
         <thead><tr><th></th><th>順位</th><th>馬</th>${popCol ? `<th title="${escapeAttr(PREDICTED_POPULARITY_NOTE)}">予想人気</th>` : ""}${sortTh("total", "合計")}${sortTh("axis", "軸指数")}${sortTh("partner", "相手指数")}${PACE_FACTOR_KEYS.map(f => `<th>${PACE_FACTOR_LABELS[f]}</th>`).join("")}</tr></thead>
@@ -1807,8 +1816,26 @@ function paceFinishSectionHtml(rf, horses, tuned) {
     </div>`;
 }
 
+// レースシミュレーション(2026-12-22 ユーザー要望。仮想着順の下)。材料が無ければ出さない。ゲストも見られる
+function raceSimSectionHtml() {
+  if (!raceSimInput || !raceSimModule) return "";
+  return `<h3 class="pace-heading">レースシミュレーション</h3>
+    <p class="finish-note">脚質と予想ペースで序盤の隊列を作り、残り約600mから仮想着順の着差へ寄せた予測の動きです。コースは1周と直線の長さだけ合わせた楕円です。</p>
+    <div class="race-sim"></div>`;
+}
+
+function setupRaceSim() {
+  if (raceSimStop) { raceSimStop(); raceSimStop = null; }
+  const root = recommendEl?.querySelector(".race-sim");
+  if (!root || !raceSimInput || !raceSimModule) return;
+  const sim = raceSimModule.buildRaceSim(raceSimInput);
+  if (!sim) { root.innerHTML = `<p class="pace-none">距離・仮想着順が無いため出せません</p>`; return; }
+  raceSimStop = raceSimModule.mountRaceSim(root, sim);
+}
+
 function renderPace() {
   if (!paceEl || !selectedRace) return;
+  raceSimInput = null;
   const entries = paceEntries();
   if (!entries.length) {
     paceEl.innerHTML = `<p class="prediction-no-entries">出走馬が登録されていません。</p>`;
@@ -1826,6 +1853,7 @@ function renderPace() {
   setupPaceTotalSort();
   setupPaceTune();
   recommendEl?.querySelector(".pace-apply-marks-btn")?.addEventListener("click", (e) => applyRecommendMarks(e.currentTarget));
+  setupRaceSim();
   // 展開・時計タブを表示中なら騎手成績・比率を取得する(取得済み・別タブ表示中なら何もしない)。
   ensureJockeyCourse();
   ensurePaceWeights();

@@ -3779,3 +3779,11 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .ticket-cancel-line { display: flex; justify-content: flex-end; margin: 4px 0 6px; }
 .ticket-cancel-group-btn, .ticket-cancel-btn { padding: 3px 10px; font-size: 12px; color: var(--hanko, #b33); }
 .group-detail-row .ticket-cancel-btn { margin-left: auto; }
+
+/* レースシミュレーション(2026-12-22。予想登録画面の推奨馬タブ・仮想着順の下。public/race-sim.js) */
+.race-sim { margin: 0 0 12px; }
+.race-sim-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 6px; font-size: 13px; }
+.race-sim-seek { flex: 1 1 160px; min-width: 120px; }
+.race-sim-info { min-width: 9em; color: var(--muted, #666); }
+.race-sim canvas { display: block; max-width: 100%; height: auto !important; border: 1px solid var(--line, #ddd); border-radius: 6px; background: #fbfaf6; }
+.race-sim-strip { margin-top: 6px; }
