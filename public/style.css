@@ -2794,6 +2794,20 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
   color:#777;
   font-family:var(--font-mono);
 }
+/* スマホ: 購入履歴画面の余白を詰める(2026-12-23 ユーザー要望)。カレンダー・サマリー・一覧の間隔、カードの見出し・式別・馬券の行の余白を小さく */
+@media (max-width: 600px) {
+  body[data-page="history"] .mobile-subtabs { margin-top: 8px; }
+  body[data-page="history"] #history-calendar { margin-top: 8px; margin-bottom: 8px; }
+  body[data-page="history"] .calendar-day.money-cell { min-height: 46px; }
+  body[data-page="history"] .summary-bar { margin-top: 0; padding: 0 12px; gap: 6px; }
+  body[data-page="history"] .summary-item { padding: 5px 10px; gap: 1px; }
+  body[data-page="history"] .history-filter-row { margin: 6px 12px; }
+  body[data-page="history"] .race-list { padding: 8px 12px 80px; gap: 10px; }
+  body[data-page="history"] .race-card-head { padding: 8px 12px; gap: 6px; }
+  body[data-page="history"] .group-card-head { padding: 7px 12px; gap: 8px; }
+  body[data-page="history"] .ticket-row { padding: 8px 12px; row-gap: 4px; gap: 8px; }
+  body[data-page="history"] .empty-state { margin-top: 12px; }
+}
 
 /* 2026-08-17: PC(700px超)は以前「R番号(48px)・レース名(1fr)・コース情報等(auto)」の
    3カラム横並びだったが、コース情報側の幅に押されてレース名がほぼ潰れる不具合があった。
