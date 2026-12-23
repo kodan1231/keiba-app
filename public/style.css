@@ -4017,3 +4017,22 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .race-sim-strip { margin-top: 6px; }
 .race-sim-box > summary { cursor: pointer; list-style: revert; }
 .race-sim-box:not([open]) { margin-bottom: 12px; }
+
+/* スマホ: 予想登録画面の余白を詰める(2026-12-23 ユーザー要望)。ファイル末尾に置いて、ブレークポイントごとの前の指定より後勝ちにする。
+   画面の外側・レースの見出し・タブの段・出走馬の行・各タブの中身・購入馬券の余白を小さく(印のボタンの大きさは押しやすさのため変えない) */
+@media (max-width: 600px) {
+  body[data-page="prediction"] .prediction-main { padding: 8px 8px 60px; }
+  body[data-page="prediction"] .prediction-race-header { padding: 8px 10px; gap: 6px; }
+  body[data-page="prediction"] .prediction-view-tabs { padding: 6px 8px 0; gap: 4px; }
+  body[data-page="prediction"] .prediction-sub-tabs { padding: 6px 8px 0; gap: 4px; }
+  body[data-page="prediction"] .prediction-horse { padding: 8px 10px; gap: 6px; }
+  body[data-page="prediction"] .prediction-umabashira,
+  body[data-page="prediction"] .prediction-pace,
+  body[data-page="prediction"] .prediction-result { padding: 4px 0; }
+  body[data-page="prediction"] .ub-track-note { margin: 0 8px 4px; }
+  body[data-page="prediction"] .pace-heading { margin: 10px 0 4px; }
+  body[data-page="prediction"] .pace-tune { margin: 4px 0 6px; }
+  body[data-page="prediction"] .result-heading { margin: 10px 0 4px; }
+  body[data-page="prediction"] .prediction-tickets { padding: 8px 10px; gap: 6px; }
+  body[data-page="prediction"] .stats-table th, body[data-page="prediction"] .stats-table td { padding: 5px 6px; }
+}
