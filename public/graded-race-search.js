@@ -446,7 +446,7 @@ function grRenderHorseDetail(row) {
       { label: "馬主", value: m.owner },
       { label: "生産牧場", value: m.breeder },
     ])}
-    ${!h.has_master || !(m.sire || m.dam || m.dam_sire) ? `<p class="stats-note">${escapeHtml(hiMissingMasterText())}</p>` : ""}
+    ${!h.has_master || !(m.sire || m.dam || m.dam_sire) ? `<p class="stats-note stats-note-keep">${escapeHtml(hiMissingMasterText())}</p>` : ""}
     <h4 class="gr-detail-heading">持ちタイム・上がり・ローテーション</h4>
     ${grCardsHtml([
       { label: "持ちタイム(同距離)", value: grBestText(h.best_time_same_distance), sub: grBestSub(h.best_time_same_distance) },
@@ -615,7 +615,7 @@ function grRenderPast(data) {
                 ${grPayoutTableHtml(p.payouts)}
               </details>`
             : `<details class="gr-year-more"><summary>全払戻を表示</summary>
-                <p class="stats-note">この年は全着順が取り込まれていないため、上位3着のみ表示しています。</p>
+                <p class="stats-note stats-note-keep">この年は全着順が取り込まれていないため、上位3着のみ表示しています。</p>
                 ${grPayoutTableHtml(p.payouts)}
               </details>`
         }

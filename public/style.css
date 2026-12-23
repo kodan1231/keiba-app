@@ -567,6 +567,23 @@ textarea { resize: vertical; }
 }
 
 .stats-note { font-size: 12px; color: var(--ink-soft); margin: -6px 0 12px; }
+/* データ検索: 説明文は見出しの横の「?」から吹き出しで出す(2026-12-23。public/help-tips.js) */
+.help-note-src { display: none !important; }
+.help-btn {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  width: 20px; height: 20px; margin-left: 8px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--ink-soft, #55524a); background: transparent; color: var(--ink-soft, #55524a);
+  font: 700 12px/1 var(--font-body); cursor: pointer; -webkit-appearance: none; appearance: none; flex: none;
+}
+.help-btn[hidden] { display: none; }
+.help-btn:hover { color: var(--ink); border-color: var(--ink); }
+.help-row { margin: -6px 0 8px; }
+.help-row .help-btn { margin-left: 0; }
+.help-pop {
+  position: fixed; z-index: 1000; max-width: min(340px, calc(100vw - 16px));
+  padding: 10px 12px; background: var(--paper-raised, #fff); border: 1px solid var(--rule-strong);
+  box-shadow: 0 4px 14px rgba(0,0,0,.18); font-size: 13px; line-height: 1.6; color: var(--ink);
+}
 
 .overall-grid {
   display: grid;
@@ -1814,6 +1831,24 @@ body.history-selection-mode .group-detail-actions {
 }
 .hi-edit-field input { padding: 8px; font-size: 14px; font-family: var(--font-body); color: var(--ink); }
 .hi-edit-form-actions { display: flex; gap: 10px; margin-top: 10px; }
+/* スマホ: 馬情報検索タブの余白を詰める(2026-12-23 ユーザー要望)。検索欄は横いっぱい、案内文の下の大きな余白(28px)をなくし、
+   見出し・血統などのカードを小さく、血統・関係者のカードは2列に */
+@media (max-width: 600px) {
+  [data-panel="horse-info"] .horse-index-search-label { max-width: none; gap: 2px; }
+  [data-panel="horse-info"] .horse-index-search-label input { padding: 6px 10px; }
+  [data-panel="horse-info"] .ticket-sub { margin: 4px 0 6px; font-size: 12px; }
+  .hi-result-list { margin: 4px 0 8px; gap: 6px; }
+  .hi-ranking { margin-top: 4px; }
+  .hi-ranking-head { gap: 8px; }
+  .hi-ranking-grid { gap: 6px; }
+  [data-panel="horse-info"] .stats-heading { font-size: 18px; margin: 10px 0 6px; padding-bottom: 4px; }
+  [data-panel="horse-info"] .stats-subheading { font-size: 15px; margin: 8px 0 4px; padding-bottom: 3px; }
+  .hi-detail-title .stats-heading { margin: 0; }
+  .hi-master-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .hi-master-grid .overall-card { padding: 6px 10px; gap: 2px; overflow-wrap: anywhere; }
+  .hi-master-grid .overall-value { font-size: 15px; }
+  .hi-admin-panel { margin-top: 6px; padding-top: 6px; }
+}
 
 /* ---------- データ検索: 重賞検索タブ(2026-10-02追加。docs/design/graded-race-search.md) ---------- */
 .gr-grade-filter { margin: 10px 0 4px; }
