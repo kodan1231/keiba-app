@@ -4098,3 +4098,29 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
   #login-screen #login-mode-toggle { margin-top: 4px; padding: 6px 14px; }
   #login-screen #login-mode-hint { margin: 6px 0; }
 }
+
+/* スマホ: ゲスト画面の余白を詰める(2026-12-23 ユーザー要望)。今週のレースの一覧と、レースを開いたときの画面(予想登録画面と同じ部品。
+   予想登録画面の指定は body[data-page="prediction"] に限っているので、ここで同じものを当てる) */
+@media (max-width: 600px) {
+  body[data-page="guest"] .prediction-main { padding: 8px 8px 60px; }
+  body[data-page="guest"] .guest-race-list { padding: 4px 4px 16px; }
+  body[data-page="guest"] .guest-list-title { margin: 4px 0 6px; font-size: 17px; }
+  body[data-page="guest"] .guest-day { margin-bottom: 10px; }
+  body[data-page="guest"] .guest-day-title { margin-bottom: 6px; font-size: 15px; }
+  body[data-page="guest"] .guest-tracks { gap: 8px; }
+  body[data-page="guest"] .guest-track-title { padding: 5px 10px; }
+  body[data-page="guest"] .guest-race-link { padding: 6px 10px; }
+  body[data-page="guest"] .guest-nickname-form { margin: 8px 0 4px; }
+  body[data-page="guest"] .prediction-race-header { padding: 8px 10px; gap: 6px; }
+  body[data-page="guest"] .prediction-view-tabs { padding: 6px 8px 0; gap: 4px; }
+  body[data-page="guest"] .prediction-sub-tabs { padding: 6px 8px 0; gap: 4px; }
+  body[data-page="guest"] .prediction-horse { padding: 8px 10px; gap: 6px; }
+  body[data-page="guest"] .prediction-umabashira,
+  body[data-page="guest"] .prediction-pace,
+  body[data-page="guest"] .prediction-result { padding: 4px 0; }
+  body[data-page="guest"] .ub-track-note { margin: 0 8px 4px; }
+  body[data-page="guest"] .pace-heading { margin: 10px 0 4px; }
+  body[data-page="guest"] .pace-tune { margin: 4px 0 6px; }
+  body[data-page="guest"] .result-heading { margin: 10px 0 4px; }
+  body[data-page="guest"] .stats-table th, body[data-page="guest"] .stats-table td { padding: 5px 6px; }
+}
