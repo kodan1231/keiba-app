@@ -224,14 +224,15 @@ button[disabled] {
 }
 
 /* ユーザーの切り替え(2026-12-23。public/auth.js) */
-/* アイコンだけのボタン(かご・切替)。iPhone の Safari は文字の無いボタンに独自の見た目(白い背景)を付け、
-   中のアイコンを潰すことがあるので、見た目を打ち消し、アイコンの大きさを決めておく */
-.icon-btn {
+/* アイコンだけのボタン(かご・切替)。見た目を打ち消し、アイコンの大きさを決めておく。
+   2026-12-23: 最初は .icon-btn という名前にしたが、これは「×」の削除ボタン(30px 四方・白い背景)の既存の名前で、
+   ヘッダーのアイコンが白い丸になり、削除ボタンには余白が入って潰れたため、名前を分けた */
+.svg-icon-btn {
   -webkit-appearance: none; appearance: none;
   background: transparent; color: var(--ink);
   padding: 8px 14px; line-height: 0;
 }
-.icon-btn .btn-icon {
+.svg-icon-btn .btn-icon {
   display: inline-block; width: 20px; height: 20px; min-width: 20px; flex: none;
   stroke: currentColor; fill: none; vertical-align: middle; pointer-events: none;
 }
@@ -4056,4 +4057,16 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
   body[data-page="buy"] .amount-toolbar { padding: 8px; margin-bottom: 8px; }
   body[data-page="buy"] .purchase-submit { margin-top: 8px; }
   body[data-page="buy"] .purchase-dialog-foot { padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); }
+}
+
+/* スマホ: レース管理画面の余白を詰める(2026-12-23 ユーザー要望)。カレンダー・日付のまとまり・競馬場の列・レースの行を小さく */
+@media (max-width: 600px) {
+  body[data-page="races"] #races-calendar { margin-top: 8px; margin-bottom: 8px; }
+  body[data-page="races"] .races-main { padding: 8px 10px 100px; gap: 10px; }
+  body[data-page="races"] .date-group + .date-group { margin-top: 8px; }
+  body[data-page="races"] .date-group-head { padding: 8px 10px; gap: 8px; }
+  body[data-page="races"] .race-columns { gap: 8px; padding: 6px 2px 10px; }
+  body[data-page="races"] .race-track-column h3 { padding: 6px 10px; font-size: .95rem; }
+  body[data-page="races"] .race-column-row { min-height: 44px; padding: 6px 10px; }
+  body[data-page="races"] .race-list-card { padding: 5px 10px; }
 }

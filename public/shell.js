@@ -110,10 +110,10 @@
       <nav class="masthead-nav">${navHtml}</nav>
     </div>
     <div class="masthead-actions">
-      <button type="button" id="cart-badge-btn" class="ghost-btn cart-badge-btn icon-btn" title="かご" aria-label="かご">${ICON_CART}<span id="cart-badge-count" class="cart-badge-count" hidden>0</span></button>
+      <button type="button" id="cart-badge-btn" class="ghost-btn cart-badge-btn svg-icon-btn" title="かご" aria-label="かご">${ICON_CART}<span id="cart-badge-count" class="cart-badge-count" hidden>0</span></button>
       ${PAGE_ACTIONS[currentPage] || ""}
       <span id="current-username" class="current-username"></span>
-      <span class="user-switch-wrap"><button type="button" id="user-switch-btn" class="ghost-btn icon-btn" title="ユーザーを切り替える" aria-label="ユーザーを切り替える">${ICON_USER}</button></span>
+      <span class="user-switch-wrap"><button type="button" id="user-switch-btn" class="ghost-btn svg-icon-btn" title="ユーザーを切り替える" aria-label="ユーザーを切り替える">${ICON_USER}</button></span>
       <button id="logout-btn" class="ghost-btn" hidden>退場</button><!-- 2026-12-23〜 人のアイコンの一覧の中の「退場」から押す(public/auth.js) -->
     </div>`;
 
