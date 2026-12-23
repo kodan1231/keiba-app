@@ -3728,6 +3728,18 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 .tt-few { opacity: .45; }
 .tt-empty { color: var(--ink-soft); }
 .tt-overall { background: rgba(0, 0, 0, .04); }
+/* スマホ: 競馬場傾向タブの余白を詰める(2026-12-23 ユーザー要望)。絞り込みの段の間隔・ボタン・距離の欄(見出しを横に)・表のマスを小さく */
+@media (max-width: 600px) {
+  [data-panel="track-trends"] .horse-index-rows { margin-bottom: 6px; gap: 4px; }
+  [data-panel="track-trends"] .horse-row-btn { padding: 4px 9px; font-size: 13px; }
+  [data-panel="track-trends"] .tt-distance { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 2px 0 6px; }
+  [data-panel="track-trends"] .tt-distance select { padding: 5px 8px; }
+  [data-panel="track-trends"] .stats-table th, [data-panel="track-trends"] .stats-table td { padding: 5px 6px; }
+  .tt-table .tt-cell { min-width: 56px; }
+  .tt-notes { margin-top: 10px; }
+  .tt-notes-title { margin-bottom: 4px; }
+  .tt-notes-list dt { margin-top: 4px; }
+}
 
 /* データ検索: 推奨馬比較タブ(2026-11-10) */
 .pk-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; }
