@@ -83,7 +83,7 @@ CREATE INDEX idx_race_results_horse_name ON race_results(horse_name);
 `stopped`(中止)は、発走はしたがレース中に競走を中止した馬。取消・除外と異なり発走はしている
 ため、単勝人気・馬体重(増減)は取得できるが、タイム・着差・推定上りは記録されない。コーナー
 通過順位は「中止するまでに通過した分」のみが記録され、個数はレースにより異なる(実例では
-2〜4個)。解析は`public/jra-result-pdf.js`の`jraResultParseStopRow()`が、着順ラベルに続く
+2〜4個)。解析は`public/jra-result-pdf.js`(2026-10-16 削除。今は `jra-result-html.js`・`netkeiba-html.js`)の`jraResultParseStopRow()`が、着順ラベルに続く
 トークン列から「末尾の整数=単勝人気」「その手前で(数字)+(括弧書きの増減)の並びを検出した
 箇所=馬体重(増減)、その直後からのトークン=調教師名」「馬体重より手前の末尾側の連続した
 整数トークン=コーナー通過順位、残りの先頭側トークン=騎手名」という構造でトークンを
@@ -107,8 +107,8 @@ CREATE INDEX idx_race_results_horse_name ON race_results(horse_name);
 - `races.html`の払戻モーダル(`race-payout-modal`)内に「結果詳細」セクション
   (`race-results-detail-section`)があり、`GET /api/races/:id/results`で取得した
   全着順・タイム・着差・馬体重・単勝人気・出来事メモを表として表示する
-  (`public/races.js`の`loadRaceResultsDetail()`)
-- 着順・タイム等はPDFインポート経由でのみ更新される(この画面から編集はできない)。
+  (`public/races-payout-modal.js`の`loadRaceResultsDetail()`)
+- 着順・タイム等は結果の取り込み(2026-10-16〜 ブックマークレット・ユーザースクリプト)でのみ更新される(この画面から編集はできない)。
   `incident_note`(競走中の出来事メモ)のみ、管理者がテキストエリアで編集し
   「出来事メモを保存」ボタンから`PUT /api/races/:id/results`(馬番ごとに個別送信)で
   保存できる

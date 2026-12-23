@@ -631,7 +631,7 @@ JRAの馬番は抽選で決まるが、**枠番自体は抽選対象ではなく
   確定値(こちらが最終的な正)
 
 **JRAレース結果PDFインポートは `races.entries` 側にも反映する(2026-09-11修正)**。
-`public/jra-result-pdf.js` は完走馬の性齢・負担重量を `race_results` 用の詳細行
+`public/jra-result-pdf.js`(2026-10-16 削除。以下は経緯)は完走馬の性齢・負担重量を `race_results` 用の詳細行
 (`jraResultParseFullResultRow`)・取消/除外/中止の専用行(`jraResultParseScratchRow` /
 `jraResultParseStopRow`)からそれぞれ抽出しているが、**以前はそれを `race_results` にしか
 反映しておらず、同時に構築している `entries`(`races.entries` へマージされ、予想登録画面の

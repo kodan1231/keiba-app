@@ -16,10 +16,10 @@
 | データ検索画面(レース成績集計) | public/data-search.js, public/data-search.html, functions/api/data-search/race-stats.js |
 | データ検索画面「重賞検索」タブ | public/graded-race-search.js, public/data-search.html, functions/api/data-search/graded-race*.js, functions/api/_lib/graded-race-search.js |
 | データ検索画面「騎手検索」タブ | public/jockey-search.js, public/data-search.html, functions/api/data-search/jockeys.js, functions/api/data-search/jockey-stats.js, functions/api/_lib/jockey-stats.js, functions/api/_lib/race-lineup.js |
-| netkeiba馬柱テキストの貼り付け取り込み・調教師名エイリアス | public/parse.js, public/races-entries-modal.js, functions/api/admin/horses/paste-import.js, functions/api/admin/trainer-aliases/*, functions/api/_lib/trainer-alias.js |
+| netkeiba馬柱の取り込み(テキストの貼り付けの入口は2026-10-16削除。ブックマークレットの馬柱5走が使う)・調教師名エイリアス | public/parse.js, public/races-entries-modal.js, functions/api/admin/horses/paste-import.js, functions/api/admin/trainer-aliases/*, functions/api/_lib/trainer-alias.js |
 | レース管理画面(手動編集) | public/races.js, public/races.html |
-| 出走馬一覧PDFインポート | public/jra-entries-pdf.js, functions/api/races/entries-import.js |
-| JRAレース結果PDFインポート | public/jra-result-pdf.js, functions/api/races/results-import.js |
+| 出走馬一覧の取り込みAPI(PDFの一括登録 jra-entries-pdf.js は2026-10-16削除) | public/jra-entries-html.js, functions/api/races/entries-import.js |
+| レース結果の取り込みAPI(PDFの一括登録 jra-result-pdf.js は2026-10-16削除) | public/jra-result-html.js, public/netkeiba-html.js, functions/api/races/results-import.js |
 | CSVインポート | functions/api/ticket-imports/index.js |
 | 払戻計算ロジック | public/payout.js, functions/api/_lib/ticket-payout.js |
 | 認証・ユーザー管理 | functions/api/auth/*, functions/api/_lib/auth.js, public/auth.js |

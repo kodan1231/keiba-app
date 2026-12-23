@@ -416,8 +416,8 @@ docs/design/umabashira-paste.md)と、管理者の手入力で登録する。馬
 (従来は騎手名との境界判定にのみ使い、保存せず捨てていた。`docs/design/entries-import.md`
 `docs/design/results-import.md` 参照)。
 
-- `public/jra-entries-pdf.js`(出走馬一覧PDF)
-- `public/jra-result-pdf.js`(JRAレース結果PDF)
+- `public/jra-entries-pdf.js`(出走馬一覧PDF。2026-10-16 削除)
+- `public/jra-result-pdf.js`(JRAレース結果PDF。2026-10-16 削除)
 - `public/jra-result-html.js`(結果HTMLユーザースクリプト。**PC版のtd.trainerセレクタは
   他列の命名規則からの類推で、実ページでの確認ができていない**。誤っていてもnullに
   なるだけで取込自体は失敗しない。スマホ版は実データで確認済み)
