@@ -1233,7 +1233,8 @@ function paceAdviceHtml(a) {
   if (!a) return "";
   const sig = a.sig ? `<span class="race-signal-badge race-signal-${a.sig === "硬" ? "hard" : "rough"}">${escapeHtml(a.sig)}</span>` : `<span class="pace-advice-plain">目印なし</span>`;
   const conf = a.conf || "中";
-  const bets = a.bets.map((b) => `<li><b>${escapeHtml(b.text)}</b>${b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%</span></li>`).join("");
+  // 2026-12-23〜 このレースで実際に買う馬と点数(「買い目を登録」でかごに入る組と同じ)を出し、過去の点数は平均として後ろに回す
+  const bets = a.bets.map((b) => { const plan = adviceBetPlanText(b.kind); return `<li><b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span></li>`; }).join("");
   const canBuy = !GUEST_VIEW && typeof window.addToCart === "function" && adviceBuyItems(a).length > 0;
   return `<div class="pace-advice">
       <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
@@ -1250,16 +1251,30 @@ function adviceBuyItems(a) {
   return a.bets.map((b) => (b.kind ? betAdviceModule.adviceBetCombos(b.kind, paceAdviceBuy) : null)).filter(Boolean);
 }
 let paceAdviceShown = null; // 最後に描いたおすすめの買い目
+// 取消を除いた、このレースで買える組(「買い目を登録」と画面の表示で共用)
+function adviceUsableCombos(it) {
+  const byNum = new Map((selectedRace?.entries || []).filter((e) => e && !e.scratched && e.horse_number).map((e) => [Number(e.horse_number), e]));
+  return { byNum, combos: it.combos.filter((c) => c.every((n) => byNum.has(n))) };
+}
+// 例「軸 3 → 相手 1,4,7・6点」「3番・1点」。作れなければ ""
+function adviceBetPlanText(kind) {
+  if (!kind || !paceAdviceBuy || !betAdviceModule?.adviceBetCombos) return "";
+  const it = betAdviceModule.adviceBetCombos(kind, paceAdviceBuy);
+  if (!it) return "";
+  const n = adviceUsableCombos(it).combos.length;
+  if (!n) return "";
+  if (!it.structure) return `${it.combos[0][0]}番・${n}点`;
+  return `軸 ${it.structure.axis.join(",")} → 相手 ${it.structure.partners.join(",")}・${n}点`;
+}
 function registerAdviceBets(btn) {
   const msg = btn.parentElement?.querySelector(".pace-advice-buy-msg");
   const race = selectedRace;
   const items = adviceBuyItems(paceAdviceShown);
   if (!race || !items.length || typeof window.addToCart !== "function") { if (msg) msg.textContent = "登録できる買い目がありません"; return; }
-  const byNum = new Map((race.entries || []).filter((e) => e && !e.scratched && e.horse_number).map((e) => [Number(e.horse_number), e]));
   let points = 0;
   for (const it of items) {
-    const combos = it.combos
-      .filter((c) => c.every((n) => byNum.has(n)))
+    const { byNum, combos: usable } = adviceUsableCombos(it);
+    const combos = usable
       .map((c) => ({ selections: c.map((n) => { const e = byNum.get(n); return { horse_number: n, waku_number: e.waku_number || null, horse_name: e.horse_name || "", jockey: e.jockey || "" }; }) }));
     if (!combos.length) continue;
     window.addToCart({ race_id: race.id, race_date: race.race_date, track: race.track, race_number: race.race_number, race_name: race.race_name || "", bet_type: it.bet_type, method: it.method, structure: combos.length === it.combos.length ? it.structure || null : null, combos });

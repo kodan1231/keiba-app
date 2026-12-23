@@ -97,3 +97,29 @@ test("buildAdviceTable: 回収率の高い順に2つ・150件未満は「少な�
   const thin = buildAdviceTable(Array.from({ length: 160 }, () => ({ local: false, sig: "", conf: "高", returns: { fuku: { pts: 1, ret: 80 } } })));
   assert.match(thin.jra["|高"].skip, /見送り/);
 });
+
+test("adviceBetCombos: 9種類すべてが買い目の文どおりの軸・相手・券種になる(2026-12-23 確認)", async () => {
+  const { adviceBetCombos, ADVICE_BET_TEXT, ADVICE_KINDS } = await import("../public/bet-advice.js");
+  // 画面の例(大井8R): 仮想1位 3、仮想2〜4位 1,7,4、推奨馬 総合3・爆走1・安定7・展開5
+  const race = { axis: 3, finish24: [1, 7, 4], picks: [3, 1, 7, 5] };
+  const expect = {
+    tan: ["tan", null, 1], fuku: ["fuku", null, 1],
+    umaren: ["umaren", [1, 4, 7], 3], umarenPicks: ["umaren", [1, 4, 5, 7], 4],
+    umatan: ["umatan", [1, 4, 7], 3], trio: ["sanrenpuku", [1, 4, 7], 3],
+    st: ["sanrentan", [1, 4, 7], 6], st3: ["sanrentan", [1, 4, 7], 6], stPicks: ["sanrentan", [1, 4, 5, 7], 12],
+  };
+  assert.deepEqual([...ADVICE_KINDS].sort(), Object.keys(expect).sort());
+  for (const kind of ADVICE_KINDS) {
+    const r = adviceBetCombos(kind, race);
+    const [bt, partners, n] = expect[kind];
+    assert.equal(r.bet_type, bt, ADVICE_BET_TEXT[kind]);
+    assert.equal(r.combos.length, n, ADVICE_BET_TEXT[kind]);
+    assert.deepEqual(r.structure?.partners ?? null, partners, ADVICE_BET_TEXT[kind]);
+    if (r.structure) assert.deepEqual(r.structure.axis, [3]);
+    // 着順のある券種は軸が1着、順不同の券種は軸を含む
+    for (const c of r.combos) assert.ok(bt === "umatan" || bt === "sanrentan" ? c[0] === 3 : c.includes(3), ADVICE_BET_TEXT[kind]);
+    assert.equal(new Set(r.combos.map((c) => c.join("-"))).size, n, `${ADVICE_BET_TEXT[kind]} に重複が無い`);
+  }
+  // 推奨馬が仮想2〜4位と重ならなければ「と◎〇△」は相手が増える
+  assert.equal(adviceBetCombos("st3", { axis: 3, finish24: [1, 7, 4], picks: [9, 10, 11, 12] }).combos.length, 6 * 5);
+});

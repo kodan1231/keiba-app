@@ -4134,3 +4134,4 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
   body[data-page="prediction"] .horse-note-card .horse-note-toggle,
   body[data-page="guest"] .horse-note-card .horse-note-toggle { padding: 4px 8px; }
 }
+.pace-advice-plan { font-weight: 700; color: var(--accent, #b22); margin-left: 2px; }
