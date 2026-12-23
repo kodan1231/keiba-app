@@ -1769,6 +1769,19 @@ body.history-selection-mode .group-detail-actions {
 .ds-status { font-family: var(--font-body); color: var(--ink-soft); padding: 16px 0; }
 #ds-results .stats-heading { margin-top: 26px; }
 #ds-results .stats-heading:first-child { margin-top: 0; }
+/* 単勝・馬連の傾向(2026-12-23。data-search.js の dsRenderPayout)。パソコンは今までどおり1つの並び(段の入れ物は display:contents、
+   馬連の中央値を最後へ)。スマホは1段目=中央値(2枚)、2段目=単勝のオッズ帯別(3枚) */
+.ds-payout-row { display: contents; }
+.ds-payout-uma { order: 1; }
+@media (max-width: 600px) {
+  #ds-payout-grid { display: flex; flex-direction: column; gap: 8px; }
+  .ds-payout-row { display: grid; gap: 8px; }
+  .ds-payout-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ds-payout-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ds-payout-row .overall-card { padding: 8px 10px; gap: 2px; }
+  .ds-payout-row .overall-label { font-size: 11px; }
+  .ds-payout-row .overall-value { font-size: 18px; }
+}
 
 /* ---------- データ検索: 馬情報検索タブ ---------- */
 .hi-result-list { list-style: none; margin: 10px 0 20px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }

@@ -96,22 +96,23 @@ function dsRenderPayout(data) {
     `単勝: ${win.raceCount || 0} レース / 馬連: ${uma.raceCount || 0} レース が対象` +
     `(払戻が登録済みのレースのみ。騎手・馬番の集計とは母数が異なります)`;
 
-  const cards = [
-    // 2026-10-03: 平均から中央値に変更(以前は「平均単勝金額」「平均馬連金額」)。
-    ["単勝金額 中央値", dsYen(win.median)],
-    ["単勝 300円以下率", dsPct(win.under300Rate)],
-    ["単勝 500円以下率", dsPct(win.under500Rate)],
-    ["単勝 1000円以下率", dsPct(win.under1000Rate)],
-    ["馬連金額 中央値", dsYen(uma.median)],
+  // 2026-10-03: 平均から中央値に変更(以前は「平均単勝金額」「平均馬連金額」)。
+  // 2026-12-23〜 スマホでは2段に分ける: 1段目は単勝・馬連の中央値、2段目は単勝のオッズ帯別の割合(ユーザー要望)。
+  // パソコンでは段の入れ物を消して(display:contents)今までどおり1つの並び(単勝の中央値・割合3つ・馬連の中央値)
+  const rows = [
+    [["単勝金額 中央値", dsYen(win.median)], ["馬連金額 中央値", dsYen(uma.median), "ds-payout-uma"]],
+    [["単勝 300円以下率", dsPct(win.under300Rate)], ["単勝 500円以下率", dsPct(win.under500Rate)], ["単勝 1000円以下率", dsPct(win.under1000Rate)]],
   ];
-  dsEls.payoutGrid.innerHTML = cards
-    .map(
-      ([label, value]) => `
-      <div class="overall-card">
+  dsEls.payoutGrid.innerHTML = rows
+    .map((cards) => `<div class="ds-payout-row ds-payout-row-${cards.length}">${cards
+      .map(
+        ([label, value, cls]) => `
+      <div class="overall-card${cls ? ` ${cls}` : ""}">
         <span class="overall-label">${escapeHtml(label)}</span>
         <span class="overall-value">${escapeHtml(value)}</span>
       </div>`
-    )
+      )
+      .join("")}</div>`)
     .join("");
 }
 
