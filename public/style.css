@@ -3752,6 +3752,15 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 .pk-table .pk-plus { color: var(--hanko); font-weight: 700; }
 .pk-table .pk-total { background: rgba(0, 0, 0, .04); font-weight: 700; }
 .pk-table .pk-few td, .pk-table .pk-few th { opacity: .45; }
+/* スマホ: 推奨馬比較タブの余白を詰める(2026-12-23 ユーザー要望)。絞り込みの段の間隔・ボタン・期間の欄(見出しを横に)・表のマスと文字を小さく */
+@media (max-width: 600px) {
+  .pk-filters { gap: 4px 8px; margin-bottom: 6px; }
+  [data-panel="pick-stats"] .horse-index-rows { gap: 4px; }
+  [data-panel="pick-stats"] .horse-row-btn { padding: 4px 9px; font-size: 13px; }
+  .pk-filters .ds-filter { display: flex; flex-direction: row; align-items: center; gap: 8px; flex-basis: 100%; }
+  .pk-filters .ds-filter select { padding: 5px 8px; }
+  [data-panel="pick-stats"] .stats-table th, [data-panel="pick-stats"] .stats-table td { padding: 4px 5px; font-size: 12px; }
+}
 
 /* 予想登録画面: 総合推奨馬(2026-10-13) */
 .pace-total-table td.pace-time-horse { min-width: 9em; }
