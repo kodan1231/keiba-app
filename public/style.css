@@ -4084,3 +4084,17 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
   body[data-page="admin"] .form-row { gap: 6px; }
   body[data-page="admin"] .submit-message { margin-top: 6px; }
 }
+
+/* スマホ: ログイン画面の余白を詰める(2026-12-23 ユーザー要望)。枠の中の余白・見出し・案内文の下(28px)・入力欄の間隔を小さく */
+@media (max-width: 600px) {
+  #login-screen { padding: 12px; }
+  #login-screen .ticket { padding: 20px 18px; }
+  #login-screen .ticket-eyebrow { margin-bottom: 4px; }
+  #login-screen .ticket-title { font-size: 32px; margin-bottom: 4px; }
+  #login-screen .ticket-sub { margin: 0 0 12px; }
+  #login-form { gap: 8px; }
+  #login-form input { padding: 10px 12px; }
+  #login-screen .login-saved { margin: 0 0 10px; }
+  #login-screen #login-mode-toggle { margin-top: 4px; padding: 6px 14px; }
+  #login-screen #login-mode-hint { margin: 6px 0; }
+}
