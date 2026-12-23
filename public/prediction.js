@@ -1587,7 +1587,7 @@ function paceTotalSectionHtml(entries) {
   // 硬・荒とおすすめの買い目(調整した印・仮想着順で出し直す。自信度はサーバーの標準の点のまま)
   const pickIdx = [...marks.keys()].map(x => rows.indexOf(x));
   const rough = betAdviceModule && finishHorses ? betAdviceModule.roughnessOf(pickIdx, finishHorses) : rf.rough || null;
-  const advice = betAdviceModule ? betAdviceModule.betAdviceOf({ local: Boolean(rf.local), rough, confidence: rf.confidence }) : rf.advice || null;
+  const advice = betAdviceModule ? betAdviceModule.betAdviceOf({ local: Boolean(rf.local), rough, confidence: rf.confidence, table: rf.advice_table || null }) : rf.advice || null;
   // レースシミュレーション(2026-12-22): 仮想着順(調整した並び)と脚質。描画は renderPace の後(setupRaceSim)
   raceSimInput = finishHorses && finishHorses.length === rf.horses.length ? {
     distance: selectedRace.distance, track: selectedRace.track, courseType: selectedRace.course_type, direction: selectedRace.course_direction, paceType: rf.pace_type,

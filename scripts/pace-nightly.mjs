@@ -381,7 +381,12 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
     const popularityMissing = savedPopularity?.v !== POPULARITY_VERSION || !savedPopularity?.fin || !savedPopularity?.ob || savedPopularity.fin.gb == null || !savedPopularity.fin.gm; // gb: 着差を強さの差から(2026-12-07)。gm: 着順ごとの実際の着差(2026-12-11)
     // BACKFILL_SIGNALS=true(手動実行の backfill_signals。2026-12-01)は過去のレースの目印を書くため、同じ採点をする
     const backfillSignals = process.env.BACKFILL_SIGNALS === "true";
-    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals;
+    // FORCE_PICK_STATS=1(2026-12-23。管理画面の「今すぐ計算」): 推奨馬比較の採点とおすすめの買い目の表を毎回作り直す(ユーザー要望)
+    const forcePickStats = process.env.FORCE_PICK_STATS === "1";
+    // おすすめの買い目の表(2026-12-23)がまだ無い晩も作り直す
+    const { loadBetAdviceTable } = await import("../functions/api/_lib/bet-advice-table.js");
+    const betAdviceMissing = !(await loadBetAdviceTable(d1, { fresh: true }).catch(() => null));
+    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals || forcePickStats || betAdviceMissing;
     // データ点検(2026-12-12。_lib/data-audit.js)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
     const { computeRaceAudit, loadDataAudit } = await import("../functions/api/_lib/data-audit.js");
     const auditMissing = !(await loadDataAudit(d1).catch(() => null))?.races;
@@ -506,7 +511,38 @@ if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await w
         } catch (e) {
           console.error(`予想人気の検証: 数えられなかった ${e.message}`);
         }
-        const saved = await api("/api/cron/pick-stats", { method: "POST", body: JSON.stringify({ marker, stats, confidence, popularity, popularity_review: popularityReview }) });
+        // おすすめの買い目の表(2026-12-23。public/bet-advice.js の buildAdviceTable): 同じ採点の印・ここで作った仮想着順の式と自信度の式で、
+        // 払戻のあるレースごとに 硬・荒 × 自信度 と9種類の買い目の払戻を数え、組ごとに回収率の高い2つを選ぶ。読みは増えない
+        let betAdvice = null;
+        try {
+          const ba = await import("../public/bet-advice.js");
+          const { predictFinish } = await import("../functions/api/_lib/popularity.js");
+          const { raceConfidenceOf } = await import("../functions/api/_lib/race-confidence.js");
+          const finModel = popularity?.fin ? popularity : savedPopularity;
+          const confModel = confidence || (await loadRaceConfidence(d1).catch(() => null));
+          if (finModel?.fin && confModel) {
+            const confById = new Map(confidenceRowsAll.map((c) => [c.id, raceConfidenceOf(confModel, c)?.level ?? null]));
+            const rows = [];
+            for (const row of popularityRows) {
+              const conf = confById.get(row.id);
+              if (conf == null) continue;
+              const race = races.get(row.id);
+              let pay = null;
+              try { pay = JSON.parse(race?.payouts || "null"); } catch { pay = null; }
+              if (!pay) continue;
+              const fh = predictFinish(finModel, row.horses.map((h) => h.input), race)?.horses;
+              const rough = ba.roughnessOf(row.pick_idx, fh);
+              const r = rough && ba.adviceRaceOf(row.pick_idx, fh, row.horses.map((h) => h.hn));
+              if (!r) continue;
+              rows.push({ local: row.local, sig: rough.level, conf, returns: ba.adviceReturnsOf(r, pay) });
+            }
+            betAdvice = rows.length ? ba.buildAdviceTable(rows) : null;
+          }
+          console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
+        } catch (e) {
+          console.error(`おすすめの買い目: 表を作れなかった ${e.message}`);
+        }
+        const saved = await api("/api/cron/pick-stats", { method: "POST", body: JSON.stringify({ marker, stats, confidence, popularity, popularity_review: popularityReview, bet_advice: betAdvice }) });
         console.log(`推奨馬比較: ${stats.races}レース(うち記録した印 ${stats.recorded})・${Object.keys(stats.cells).length}組を保存 ${saved.computed_at}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
         if (confidence) {
           const r = (g, lv) => { const x = confidence.groups[g]?.rates?.[lv]; return x?.n ? `${(x.hit / x.n * 100).toFixed(1)}%(${x.n})` : "-"; };

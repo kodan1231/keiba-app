@@ -62,3 +62,37 @@ test("adviceBetCombos: 3連複・単勝・軸なし", () => {
   assert.deepEqual(adviceBetCombos("fuku", { axis: 5 }).combos, [[5]]);
   assert.equal(adviceBetCombos("st", { axis: null, finish24: [1, 2] }), null);
 });
+
+test("adviceReturnsOf: 払戻と突き合わせる(馬連は順不同・3連単は順番どおり)", async () => {
+  const { adviceReturnsOf } = await import("../public/bet-advice.js");
+  const pay = { tan: [{ combo: [5], rate: 320 }], fuku: [{ combo: [5], rate: 140 }, { combo: [3], rate: 200 }], umaren: [{ combo: [3, 5], rate: 1500 }], sanrentan: [{ combo: [5, 3, 8], rate: 9000 }] };
+  const r = adviceReturnsOf({ axis: 5, finish24: [3, 8, 1], picks: [] }, pay);
+  assert.deepEqual(r.tan, { pts: 1, ret: 320 });
+  assert.deepEqual(r.umaren, { pts: 3, ret: 1500 });
+  assert.deepEqual(r.st, { pts: 6, ret: 9000 });
+  assert.equal(r.trio, undefined); // 3連複の払戻が無いレースは数えない
+});
+
+test("buildAdviceTable: 回収率の高い順に2つ・150件未満は「少ない」・1位85%未満は見送り", async () => {
+  const { buildAdviceTable, betAdviceOf } = await import("../public/bet-advice.js");
+  const rows = [];
+  for (let i = 0; i < 200; i++) rows.push({ local: false, sig: "硬", conf: "高", returns: { tan: { pts: 1, ret: i % 2 ? 0 : 240 }, fuku: { pts: 1, ret: 110 }, st: { pts: 6, ret: i % 10 ? 0 : 6000 } } });
+  for (let i = 0; i < 20; i++) rows.push({ local: true, sig: "", conf: "", returns: { fuku: { pts: 1, ret: 70 } } });
+  const t = buildAdviceTable(rows);
+  assert.equal(t.races, 220);
+  const c = t.jra["硬|高"];
+  assert.equal(c.n, 200);
+  assert.deepEqual(c.bets.map((b) => b[0]), ["tan", "fuku"]); // 単勝120%・複勝110%・3連単100%
+  assert.equal(c.bets[0][1], 120);
+  assert.equal(c.skip, null);
+  assert.equal(t.nar["|"].skip, "過去のレースが少ない");
+  const a = betAdviceOf({ local: false, rough: { level: "硬" }, confidence: { level: "高" }, table: t });
+  assert.equal(a.bets[0].text, "単勝 仮想1位");
+  assert.equal(a.bets[0].kind, "tan");
+  assert.equal(a.races, 200);
+  // 表に無い組はおすすめなし、表が無ければ手で集計した表
+  assert.equal(betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" }, table: t }), null);
+  assert.ok(betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" } }).bets.length > 0);
+  const thin = buildAdviceTable(Array.from({ length: 160 }, () => ({ local: false, sig: "", conf: "高", returns: { fuku: { pts: 1, ret: 80 } } })));
+  assert.match(thin.jra["|高"].skip, /見送り/);
+});

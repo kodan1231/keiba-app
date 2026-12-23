@@ -2057,6 +2057,49 @@ function setupGuestIpForm() {
   });
 }
 
+// ---------- おすすめの買い目の一覧(2026-12-23。docs/design/screens.md「おすすめの買い目」) ----------
+// 夜間の計算(今すぐ計算でも)が作った表(GET /api/admin/bet-advice。1行)を、中央・地方ごとに 硬・無印・荒 × 自信度 高・中・低 の表で出す。
+// 各組の9種類の買い目の回収率・的中率・点数は開いて見る
+async function loadBetAdviceList() {
+  const el = document.getElementById("bet-advice-list");
+  if (!el) return;
+  let table = null;
+  try {
+    const res = await authedFetch("/api/admin/bet-advice");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    table = (await res.json()).table;
+  } catch {
+    el.innerHTML = `<p class="error-text">読み込めませんでした</p>`;
+    return;
+  }
+  if (!table) {
+    el.innerHTML = `<p class="ticket-sub">まだありません(夜間の計算・今すぐ計算で作られます)。それまでは 2026-12-22 に手で集計した表を使います。</p>`;
+    return;
+  }
+  const mod = await import("./bet-advice.js");
+  const TEXT = mod.ADVICE_BET_TEXT;
+  const sigLabel = (s) => (s ? s : "無印");
+  const confLabel = (c) => (c ? c : "中");
+  const betText = (b) => `${escapeHtml(TEXT[b[0]] || b[0])} <span class="ticket-sub">${b[1]}%・約${Math.max(1, Math.round(b[2]))}点</span>`;
+  const areaHtml = (area, label) => {
+    const rows = [];
+    for (const s of mod.ADVICE_SIGS) for (const c of mod.ADVICE_CONFS) {
+      const cell = table[area]?.[`${s}|${c}`];
+      if (!cell) { rows.push(`<tr><td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>0</td><td colspan="3" class="ticket-sub">レースなし</td></tr>`); continue; }
+      const all = Object.entries(cell.all || {}).sort((x, y) => y[1][0] - x[1][0])
+        .map(([k, [ret, hit, pts]]) => `<tr><td>${escapeHtml(TEXT[k] || k)}</td><td>${ret}%</td><td>${hit}%</td><td>${pts}</td></tr>`).join("");
+      rows.push(`<tr><td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>${cell.n}</td>
+        <td>${cell.bets[0] ? betText(cell.bets[0]) : "—"}</td><td>${cell.bets[1] ? betText(cell.bets[1]) : "—"}</td>
+        <td>${cell.skip ? escapeHtml(cell.skip) : ""}${all ? `<details><summary>9種類</summary><table class="stats-table bet-advice-all"><thead><tr><th>買い目</th><th>回収率</th><th>的中率</th><th>点数</th></tr></thead><tbody>${all}</tbody></table></details>` : ""}</td></tr>`);
+    }
+    return `<h3 class="pace-w-list-title">${label}</h3><div class="table-wrap"><table class="stats-table bet-advice-table">
+      <thead><tr><th>目印</th><th>自信度</th><th>レース</th><th>買い目1</th><th>買い目2</th><th>案内・内訳</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  };
+  el.innerHTML = `<p class="ticket-sub">計算 ${escapeHtml(String(table.computed_at || "").slice(0, 16).replace("T", " "))}・${table.races}レース。
+    軸は仮想1位。回収率の高い順に2つ。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」、1位が${mod.ADVICE_SKIP_RET}%未満は「見送りか少額」。</p>
+    ${areaHtml("jra", "中央")}${areaHtml("nar", "地方")}`;
+}
+
 // ---------- 予想人気の検証(2026-12-07。docs/design/screens.md「予想人気の検証」) ----------
 // 夜間の計算が数えた結果(GET /api/admin/popularity-review。1行)を出すだけ。ずれの傾向の表と、大きくずれた馬の一覧(理由つき)
 async function loadPopularityReview() {
@@ -2318,7 +2361,7 @@ const ADMIN_TAB_LOADERS = {
   status: () => [loadAppVersion(), loadD1Usage(false), loadServiceGuard()],
   import: () => [loadUnregisteredRaces(), loadDataAudit(), loadApiTokenStatus()], // 未登録レース一覧は取り込みタブ(2026-10-14)。データ点検(2026-12-12)
   alias: () => [loadJockeyAliases(), loadHorseAliases(), setupHorseIndex(), loadTrainerAliases()],
-  graded: () => [loadGradedRaces(), loadPaceWeights(), loadPopularityReview()],
+  graded: () => [loadGradedRaces(), loadPaceWeights(), loadBetAdviceList(), loadPopularityReview()],
   users: () => [loadUsers(), loadGuestAdmin()], // ゲスト閲覧もユーザータブ(2026-10-14。当初は「ゲスト」タブ)
 };
 // 以前のタブ名(ブックマーク・前回のタブの復元用)

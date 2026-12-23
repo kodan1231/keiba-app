@@ -1,5 +1,6 @@
 import { parsePositiveIntId, jsonError, getRaceFactorsBody, RACE_FACTOR_COLUMNS, canScoreRace, syncRaceSignal, signalsOfBody, popularityAndFinishOfBody } from "../_shared.js";
-import { betAdviceOf } from "../../../public/bet-advice.js";
+import { betAdviceOf, adviceTableForClient } from "../../../public/bet-advice.js";
+import { loadBetAdviceTable } from "../_lib/bet-advice-table.js";
 import { isLocalRace } from "../_lib/race-factors.js";
 
 // 予想登録画面「展開・時計」タブの総合推奨馬・推奨馬(2026-10-13追加)。
@@ -11,7 +12,9 @@ import { isLocalRace } from "../_lib/race-factors.js";
 //      finish: { cond, cond_assumed, horses: [{ rank: 仮想の着順, win: 勝つ見込み, time: ゴールタイム秒 | null }] } | null }
 //        (2026-12-07。仮想着順タブ。_lib/popularity.js の predictFinish。式〈popularity_model の fin〉が無ければ null。読みは増えない)
 //      rough: { level: "硬"|"荒"|"", overlap } | null(2026-12-22。レース一覧の目印と同じ。_lib/race-signals.js の roughnessOf),
-//      advice: { area, sig, conf, races, skip, bets: [{ text, ret, points }] } | null(2026-12-22。おすすめの買い目。_lib/bet-advice.js。読みは増えない)
+//      advice: { area, sig, conf, races, skip, bets: [{ text, ret, points, kind }] } | null(2026-12-22。おすすめの買い目。public/bet-advice.js),
+//      advice_table: 夜間の計算が作った買い目の表(2026-12-23。画面がその日の傾向で調整して出し直すときに使う。無ければ null)。
+//        読み取りは app_settings の1行(bet_advice。主キー。同じ実行環境で2分使い回す)
 // 2026-12-07〜 予想登録画面はページを開いたときに読む(出馬表にも予想人気を出すため。以前は展開・時計タブを開いたときだけ)。
 //   予想人気の追加の読み取りは式の1行(主キー。2分使い回し)だけ
 // 点数の規則は _lib/race-factors.js(重賞の比率の自動算出と同じ1か所)。仕様は docs/design/screens.md「総合推奨馬」。
@@ -60,7 +63,8 @@ export async function onRequestGet(context) {
     if (typeof context.waitUntil === "function") context.waitUntil(sync);
     else await sync;
   }
-  const advice = betAdviceOf({ local: isLocalRace(race), rough, confidence });
+  const table = await loadBetAdviceTable(db).catch(() => null);
+  const advice = betAdviceOf({ local: isLocalRace(race), rough, confidence, table });
   // local(2026-12-22): 地方のレースか(画面がその日の傾向で調整した印・仮想着順でおすすめの買い目を出し直すため)
-  return Response.json({ ...body, confidence, rough, popularity, finish, advice, local: isLocalRace(race) });
+  return Response.json({ ...body, confidence, rough, popularity, finish, advice, advice_table: adviceTableForClient(table), local: isLocalRace(race) });
 }

@@ -55,6 +55,11 @@ on:
         description: "データ点検を今すぐ数え直す"
         required: false
         default: "false"
+      # 管理画面の「今すぐ計算」(2026-12-23〜): 推奨馬比較の採点とおすすめの買い目の表を作り直す
+      force_pick_stats:
+        description: "推奨馬比較とおすすめの買い目を作り直す"
+        required: false
+        default: "false"
 
 concurrency:
   group: pace-nightly
@@ -89,6 +94,7 @@ jobs:
           AUDIT_SCOPE: ${{ github.event.schedule == '47 22 * * *' && 'full' || 'flagged' }}
           ADJUST_DEFAULT: ${{ inputs.adjust_default || 'false' }}
           BACKFILL_SIGNALS: ${{ inputs.backfill_signals || 'false' }}
+          FORCE_PICK_STATS: ${{ inputs.force_pick_stats == 'true' && '1' || '0' }}
       # 写しを作った回だけ保存する(計算が途中で失敗しても、写しは用意した時点で書いてある)
       - name: races・race_results の写しを保存する
         if: always() && hashFiles('.nightly-snapshot/data.json.gz') != ''

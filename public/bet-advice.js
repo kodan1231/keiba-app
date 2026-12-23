@@ -17,7 +17,9 @@ export function roughnessOf(pickIdx, finishHorses) {
 // レースの目印「硬」「荒」(上の roughnessOf。推奨馬の印と仮想着順の重なり)と自信度「高」「低」(_lib/race-confidence.js)の組で、
 // 中央・地方それぞれの買い目を決める。2026-12-22〜 買い目は仮想着順の1位(仮想1位)を軸にする(ユーザー要望・仕様確認済み。以前は◎軸)。
 // 数字は 2026-12-22 の手元の集計(約2万レース。推奨馬の印は ◎総合・〇爆走・△安定・★展開 の今の選び方、仮想着順は保存済みの式)の
-// 回収率(%)とレース数。集計し直したら ADVICE の数字と買い目を直す。点数は1レースあたりの平均
+// 回収率(%)とレース数。点数は1レースあたりの平均。
+// 2026-12-23〜 夜間の計算が buildAdviceTable で表を作り直して保存し(app_settings の bet_advice)、betAdviceOf はその表(table)を使う。
+// 下の ADVICE は表がまだ無い・形が違うときの予備(ユーザー要望・仕様確認済み)
 const SIGS = ["硬", "", "荒"]; // 無印は ""
 const CONFS = ["高", "", "低"]; // 自信度の無印(中)は ""
 
@@ -62,21 +64,127 @@ const ADVICE = {
 
 // local: 地方のレースか、rough: roughnessOf の戻り値(null なら出さない)、confidence: raceConfidenceOf の戻り値(null なら出さない)
 // → { area: "中央"|"地方", sig: "硬"|"荒"|"", conf: "高"|"低"|"", races, skip: 文字列|null, bets: [{ text, ret, points }] } | null
-export function betAdviceOf({ local, rough, confidence }) {
+// table: 夜間の計算が作った表(buildAdviceTable の戻り値。省略・形が違えば上の ADVICE)
+export function betAdviceOf({ local, rough, confidence, table = null }) {
   if (!rough || !confidence) return null;
   const sig = SIGS.includes(rough.level) ? rough.level : "";
   const conf = CONFS.includes(confidence.level) ? confidence.level : "";
-  const a = ADVICE[local ? "nar" : "jra"][`${sig}|${conf}`];
+  const area = local ? "nar" : "jra";
+  const key = `${sig}|${conf}`;
+  const base = { area: local ? "地方" : "中央", sig, conf };
+  if (isAdviceTable(table)) {
+    const c = table[area][key];
+    if (!c || !Array.isArray(c.bets)) return null;
+    return {
+      ...base,
+      races: Number(c.n) || 0,
+      skip: c.skip || null,
+      bets: c.bets.filter(([kind]) => B[kind]).map(([kind, ret, pts]) => ({ text: B[kind], ret, points: Math.max(1, Math.round(Number(pts) || 1)), kind })),
+      computed_at: table.computed_at || null,
+    };
+  }
+  const a = ADVICE[area][key];
   if (!a) return null;
   return {
-    area: local ? "地方" : "中央",
-    sig,
-    conf,
+    ...base,
     races: a.n,
     skip: a.skip || null,
     bets: a.bets.map(([text, ret, points]) => ({ text, ret, points, kind: KIND_OF[text] || null })),
   };
 }
+
+// ---- 夜間の計算で買い目の表を作り直す(2026-12-23 ユーザー要望・仕様確認済み。docs/design/screens.md「おすすめの買い目」) ----
+// 中央・地方 × 硬・無印・荒 × 自信度 高・中・低 の18の組ごとに、9種類の買い目(B。軸は仮想1位)の過去の回収率を数え、
+// 回収率の高い順に2つを選ぶ。似た過去のレースが ADVICE_MIN_RACES 件未満なら「過去のレースが少ない」、
+// 1位の回収率が ADVICE_SKIP_RET% 未満なら「妙味が薄い。見送りか少額」と案内する(買い目は出す)
+export const BET_ADVICE_VERSION = 1;
+export const ADVICE_MIN_RACES = 150;
+export const ADVICE_SKIP_RET = 85;
+export const ADVICE_KINDS = Object.keys(B);
+export const ADVICE_SIGS = SIGS;
+export const ADVICE_CONFS = CONFS;
+const SKIP_THIN = "人気どおりに収まりやすく妙味が薄い。見送りか少額";
+const ORDERED_BETS = new Set(["umatan", "sanrentan"]);
+
+export function isAdviceTable(t) {
+  return Boolean(t && t.v === BET_ADVICE_VERSION && t.jra && typeof t.jra === "object" && t.nar && typeof t.nar === "object");
+}
+
+// 1レースの軸・相手。pickIdx: 推奨馬の4頭の出走馬の並びでの位置(◎〇△★の順)、finishHorses: 仮想着順の horses(出走馬の並び)、
+// numbers: 出走馬の並びの馬番 → { axis, finish24, picks } | null(仮想1位が無い)
+export function adviceRaceOf(pickIdx, finishHorses, numbers) {
+  if (!Array.isArray(finishHorses) || !Array.isArray(numbers)) return null;
+  const at = (rank) => { const i = finishHorses.findIndex((h) => Number(h?.rank) === rank); return i >= 0 ? Number(numbers[i]) : null; };
+  const axis = at(1);
+  if (!(axis > 0)) return null;
+  return { axis, finish24: [2, 3, 4].map(at).filter((n) => n > 0), picks: (pickIdx || []).map((i) => Number(numbers[i])).filter((n) => n > 0) };
+}
+
+// 1レースの9種類の買い目の払戻。payouts: races.payouts(JSON を解いたもの)→ { kind: { pts, ret } }(ret は100円あたりの払戻の合計。
+// その券種の払戻が無いレースは入れない)
+export function adviceReturnsOf(race, payouts) {
+  const out = {};
+  if (!race || !payouts) return out;
+  const keyOf = (bet, c) => (ORDERED_BETS.has(bet) ? c.map(Number) : c.map(Number).sort((x, y) => x - y)).join("-");
+  for (const kind of ADVICE_KINDS) {
+    const r = adviceBetCombos(kind, race);
+    if (!r) continue;
+    const list = Array.isArray(payouts[r.bet_type]) ? payouts[r.bet_type] : [];
+    if (!list.length) continue;
+    const rate = new Map();
+    for (const p of list) { const k = keyOf(r.bet_type, Array.isArray(p?.combo) ? p.combo : []); rate.set(k, (rate.get(k) || 0) + (Number(p?.rate) || 0)); }
+    let ret = 0;
+    for (const c of r.combos) ret += rate.get(keyOf(r.bet_type, c)) || 0;
+    out[kind] = { pts: r.combos.length, ret };
+  }
+  return out;
+}
+
+// rows: [{ local, sig: "硬"|"荒"|"", conf: "高"|"低"|"", returns: adviceReturnsOf の戻り値 }]
+// → { v, races, jra: { "硬|高": { n, skip, bets: [[kind, 回収率%, 平均点数]], all: { kind: [回収率%, 的中率%, 平均点数] } } }, nar: {…} }
+export function buildAdviceTable(rows) {
+  const acc = { jra: {}, nar: {} };
+  let races = 0;
+  for (const row of rows || []) {
+    if (!row || !SIGS.includes(row.sig) || !CONFS.includes(row.conf)) continue;
+    const c = (acc[row.local ? "nar" : "jra"][`${row.sig}|${row.conf}`] ||= { n: 0, b: {} });
+    c.n++;
+    races++;
+    for (const [kind, v] of Object.entries(row.returns || {})) {
+      if (!B[kind] || !(v?.pts > 0)) continue;
+      const b = (c.b[kind] ||= { r: 0, pts: 0, ret: 0, hit: 0 });
+      b.r++;
+      b.pts += v.pts;
+      b.ret += Number(v.ret) || 0;
+      if (v.ret > 0) b.hit++;
+    }
+  }
+  const out = { v: BET_ADVICE_VERSION, races, jra: {}, nar: {} };
+  for (const area of ["jra", "nar"]) {
+    for (const [key, c] of Object.entries(acc[area])) {
+      const all = {};
+      for (const kind of ADVICE_KINDS) {
+        const b = c.b[kind];
+        if (!b || !b.pts) continue;
+        all[kind] = [Math.round(b.ret / b.pts), Math.round((b.hit / b.r) * 1000) / 10, Math.round((b.pts / b.r) * 10) / 10];
+      }
+      const ranked = Object.entries(all).sort((x, y) => y[1][0] - x[1][0] || x[1][2] - y[1][2]);
+      const bets = ranked.slice(0, 2).map(([kind, [ret, , pts]]) => [kind, ret, pts]);
+      const skip = c.n < ADVICE_MIN_RACES ? FEW : bets.length && bets[0][1] < ADVICE_SKIP_RET ? SKIP_THIN : null;
+      out[area][key] = { n: c.n, skip, bets, all };
+    }
+  }
+  return out;
+}
+
+// 画面へ渡す形(all を除く。race-factors の応答の advice_table)
+export function adviceTableForClient(t) {
+  if (!isAdviceTable(t)) return null;
+  const strip = (m) => Object.fromEntries(Object.entries(m).map(([k, c]) => [k, { n: c.n, skip: c.skip || null, bets: c.bets }]));
+  return { v: t.v, computed_at: t.computed_at || null, jra: strip(t.jra), nar: strip(t.nar) };
+}
+
+export const ADVICE_BET_TEXT = B;
 
 // 「買い目を登録」(2026-12-23 ユーザー要望): おすすめの買い目の種類(betAdviceOf の bets[].kind)から、かごに入れる組み合わせを作る。
 // axis: 仮想1位の馬番、finish24: 仮想2〜4位の馬番、picks: 推奨馬の4頭(◎〇△★の順)の馬番。取消の馬は渡す前に除くこと。

@@ -53,10 +53,11 @@ export async function onRequestPost(context) {
   const since = new Date().toISOString();
   if (!env.GITHUB_DISPATCH_TOKEN) return Response.json({ ok: true, dispatched: false, since, reason: "GitHub のトークンが登録されていません" });
   try {
-    // 手動実行は距離の換算の比を飛ばす(30秒ほどかかるため。距離の換算の比は夜間に任せる)
+    // 手動実行は距離の換算の比を飛ばす(30秒ほどかかるため。距離の換算の比は夜間に任せる)。
+    // 「今すぐ計算」(job なし)は推奨馬比較の採点とおすすめの買い目の表も作り直す(2026-12-23 ユーザー要望。D1 の読み取りは1日の上限の約1〜2%)
     const res = await githubFetch(env, `/actions/workflows/${WORKFLOW}/dispatches`, {
       method: "POST",
-      body: JSON.stringify({ ref: "main", inputs: { skip_distance: "true", ...(adjustDefault ? { adjust_default: "true" } : {}), ...(audit ? { force_audit: "true" } : {}) } }),
+      body: JSON.stringify({ ref: "main", inputs: { skip_distance: "true", ...(adjustDefault ? { adjust_default: "true" } : {}), ...(audit ? { force_audit: "true" } : {}), ...(!adjustDefault && !audit ? { force_pick_stats: "true" } : {}) } }),
     });
     if (res.status === 204) return Response.json({ ok: true, dispatched: true, since });
     const reason = res.status === 401 ? "GitHub のトークンが無効か期限切れです" : `GitHub に頼めませんでした(HTTP ${res.status})`;
