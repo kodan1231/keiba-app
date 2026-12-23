@@ -26,6 +26,8 @@
 //    反映後に1回だけ全件作り直す〈races と race_results を全件読む〉)
 //   (2026-10-27: 騎手検索タブの「脚質別成績」用に lineup を7つ組にし、7つ目に脚質〈1=逃げ・2=先行・3=差し・4=追込、0=不明。
 //    styleCodeOf〉を足して v を 6 にした。6つ目の脚質の組はそのまま。反映後に1回だけ全件作り直す)
+//   (2026-12-23: 12個目に牝馬限定戦か〈1/0。public/race-class.js の isFillyOnlyRace〉を足して v を 8 にした。予想人気・仮想着順で
+//    牝馬限定のオープン以上の前走を少し低い格として見るため。反映後に1回だけ全件作り直す)
 //   (2026-11-20: 総合推奨馬の騎手の点〈人気から見込む3着内率との差〉用に lineup を8つ組にし、8つ目に単勝人気〈不明0〉を足して v を 7 にした。
 //    entries で補うレースは0。反映後に1回だけ全件作り直す)
 //
@@ -37,9 +39,10 @@
 import { loadRangeChunks, rangeCondition, rangeIndexOf } from "./range-chunk-cache.js";
 import { memoized } from "./memo-cache.js";
 import { raceClassOf } from "./race-classification.js";
+import { isFillyOnlyRace } from "../../../public/race-class.js";
 import { timeTextToSeconds, runningStyleOf } from "./graded-race-search.js";
 
-const LINEUP_CACHE_VERSION = 7;
+const LINEUP_CACHE_VERSION = 8;
 const LINEUP_STRIDE = 8; // lineup の1頭あたりの数(v7〜。v6 は7、v5 は6、v4 は5)
 
 // 脚質 → 脚質の組(1=逃げ・先行、2=差し・追込、0=不明)。総合推奨馬の「週目」で使う(2026-10-15)
@@ -132,7 +135,7 @@ export function getRaceLineups(db) {
 //   dict: 騎手名の辞書(同じ範囲のレースで共有する配列)、size: 出走した頭数(flat が無ければ0)
 class LineupRace {
   constructor(x, dict) {
-    const [id, race_date, track, course_type, distance, tan, umaren, flat, win_time, track_condition, race_class] = x;
+    const [id, race_date, track, course_type, distance, tan, umaren, flat, win_time, track_condition, race_class, filly] = x;
     this.id = id;
     this.race_date = race_date;
     this.track = track;
@@ -143,6 +146,7 @@ class LineupRace {
     this.win_time = win_time ?? null;
     this.track_condition = track_condition ?? null;
     this.race_class = race_class ?? null;
+    this.filly = filly ? 1 : 0;
     this.flat = Array.isArray(flat) ? flat : null;
     this.dict = dict;
     this.size = this.flat ? this.flat.length / LINEUP_STRIDE : 0;
@@ -310,7 +314,7 @@ async function buildLineupChunks(db, indices) {
     }
     chunk.r.push([race.id, race.race_date ?? null, race.track || null, race.course_type || null,
       numOrNull(race.distance), numOrNull(race.tan), numOrNull(race.umaren), flat,
-      winnerTimeOf(rr), normalizeTrackConditionText(race.track_condition), raceClassOf(race)]);
+      winnerTimeOf(rr), normalizeTrackConditionText(race.track_condition), raceClassOf(race), isFillyOnlyRace(race) ? 1 : 0]);
   }
   return out;
 }

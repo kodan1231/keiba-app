@@ -11,6 +11,17 @@
 // 地方の格の付け方は競馬場ごとに違う(南関東 C1〜C3・組、名古屋・笠松・佐賀・高知は A・B・C だけ、門別 A1〜A4・C1〜C4 等)ので、
 // 競馬場をまたぐ比較は A・B・C の段だけにする(賞金の水準の違いは反映しない)。
 
+// 牝馬限定戦か(2026-12-23 ユーザー要望・仕様確認済み。docs/design/race-class.md「牝馬限定の重賞」)。
+// 条件(class_flags)に「牝」がある(「牡・牝」〈せん馬を除くだけ〉は牝馬限定ではないので除く)、またはレース名に「牝馬」「レディス」(地方の古い取り込み)
+export function isFillyOnlyRace(race) {
+  const f = String(race?.class_flags ?? "").normalize("NFKC").replace(/牡\s*[・･]?\s*牝/g, "");
+  if (/牝/.test(f)) return true;
+  return /牝馬|レディス/.test(String(race?.race_name ?? "").normalize("NFKC"));
+}
+// 牝馬限定のオープン以上(中央 OP・L・G1〜G3、地方の重賞)は予想人気・仮想着順の式でクラスを FILLY_LEVEL_DOWN 下げる(_lib/popularity.js)
+export const FILLY_LEVEL_DOWN = 0.5;
+const isOpenLevel = (info) => info && info.level != null && (info.sys === "jra" ? info.level >= 5 : info.level >= 40);
+
 export const JRA_TRACKS = ["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"];
 
 const romanToNum = (s) => (/^\d$/.test(s) ? Number(s) : String(s).length);
@@ -69,7 +80,14 @@ function narNameText(name) {
   return `${paren} ${head}`;
 }
 
+// 牝馬限定のオープン以上は label の後ろに「牝」、filly: true を付ける(2026-12-23)
 export function raceClassInfo(race) {
+  const info = raceClassInfoBase(race);
+  if (isOpenLevel(info) && isFillyOnlyRace(race)) return { ...info, label: `${info.label}牝`, filly: true };
+  return info;
+}
+
+function raceClassInfoBase(race) {
   if (!race) return null;
   const track = String(race.track || "").replace(/[（(].*$/, "").trim();
   const flags = String(race.class_flags || "").normalize("NFKC");
@@ -101,6 +119,7 @@ export function classChange(cur, past) {
   const b = raceClassInfo(past);
   if (!a || !b || a.sys !== b.sys || a.level == null || b.level == null) return null;
   const sameTrack = String(cur.track || "") === String(past.track || "");
+  // 牝馬限定の重賞でも昇級・降級は付けない(2026-12-23 ユーザー判断。格を落とすのは予想人気・仮想着順の式だけ)
   const cmpLevel = (i) => (i.sys === "jra" ? Math.min(i.level, JRA_OPEN_LEVEL) : i.level);
   const x = sameTrack && a.fine != null && b.fine != null ? a.fine : cmpLevel(a);
   const y = sameTrack && a.fine != null && b.fine != null ? b.fine : cmpLevel(b);

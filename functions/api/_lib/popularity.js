@@ -17,11 +17,12 @@ import { memoized } from "./memo-cache.js";
 import { finishFromScores } from "../../../public/finish-calc.js";
 import { FACTOR_KEYS } from "./race-factors.js";
 import { RACE_CLASSES, raceClassOf } from "./race-classification.js";
+import { isFillyOnlyRace, FILLY_LEVEL_DOWN } from "../../../public/race-class.js";
 import { timeTextToSeconds } from "./graded-race-search.js";
 import { trainerAliasKeyOf } from "./trainer-alias.js";
 
 export const POPULARITY_KEY = "popularity_model";
-export const POPULARITY_VERSION = 2;
+export const POPULARITY_VERSION = 2; // 2026-12-23 の牝馬限定の変更では上げない(上げると作り直すまで予想人気・仮想着順が出なくなる。今すぐ計算で式を作り直す)
 const PL_DEPTH = 3; // 何番人気まで並びを学ぶか(1〜6で試し、ほぼ同じ。3にした)
 const PREV_RUNS = 3;
 const MIN_RACES = 1000;
@@ -31,7 +32,11 @@ const ENC_MIN_RUNS = 5; // 調教師・父の平均を使う最低の出走数
 const ENC_SHRINK = 20; // 調教師・父の平均を全体の平均へ寄せる強さ(出走数がこの数のとき半分寄せる)
 const ENC_MAX_KEYS = 3000; // 保存する調教師・父の数の上限(多い順。1行の大きさを抑える)
 
-const clsLevel = (c) => RACE_CLASSES.indexOf(c); // 新馬未勝利 0〜オープン 4、分からなければ -1
+// 新馬未勝利 0〜オープン 4、分からなければ -1。牝馬限定のオープン以上は FILLY_LEVEL_DOWN(0.5)下げる(2026-12-23 ユーザー要望。
+// 前走 牝馬限定の重賞 → 今回 混合の重賞は少し「昇級」。docs/design/race-class.md「牝馬限定の重賞」)
+const clsLevel = (c, filly = false) => { const i = RACE_CLASSES.indexOf(c); return filly && c === "open" ? i - FILLY_LEVEL_DOWN : i; };
+// 仮想着順の勝ちタイムのクラスの物差しのキー(牝馬限定のオープン以上は "open_f"。無い式では "open" を使う)
+const clsKeyOf = (race) => { const c = raceClassOf(race) || ""; return c === "open" && isFillyOnlyRace(race) ? "open_f" : c; };
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 
 // 近走の材料(2026-12-07)。runs: その馬の戦績 [{ race_id, race_date, race_number, status, finish_position, win_popularity, time_text,
@@ -50,7 +55,7 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
     const info = ctx.flatById.get(Number(x.race_id));
     const t = timeTextToSeconds(x.time_text);
     const diff = t > 0 && info?.win > 0 ? Math.round(Math.min(Math.max(t - info.win, 0), 5) * 10) / 10 : -1;
-    return [Number(x.win_popularity) || 0, Number(x.finish_position) || 0, Number(ctx.fieldSizeByRace.get(Number(x.race_id))) || 0, diff, clsLevel(info?.cls)];
+    return [Number(x.win_popularity) || 0, Number(x.finish_position) || 0, Number(ctx.fieldSizeByRace.get(Number(x.race_id))) || 0, diff, clsLevel(info?.cls, Boolean(info?.fo))];
   });
   const last = list[0];
   const jkNow = jockey ? ctx.keyOf(jockey) : "";
@@ -61,7 +66,7 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
     ctc: last && String(last.course_type || "").trim() !== String(race.course_type || "").trim() ? 1 : 0,
     tc: last && String(last.track || "").trim() !== String(race.track || "").trim() ? 1 : 0,
     sj: !last ? -1 : jkNow && last.jockey && ctx.keyOf(last.jockey) === jkNow ? 1 : 0,
-    cls: clsLevel(raceClassOf(race)),
+    cls: clsLevel(raceClassOf(race), isFillyOnlyRace(race)),
   };
 }
 
@@ -355,7 +360,7 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
   const gmD = new Map();
   for (const { r, i, race, times, dist, wt } of timed) {
     const k = base[finBaseKey(race.track, race.course_type, dist, race.track_condition || null)] ? finBaseKey(race.track, race.course_type, dist, race.track_condition || null) : finBaseKey(race.track, race.course_type, dist, null);
-    if (base[k]) add(cls, `${race.course_type}|${raceClassOf(race) || ""}`, (wt - base[k][0]) / (dist / 1000));
+    if (base[k]) add(cls, `${race.course_type}|${clsKeyOf(race)}`, (wt - base[k][0]) / (dist / 1000));
     const s = X[i].map((x) => dotW(x, w));
     const order = s.map((v, j) => [v, j]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
     const band = finBand(r.horses.length);
@@ -417,7 +422,9 @@ function winTimeOf(fin, race, cond) {
   const dist = Number(race?.distance);
   if (!(dist > 0)) return null;
   const b = fin.base?.[finBaseKey(race.track, race.course_type, dist, cond)] || fin.base?.[finBaseKey(race.track, race.course_type, dist, null)];
-  return b ? b[0] + (fin.cls?.[`${race.course_type}|${raceClassOf(race) || ""}`] || 0) * (dist / 1000) : null;
+  const ck = clsKeyOf(race);
+  const clsSec = fin.cls?.[`${race.course_type}|${ck}`] ?? (ck === "open_f" ? fin.cls?.[`${race.course_type}|open`] : null) ?? 0;
+  return b ? b[0] + clsSec * (dist / 1000) : null;
 }
 
 // 出走馬の補正タイムの点(データのある馬)の上位3頭の平均−50。1頭も無ければ null
