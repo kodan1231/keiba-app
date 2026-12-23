@@ -63,6 +63,10 @@
       '<button id="new-race-btn" class="stamp-btn" data-admin-only hidden>＋ レースを登録</button>',
   };
 
+  // ヘッダーのアイコン(2026-12-23。線の色は文字の色に合わせる)
+  const ICON_CART = `<svg class="btn-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20.5 8H6.2"/><circle cx="9.5" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/></svg>`;
+  const ICON_USER = `<svg class="btn-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>`;
+
   const LOGIN_HTML = `
     <div class="ticket">
       <p class="ticket-eyebrow">MEMBERS ONLY</p>
@@ -100,10 +104,10 @@
       <nav class="masthead-nav">${navHtml}</nav>
     </div>
     <div class="masthead-actions">
-      <span id="current-username" class="current-username"></span>
-      <span class="user-switch-wrap"><button type="button" id="user-switch-btn" class="ghost-btn" title="この端末で入ったことのあるユーザーに切り替える">切替</button></span>
-      <button type="button" id="cart-badge-btn" class="ghost-btn cart-badge-btn">かご<span id="cart-badge-count" class="cart-badge-count" hidden>0</span></button>
+      <button type="button" id="cart-badge-btn" class="ghost-btn cart-badge-btn icon-btn" title="かご" aria-label="かご">${ICON_CART}<span id="cart-badge-count" class="cart-badge-count" hidden>0</span></button>
       ${PAGE_ACTIONS[currentPage] || ""}
+      <span id="current-username" class="current-username"></span>
+      <span class="user-switch-wrap"><button type="button" id="user-switch-btn" class="ghost-btn icon-btn" title="ユーザーを切り替える" aria-label="ユーザーを切り替える">${ICON_USER}</button></span>
       <button id="logout-btn" class="ghost-btn">退場</button>
     </div>`;
 
