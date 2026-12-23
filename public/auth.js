@@ -187,7 +187,7 @@ function setupAuth(onReady) {
       const other = document.createElement("button");
       other.type = "button";
       other.className = "ghost-btn user-switch-other";
-      other.textContent = "別のユーザーでログイン";
+      other.textContent = "退場"; // ログイン画面へ(覚えたユーザーのボタンと、別のユーザーで入る欄が出る)
       other.addEventListener("click", () => { closeSwitchMenu(); if (logoutBtn) logoutBtn.click(); });
       menu.append(other);
       place();

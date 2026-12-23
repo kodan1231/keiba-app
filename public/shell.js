@@ -108,7 +108,7 @@
       ${PAGE_ACTIONS[currentPage] || ""}
       <span id="current-username" class="current-username"></span>
       <span class="user-switch-wrap"><button type="button" id="user-switch-btn" class="ghost-btn icon-btn" title="ユーザーを切り替える" aria-label="ユーザーを切り替える">${ICON_USER}</button></span>
-      <button id="logout-btn" class="ghost-btn">退場</button>
+      <button id="logout-btn" class="ghost-btn" hidden>退場</button><!-- 2026-12-23〜 人のアイコンの一覧の中の「退場」から押す(public/auth.js) -->
     </div>`;
 
   const loginScreen = document.getElementById("login-screen");

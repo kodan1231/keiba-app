@@ -224,8 +224,17 @@ button[disabled] {
 }
 
 /* ユーザーの切り替え(2026-12-23。public/auth.js) */
-.icon-btn { display: inline-flex; align-items: center; justify-content: center; }
-.icon-btn .btn-icon { display: block; }
+/* アイコンだけのボタン(かご・切替)。iPhone の Safari は文字の無いボタンに独自の見た目(白い背景)を付け、
+   中のアイコンを潰すことがあるので、見た目を打ち消し、アイコンの大きさを決めておく */
+.icon-btn {
+  -webkit-appearance: none; appearance: none;
+  background: transparent; color: var(--ink);
+  padding: 8px 14px; line-height: 0;
+}
+.icon-btn .btn-icon {
+  display: inline-block; width: 20px; height: 20px; min-width: 20px; flex: none;
+  stroke: currentColor; fill: none; vertical-align: middle; pointer-events: none;
+}
 .user-switch-menu {
   position: fixed; z-index: 1000; min-width: 200px; max-width: calc(100vw - 16px);
   background: var(--paper-raised, #fff); border: 1px solid var(--rule-strong); box-shadow: 0 4px 12px rgba(0,0,0,.15);
