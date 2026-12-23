@@ -3497,6 +3497,18 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 .js-track-toggle::before { content: "▶"; display: inline-block; width: 1.4em; font-size: 0.8em; color: var(--ink-soft); }
 .js-track-toggle[aria-expanded="true"]::before { content: "▼"; }
 .js-course-row .js-label-cell { padding-left: 2em; }
+/* スマホ: 騎手検索タブの余白を詰める(2026-12-23 ユーザー要望)。検索欄は横いっぱい、案内文の下の大きな余白(28px)をなくし、
+   見出し・候補・表のマスの余白を小さく */
+@media (max-width: 600px) {
+  [data-panel="jockey"] .horse-index-search-label { max-width: none; gap: 2px; }
+  [data-panel="jockey"] .horse-index-search-label input { padding: 6px 10px; }
+  [data-panel="jockey"] .ticket-sub { margin: 4px 0 6px; font-size: 12px; }
+  [data-panel="jockey"] .hi-result-list { margin: 4px 0 8px; gap: 6px; }
+  .js-group-head { margin-top: 2px; }
+  [data-panel="jockey"] .stats-heading { font-size: 18px; margin: 12px 0 6px; padding-bottom: 4px; }
+  [data-panel="jockey"] .hi-detail-title .stats-heading { margin: 0; }
+  [data-panel="jockey"] .stats-table th, [data-panel="jockey"] .stats-table td { padding: 5px 8px; }
+}
 
 /* ---------- 予想登録画面: 出馬表/馬柱タブと馬柱表示(近5走)。2026-10-03追加 ----------
    馬柱は左端の列(馬番・印・馬名・騎手)を position: sticky で固定し、5走ぶんを横スクロール。
