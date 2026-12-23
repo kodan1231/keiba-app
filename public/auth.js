@@ -159,7 +159,15 @@ function setupAuth(onReady) {
     const menu = document.createElement("div");
     menu.className = "user-switch-menu";
     switchMenu = menu;
-    switchBtn.parentElement.append(menu);
+    // ヘッダーはスマホで横にスクロールする(overflow-x:auto)ので、中に置くと切れる。body の直下に、ボタンの位置に合わせて固定で置く
+    document.body.append(menu);
+    const place = () => {
+      const r = switchBtn.getBoundingClientRect();
+      const w = menu.offsetWidth || 220;
+      menu.style.top = `${Math.round(r.bottom + 4)}px`;
+      menu.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)))}px`;
+    };
+    place();
     const fill = async () => {
       const list = await loadSavedAccounts();
       if (switchMenu !== menu) return;
@@ -182,6 +190,7 @@ function setupAuth(onReady) {
       other.textContent = "別のユーザーでログイン";
       other.addEventListener("click", () => { closeSwitchMenu(); if (logoutBtn) logoutBtn.click(); });
       menu.append(other);
+      place();
     };
     await fill();
   }
@@ -190,6 +199,11 @@ function setupAuth(onReady) {
     document.addEventListener("click", (e) => {
       if (switchMenu && !switchMenu.contains(e.target)) closeSwitchMenu();
     });
+    // 画面やヘッダーが動いたら閉じる(固定で置いているのでボタンから離れるため)
+    window.addEventListener("resize", closeSwitchMenu);
+    window.addEventListener("scroll", (e) => {
+      if (switchMenu && !(e.target instanceof Node && switchMenu.contains(e.target))) closeSwitchMenu();
+    }, true);
   }
 
   if (loginForm) {

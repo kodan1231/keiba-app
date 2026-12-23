@@ -224,9 +224,8 @@ button[disabled] {
 }
 
 /* ユーザーの切り替え(2026-12-23。public/auth.js) */
-.user-switch-wrap { position: relative; }
 .user-switch-menu {
-  position: absolute; right: 0; top: calc(100% + 4px); z-index: 50; min-width: 200px;
+  position: fixed; z-index: 1000; min-width: 200px; max-width: calc(100vw - 16px);
   background: var(--paper-raised, #fff); border: 1px solid var(--rule-strong); box-shadow: 0 4px 12px rgba(0,0,0,.15);
   padding: 6px; display: flex; flex-direction: column; gap: 4px;
 }
