@@ -5,7 +5,7 @@
 
 | アプリ | URL(Pages プロジェクト) | 画面 | ログイン |
 |---|---|---|---|
-| 予想・擬似購入用(main) | https://keiba-yosou-app.pages.dev(以前からのもの) | 馬券購入・履歴・集計・予想登録 | 要(一般ユーザー・管理者) |
+| 予想・擬似購入用(main) | https://keiba-yosou-app.pages.dev(以前からのもの) | 馬券購入・履歴・集計・予想登録・データ検索(2026-12-23〜) | 要(一般ユーザー・管理者) |
 | データ検索用(search) | https://keiba-search.pages.dev | 今週のレース(以前のゲスト画面 `guest.html`)・データ検索 | 不要。全員ゲスト |
 | 管理者用(admin) | https://keiba-admin.pages.dev | 管理画面・レース管理(取り込み) | 要(管理者だけ) |
 
@@ -23,7 +23,9 @@
   search の `/guest` へ(受け口の `functions/g/[key].js` は2026-10-15に削除。手元の all では `/guest` を開くとゲストの Cookie を渡す)。
 - **API**:
   - main: `/api/admin/*`・`/api/cron/*`・取り込み(`entries-import` `results-import`)・レースの編集(`POST /api/races`、
-    `PUT/DELETE /api/races/:id`、`PUT /api/races/:id/results`)・データ検索(予想登録画面が使う `race-factors` `jockey-course`、馬券購入画面の目印の `race-signals` `race-signal`〈2026-11-01〉を除く)は 404
+    `PUT/DELETE /api/races/:id`、`PUT /api/races/:id/results`)は 404。データ検索(`/api/data-search/*`)は 2026-12-23 から main でも全部使える
+    (ログインした人。データ検索の画面〈`data-search.html`〉も main の中で開き、search へ移さない。ホーム画面に置いた馬券帳から別の URL へ移ると
+    iPhone がブラウザの枠を重ねるため。以前は予想登録画面の `race-factors` `jockey-course`、馬券購入画面の目印の `race-signals` `race-signal`〈2026-11-01〉以外は 404)
     (`blockedOnMain`)。ゲストの Cookie は見ない
   - search: ログインの Cookie・トークンは見ず、全員ゲスト(`searchApi`。使えるのは `_lib/guest.js` の `GUEST_API_RULES` だけ。
     レース単位のAPIは期間内の中央のレースだけ)。ログイン・新規登録・夜間計算は 404

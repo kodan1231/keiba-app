@@ -50,6 +50,9 @@ export function pageRedirect(role, url) {
   if (name === null || !(name in PAGE_APP)) return null;
   if (name === "" && HOME[role]) return redirect(`${url.origin}${HOME[role]}${url.search}`);
   const owner = PAGE_APP[name];
+  // データ検索は馬券帳(main)の中でも開ける(2026-12-23。ログインした人。ホーム画面に置いた馬券帳から別のURLへ移ると
+  // iPhone がブラウザの枠を重ねるため。データ検索用アプリ〈ゲスト〉はそのまま)
+  if (name === "data-search" && role === "main") return null;
   if (owner !== role) return redirect(`${APP_URLS[owner]}${url.pathname}${url.search}`);
   return null;
 }
@@ -67,9 +70,8 @@ export function blockedOnMain(request, url) {
   if (p === "/api/races" && m !== "GET") return true;
   if (/^\/api\/races\/\d+$/.test(p) && m !== "GET") return true;
   if (/^\/api\/races\/\d+\/results$/.test(p) && m !== "GET") return true;
-  // race-signal(s): 馬券購入画面のレース一覧の目印「複」「ワ」(2026-11-01)。course-notes: 予想登録画面のコースメモ(2026-12-04。
-  // 書き込みの POST /api/course-notes は main・admin で使える〈管理者だけ〉)
-  if (p.startsWith("/api/data-search/") && !/^\/api\/data-search\/(race-factors|jockey-course|race-signals?|course-notes)$/.test(p)) return true;
+  // データ検索(/api/data-search/*)は 2026-12-23 から main でも使える(ログインした人。データ検索の画面を馬券帳の中でも開くため)。
+  // 以前は予想登録画面の race-factors・jockey-course、馬券購入画面の race-signal(s)、コースメモ course-notes 以外は 404 だった
   return false;
 }
 

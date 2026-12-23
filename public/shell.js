@@ -30,7 +30,8 @@
     { page: "buy", href: "index.html", app: "main", label: "馬券購入", roles: ["main"] },
     { page: "history", href: "history.html", app: "main", label: "馬券履歴", roles: ["main"] },
     { page: "stats", href: "stats.html", app: "main", label: "集計", roles: ["main"] },
-    { page: "data-search", href: "data-search.html", app: "search", label: "データ検索", guestOk: true, roles: ["main", "search"] },
+    // データ検索は 2026-12-23 から馬券帳(main)の中でも開ける(同じ URL のまま。iPhone のホーム画面のアプリで別の URL へ移るとブラウザの枠が出るため)
+    { page: "data-search", href: "data-search.html", label: "データ検索", guestOk: true, roles: ["main", "search"] },
     { page: "races", href: "races.html", app: "admin", label: "レース管理", adminOnly: true, roles: ["main", "admin"] },
     { page: "admin", href: "admin.html", app: "admin", label: "管理", adminOnly: true, roles: ["main", "admin"] },
     // 予想・擬似購入用アプリへ戻るリンク。データ検索用にも出す(2026-10-15 ユーザー要望。ゲストにも出すので guestOk)。
@@ -138,7 +139,7 @@
     const BOTTOM_ITEMS = [
       { pages: ["buy", "prediction"], href: mainUrl("index.html"), label: "予想・購入", icon: ICON_TICKET },
       { pages: ["history", "stats"], href: mainUrl("history.html"), label: "履歴", icon: ICON_HISTORY },
-      { pages: ["data-search"], href: typeof appUrl === "function" ? appUrl("search", "data-search.html") : "data-search.html", label: "データ検索", icon: ICON_SEARCH },
+      { pages: ["data-search"], href: "data-search.html", label: "データ検索", icon: ICON_SEARCH }, // 馬券帳・データ検索用のどちらにもある
     ];
     const nav = document.createElement("nav");
     nav.className = "bottom-nav";
