@@ -236,6 +236,10 @@ Cloudflare の設定(ビルドのコマンド)は変えない(ユーザー判断
 
 D1 の Time Travel(無料プランは7日前まで戻せる)より前に気づいた場合に備え、**作り直せない表だけ**を週1回保存する。
 
+**2026-12-23〜 止めている(ユーザー判断「登録が面倒なのでなしでいい」)**: 合言葉の Secrets `BACKUP_PASSPHRASE` が登録されておらず、12/2〜12/23 の4回とも
+最初の確認で中止していた(一度も保存できていない)。`gh workflow disable backup.yml` で定時実行を止めた。ファイルは残してあるので、
+使うときは `BACKUP_PASSPHRASE` を登録して `gh workflow enable backup.yml`。今は Time Travel(7日前まで)だけが頼り。
+
 - **いつ**: 毎週 水曜 4:37(日本時間。`.github/workflows/backup.yml`。夜間の計算・週末の開催と重ならない時間)。Actions タブの Run workflow で手動でも。
 - **何を**: `scripts/backup.mjs` の `BACKUP_TABLES`。購入(tickets・CSV 取り込みの3表)・予想印・馬メモ・レースメモ・重賞メモ・ユーザー・
   推奨馬の印の記録(race_pick_records)・エイリアス3種・重賞一覧・馬情報(horses)・比率(pace_weights・course_pace_weights)・
