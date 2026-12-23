@@ -4126,3 +4126,11 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 }
 .pace-advice-head .pace-advice-buy-btn { margin-left: 6px; padding: 2px 10px; font-size: 0.85em; vertical-align: middle; }
 .pace-advice-buy-msg { margin-left: 6px; font-weight: 400; }
+/* 2026-12-23: 予想登録(スマホ)の出馬表の行。カードの外側(.prediction-horse の 8px)と中の行(.horse-note-toggle の 6px)の余白が
+   二重になり、馬名の上下が空いていた。外側を 0 にし、中の行を上下 4px にする */
+@media (max-width: 600px) {
+  body[data-page="prediction"] .prediction-horse.horse-note-card,
+  body[data-page="guest"] .prediction-horse.horse-note-card { padding: 0; gap: 0; }
+  body[data-page="prediction"] .horse-note-card .horse-note-toggle,
+  body[data-page="guest"] .horse-note-card .horse-note-toggle { padding: 4px 8px; }
+}
