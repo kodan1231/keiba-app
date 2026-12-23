@@ -1604,8 +1604,9 @@ function paceTotalSectionHtml(entries) {
       <td>${sortKey === "partner" ? `<strong>${x.partner.toFixed(1)}</strong>` : x.partner.toFixed(1)}</td>
       ${PACE_FACTOR_KEYS.map(f => `<td>${cell(x.f[f])}</td>`).join("")}
     </tr>`).join("");
-  // 2026-12-22〜 先頭に調整と仮想着順、その下に推奨馬(おすすめの買い目・印)と総合推奨馬の表
-  return `${paceTuneHtml(selectedRace, tune, tuneNum, maxNum)}${paceFinishSectionHtml(rf, finishHorses, tuned)}${raceSimSectionHtml()}${head}${pickHtml}
+  // 2026-12-22〜 先頭に調整と仮想着順。2026-12-23〜 その下に推奨馬(おすすめの買い目・4頭の印・予想を反映・自信度)、
+  // レースシミュレーション、総合推奨馬の見出しと表の順(ユーザー要望。以前は推奨馬の印がシミュレーションの下の見出しの中)
+  return `${paceTuneHtml(selectedRace, tune, tuneNum, maxNum)}${paceFinishSectionHtml(rf, finishHorses, tuned)}${pickHtml}${raceSimSectionHtml()}${head}
     <div class="table-wrap">
       <table class="horse-history-table pace-time-table pace-total-table">
         <thead><tr><th></th><th>順位</th><th>馬</th>${popCol ? `<th title="${escapeAttr(PREDICTED_POPULARITY_NOTE)}">予想人気</th>` : ""}${sortTh("total", "合計")}${sortTh("axis", "軸指数")}${sortTh("partner", "相手指数")}${PACE_FACTOR_KEYS.map(f => `<th>${PACE_FACTOR_LABELS[f]}</th>`).join("")}</tr></thead>
