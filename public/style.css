@@ -4070,3 +4070,17 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
   body[data-page="races"] .race-column-row { min-height: 44px; padding: 6px 10px; }
   body[data-page="races"] .race-list-card { padding: 5px 10px; }
 }
+
+/* スマホ: 管理画面の余白を詰める(2026-12-23 ユーザー要望)。段の間隔・各欄の見出し(既定の h2 の大きな余白)・案内文の下の余白(28px)・
+   ボタン・表のマス・開け閉めの欄を小さく */
+@media (max-width: 600px) {
+  body[data-page="admin"] .stats-main { padding-top: 8px; gap: 10px; }
+  body[data-page="admin"] .stats-section-title { font-size: 17px; margin: 4px 0 6px; }
+  body[data-page="admin"] .ticket-sub { margin: 0 0 8px; font-size: 12px; }
+  body[data-page="admin"] .ghost-btn, body[data-page="admin"] .stamp-btn { padding: 6px 14px; }
+  body[data-page="admin"] .stats-table th, body[data-page="admin"] .stats-table td { padding: 5px 8px; }
+  body[data-page="admin"] .admin-collapsible { margin-top: 8px; }
+  body[data-page="admin"] .admin-collapsible > summary { padding: 6px 10px; }
+  body[data-page="admin"] .form-row { gap: 6px; }
+  body[data-page="admin"] .submit-message { margin-top: 6px; }
+}
