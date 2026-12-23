@@ -48,6 +48,7 @@ test("adviceBetCombos: 3連単 仮想1位1着→仮想2〜4位 は 6点", () => 
   assert.equal(r.method, "nagashi");
   assert.equal(r.combos.length, 6);
   assert.ok(r.combos.every((c) => c[0] === 5));
+  assert.deepEqual(r.structure, { axis: [5], partners: [1, 3, 8], multi: false, axis_positions: { 1: 5 } }); // かごで「軸」「相手」と出す
 });
 
 test("adviceBetCombos: 推奨馬を足すと重なりを除いて相手が増える。馬連は小さい順", () => {

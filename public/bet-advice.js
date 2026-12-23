@@ -207,5 +207,12 @@ export function adviceBetCombos(kind, { axis, finish24 = [], picks = [] }) {
   else if (kind === "st" || kind === "st3" || kind === "stPicks") {
     out = { bet_type: "sanrentan", method: "nagashi", combos: p.flatMap((x) => p.filter((y) => y !== x).map((y) => [a, x, y])) };
   }
-  return out && out.combos.length ? out : null;
+  if (!out || !out.combos.length) return null;
+  // 流しは馬券購入画面と同じ入力構造(tickets.structure)を付け、かご・履歴で「軸」「相手」と出す(2026-12-23)。
+  // 着順のある券種(馬単・3連単)は軸を1着に置く(axis_positions)
+  if (out.method === "nagashi") {
+    out.structure = { axis: [a], partners: [...p].sort((x, y) => x - y), multi: false };
+    if (out.bet_type === "umatan" || out.bet_type === "sanrentan") out.structure.axis_positions = { 1: a };
+  }
+  return out;
 }

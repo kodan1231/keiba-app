@@ -1262,7 +1262,7 @@ function registerAdviceBets(btn) {
       .filter((c) => c.every((n) => byNum.has(n)))
       .map((c) => ({ selections: c.map((n) => { const e = byNum.get(n); return { horse_number: n, waku_number: e.waku_number || null, horse_name: e.horse_name || "", jockey: e.jockey || "" }; }) }));
     if (!combos.length) continue;
-    window.addToCart({ race_id: race.id, race_date: race.race_date, track: race.track, race_number: race.race_number, race_name: race.race_name || "", bet_type: it.bet_type, method: it.method, structure: null, combos });
+    window.addToCart({ race_id: race.id, race_date: race.race_date, track: race.track, race_number: race.race_number, race_name: race.race_name || "", bet_type: it.bet_type, method: it.method, structure: combos.length === it.combos.length ? it.structure || null : null, combos });
     points += combos.length;
   }
   if (msg) msg.textContent = points ? `${points}点をかごへ入れました` : "登録できる買い目がありません";
