@@ -32,6 +32,7 @@ const B = {
   st3: "3連単 仮想1位1着→仮想2〜4位と◎〇△",
   stPicks: "3連単 仮想1位1着→仮想2〜4位と推奨馬",
 };
+const KIND_OF = Object.fromEntries(Object.entries(B).map(([k, v]) => [v, k])); // 買い目の文 → 種類(B のキー)
 const FEW = "過去のレースが少ない";
 // [買い目, 過去の回収率(%), 点数] の並び。skip は先に出す案内(見送り・レースが少ない等)
 const ADVICE = {
@@ -73,6 +74,30 @@ export function betAdviceOf({ local, rough, confidence }) {
     conf,
     races: a.n,
     skip: a.skip || null,
-    bets: a.bets.map(([text, ret, points]) => ({ text, ret, points })),
+    bets: a.bets.map(([text, ret, points]) => ({ text, ret, points, kind: KIND_OF[text] || null })),
   };
+}
+
+// 「買い目を登録」(2026-12-23 ユーザー要望): おすすめの買い目の種類(betAdviceOf の bets[].kind)から、かごに入れる組み合わせを作る。
+// axis: 仮想1位の馬番、finish24: 仮想2〜4位の馬番、picks: 推奨馬の4頭(◎〇△★の順)の馬番。取消の馬は渡す前に除くこと。
+// 相手: 仮想2〜4位(と、種類によって推奨馬4頭・◎〇△)から軸を除いた馬。
+// → { bet_type, method, combos: [[馬番…]] } | null(作れないとき)。順番の無い券種(馬連・3連複)は馬番の小さい順
+export function adviceBetCombos(kind, { axis, finish24 = [], picks = [] }) {
+  const a = Number(axis);
+  if (!Number.isInteger(a) || a <= 0) return null;
+  const uniq = (list) => [...new Set(list.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== a))];
+  const base = uniq(finish24);
+  const partnersOf = { umarenPicks: uniq([...finish24, ...picks]), stPicks: uniq([...finish24, ...picks]), st3: uniq([...finish24, ...picks.slice(0, 3)]) };
+  const p = partnersOf[kind] || base;
+  const asc = (c) => [...c].sort((x, y) => x - y);
+  const pairs = (list) => list.flatMap((x, i) => list.slice(i + 1).map((y) => [x, y]));
+  let out = null;
+  if (kind === "tan" || kind === "fuku") out = { bet_type: kind, method: "normal", combos: [[a]] };
+  else if (kind === "umaren" || kind === "umarenPicks") out = { bet_type: "umaren", method: "nagashi", combos: p.map((x) => asc([a, x])) };
+  else if (kind === "umatan") out = { bet_type: "umatan", method: "nagashi", combos: p.map((x) => [a, x]) };
+  else if (kind === "trio") out = { bet_type: "sanrenpuku", method: "nagashi", combos: pairs(p).map(([x, y]) => asc([a, x, y])) };
+  else if (kind === "st" || kind === "st3" || kind === "stPicks") {
+    out = { bet_type: "sanrentan", method: "nagashi", combos: p.flatMap((x) => p.filter((y) => y !== x).map((y) => [a, x, y])) };
+  }
+  return out && out.combos.length ? out : null;
 }

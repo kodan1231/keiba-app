@@ -4124,3 +4124,5 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
   body[data-page="guest"] .result-heading { margin: 10px 0 4px; }
   body[data-page="guest"] .stats-table th, body[data-page="guest"] .stats-table td { padding: 5px 6px; }
 }
+.pace-advice-head .pace-advice-buy-btn { margin-left: 6px; padding: 2px 10px; font-size: 0.85em; vertical-align: middle; }
+.pace-advice-buy-msg { margin-left: 6px; font-weight: 400; }

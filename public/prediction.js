@@ -1234,11 +1234,38 @@ function paceAdviceHtml(a) {
   const sig = a.sig ? `<span class="race-signal-badge race-signal-${a.sig === "硬" ? "hard" : "rough"}">${escapeHtml(a.sig)}</span>` : `<span class="pace-advice-plain">目印なし</span>`;
   const conf = a.conf || "中";
   const bets = a.bets.map((b) => `<li><b>${escapeHtml(b.text)}</b>${b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%</span></li>`).join("");
+  const canBuy = !GUEST_VIEW && typeof window.addToCart === "function" && adviceBuyItems(a).length > 0;
   return `<div class="pace-advice">
-      <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span></p>
+      <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
       ${a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
       ${bets ? `<ul class="pace-advice-bets">${bets}</ul>` : ""}
     </div>`;
+}
+
+// ---- おすすめの買い目をかごへ入れる(2026-12-23。docs/design/screens.md「おすすめの買い目」) ----
+// 並んでいる買い目を全部、券種ごとに別のまとまりで 1点100円(かごで変える)。軸は仮想1位、相手は仮想2〜4位(と推奨馬)。取消の馬は除く
+let paceAdviceBuy = null; // 最後に描いた { axis, finish24, picks }
+function adviceBuyItems(a) {
+  if (!a || !Array.isArray(a.bets) || !paceAdviceBuy || !betAdviceModule?.adviceBetCombos) return [];
+  return a.bets.map((b) => (b.kind ? betAdviceModule.adviceBetCombos(b.kind, paceAdviceBuy) : null)).filter(Boolean);
+}
+let paceAdviceShown = null; // 最後に描いたおすすめの買い目
+function registerAdviceBets(btn) {
+  const msg = btn.parentElement?.querySelector(".pace-advice-buy-msg");
+  const race = selectedRace;
+  const items = adviceBuyItems(paceAdviceShown);
+  if (!race || !items.length || typeof window.addToCart !== "function") { if (msg) msg.textContent = "登録できる買い目がありません"; return; }
+  const byNum = new Map((race.entries || []).filter((e) => e && !e.scratched && e.horse_number).map((e) => [Number(e.horse_number), e]));
+  let points = 0;
+  for (const it of items) {
+    const combos = it.combos
+      .filter((c) => c.every((n) => byNum.has(n)))
+      .map((c) => ({ selections: c.map((n) => { const e = byNum.get(n); return { horse_number: n, waku_number: e.waku_number || null, horse_name: e.horse_name || "", jockey: e.jockey || "" }; }) }));
+    if (!combos.length) continue;
+    window.addToCart({ race_id: race.id, race_date: race.race_date, track: race.track, race_number: race.race_number, race_name: race.race_name || "", bet_type: it.bet_type, method: it.method, structure: null, combos });
+    points += combos.length;
+  }
+  if (msg) msg.textContent = points ? `${points}点をかごへ入れました` : "登録できる買い目がありません";
 }
 
 let raceFactors = null; // { raceId, status: "loading"|"done"|"error"|"paused", data }
@@ -1571,6 +1598,12 @@ function paceTotalSectionHtml(entries) {
   const popCol = popOf.size > 0;
   // 予想を反映(2026-12-22〜): 仮想着順の1〜4位と推奨馬の4頭
   const byRank = finishHorses ? rows.map((x, i) => ({ x, r: finishHorses[i]?.rank })).filter(o => o.r >= 1 && o.r <= 4).sort((a, b) => a.r - b.r) : [];
+  paceAdviceShown = advice;
+  paceAdviceBuy = byRank.length && byRank[0].r === 1 ? {
+    axis: byRank[0].x.e.horse_number,
+    finish24: byRank.slice(1).map(o => o.x.e.horse_number),
+    picks: [...marks.keys()].map(x => x.e.horse_number),
+  } : null;
   paceRecommendForApply = {
     finish: byRank.map(o => ({ horse_number: o.x.e.horse_number, rank: o.r })),
     picks: [...marks].map(([x, m]) => ({ horse_number: x.e.horse_number, mark: m })),
@@ -1872,6 +1905,7 @@ function renderPace() {
   setupPaceTotalSort();
   setupPaceTune();
   recommendEl?.querySelector(".pace-apply-marks-btn")?.addEventListener("click", (e) => applyRecommendMarks(e.currentTarget));
+  recommendEl?.querySelector(".pace-advice-buy-btn")?.addEventListener("click", (e) => registerAdviceBets(e.currentTarget));
   setupRaceSim();
   // 展開・時計タブを表示中なら騎手成績・比率を取得する(取得済み・別タブ表示中なら何もしない)。
   ensureJockeyCourse();
