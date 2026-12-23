@@ -8,6 +8,7 @@
 //   出走: 結果の状態が完走・競走中止(取消・除外は数えない)。勝利: 完走で1着
 //   同数: 10位と同じ数の馬は全部出す(最大 RANKING_MAX 頭)。出走の同数は勝利の多い順、勝利の同数は出走の少ない順(勝率の高い順)、その次は馬名順
 //   馬は horse_key(名寄せキー)で数え、表示名は馬名エイリアスを通した最後の出走の表記
+import { readSetting, saveComputedSetting } from "./app-settings.js";
 import { JRA_TRACKS } from "./guest.js";
 import { applyHorseAliasMap } from "./horse-alias.js";
 
@@ -62,17 +63,10 @@ const rowOf = (o) => [o.name, o.starts, o.wins];
 
 // 保存(POST /api/cron/horse-ranking から)。app_settings の1行
 export async function saveHorseRanking(db, { marker = null, ranking }) {
-  const now = new Date().toISOString();
-  await db.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(HORSE_RANKING_KEY, JSON.stringify({ computed_at: now, marker, ...ranking }), now).run();
-  return { computed_at: now };
+  return saveComputedSetting(db, HORSE_RANKING_KEY, { marker, ...ranking });
 }
 
 // 読み取り(主キーで1行)。無ければ null
 export async function loadHorseRanking(db) {
-  const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(HORSE_RANKING_KEY).first();
-  if (!row) return null;
-  try { return JSON.parse(row.value); } catch { return null; }
+  return readSetting(db, HORSE_RANKING_KEY);
 }

@@ -13,6 +13,7 @@
 //   版2 の試算は docs/design/screens.md「予想人気・予想オッズ」
 // 夜間の計算(scripts/pace-nightly.mjs の 2a。推奨馬比較と同じ採点のついで)が式を作り、POST /api/cron/pick-stats で
 // app_settings の1行(key = popularity_model)に保存する。予想登録画面の race-factors が読んで当てはめる(主キーで1行。2分使い回し)。
+import { readSetting, saveComputedSetting } from "./app-settings.js";
 import { memoized } from "./memo-cache.js";
 import { finishFromScores } from "../../../public/finish-calc.js";
 import { FACTOR_KEYS } from "./race-factors.js";
@@ -475,21 +476,12 @@ export function predictFinish(model, inputs, race) {
 }
 
 export async function savePopularityModel(db, model) {
-  const now = new Date().toISOString();
-  await db.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(POPULARITY_KEY, JSON.stringify({ computed_at: now, ...model }), now).run();
-  return { computed_at: now };
+  return saveComputedSetting(db, POPULARITY_KEY, model);
 }
 
 // 読み取り(主キーで1行。同じ実行環境で2分使い回す)。無ければ null
 export async function loadPopularityModel(db) {
-  return memoized(POPULARITY_KEY, async () => {
-    const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(POPULARITY_KEY).first();
-    if (!row) return null;
-    try { return JSON.parse(row.value); } catch { return null; }
-  });
+  return memoized(POPULARITY_KEY, () => readSetting(db, POPULARITY_KEY));
 }
 
 // ---- 予想人気の検証(2026-12-07 ユーザー要望・仕様確認済み。docs/design/screens.md「予想人気の検証」。管理画面だけ) ----
@@ -654,17 +646,10 @@ export function analyzePopularity(model, rows, { days = REVIEW_DAYS } = {}) {
 }
 
 export async function savePopularityReview(db, review) {
-  const now = new Date().toISOString();
-  await db.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(POPULARITY_REVIEW_KEY, JSON.stringify({ computed_at: now, ...review }), now).run();
-  return { computed_at: now };
+  return saveComputedSetting(db, POPULARITY_REVIEW_KEY, review);
 }
 
 // 管理画面の読み取り(主キーで1行)。無ければ null
 export async function loadPopularityReview(db) {
-  const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(POPULARITY_REVIEW_KEY).first();
-  if (!row) return null;
-  try { return JSON.parse(row.value); } catch { return null; }
+  return readSetting(db, POPULARITY_REVIEW_KEY);
 }

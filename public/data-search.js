@@ -54,12 +54,8 @@ document.querySelectorAll(".stats-tab").forEach((tab) => {
   });
 });
 
-// 競馬場セレクトの並び順(buy.js の RACE_TRACK_ORDER と同じ並び。グローバル const を
-// 共有できないため中央10場ぶんを複製)。一覧に無い競馬場は末尾へ。
-const DS_TRACK_ORDER = [
-  "東京", "中山", "京都", "阪神",
-  "札幌", "函館", "福島", "新潟", "中京", "小倉",
-];
+// 競馬場セレクトの並び順(utils.js の中央10場 JRA_TRACK_LIST。2026-12-23 に一本化)。一覧に無い競馬場は末尾へ。
+const DS_TRACK_ORDER = JRA_TRACK_LIST;
 function dsTrackSortIndex(track) {
   const i = DS_TRACK_ORDER.indexOf(track);
   return i >= 0 ? i : DS_TRACK_ORDER.length;

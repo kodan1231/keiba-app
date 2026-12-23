@@ -7,6 +7,8 @@
 // 夜間の計算(scripts/pace-nightly.mjs の 2a)が、すでに読んでいる結果の表(約19.5万行)と races(約1.5万行)をメモリに持ったまま数え、
 // POST /api/cron/pick-stats で app_settings の1行(key = pick_stats)に保存する。画面(GET /api/data-search/pick-stats)はその1行を読むだけ。
 // 1行の大きさ: 組(今は約190。記録が増えると最大その2倍)× 21個の数。今は約15KB で、1年で数KB増えるだけ(D1 の1行の上限 200万バイトに届かない)。
+import { parseJsonSafe } from "./http.js";
+import { readSetting, saveComputedSetting } from "./app-settings.js";
 import { computeRaceFactors, FACTOR_KEYS, GLOBAL_ADJUST_KEYS, isLocalRace } from "./race-factors.js";
 import { confidenceTotals } from "./race-confidence.js";
 import { indexedHorse, pickRecommended, RECOMMEND_MARKS } from "./pace-score.js";
@@ -192,8 +194,7 @@ export function computePickStats({ races, results, records = new Map(), horseInf
     const ct = String(race.course_type || "").trim();
     const track = String(race.track || "").trim();
     if (!PICK_STATS_COURSE_TYPES.includes(ct) || !track || !(Number(race.distance) > 0) || !race.race_date) continue;
-    let pay;
-    try { pay = JSON.parse(race.payouts || "null"); } catch { pay = null; }
+    const pay = parseJsonSafe(race.payouts, null);
     if (!pay?.tan?.length || !pay?.fuku?.length) continue;
     const runnersAll = (runnersByRace.get(race.id) || []).filter((h) => h.horse_number != null);
     if (runnersAll.length < PICK_MIN_RUNNERS) continue;
@@ -240,19 +241,12 @@ export function computePickStats({ races, results, records = new Map(), horseInf
 
 // 保存(POST /api/cron/pick-stats から)。app_settings の1行
 export async function savePickStats(db, { marker = null, stats }) {
-  const now = new Date().toISOString();
-  await db.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(PICK_STATS_KEY, JSON.stringify({ computed_at: now, marker, ...stats }), now).run();
-  return { computed_at: now };
+  return saveComputedSetting(db, PICK_STATS_KEY, { marker, ...stats });
 }
 
 // 読み取り(主キーで1行)。無ければ null
 export async function loadPickStats(db) {
-  const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(PICK_STATS_KEY).first();
-  if (!row) return null;
-  try { return JSON.parse(row.value); } catch { return null; }
+  return readSetting(db, PICK_STATS_KEY);
 }
 
 // 記録した印を全部読む(夜間の 2a で1晩1回。race_pick_records は1日に結果を取り込むレースの数〈約100〜200行〉ずつ増える。

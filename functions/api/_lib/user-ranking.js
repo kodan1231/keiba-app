@@ -1,3 +1,4 @@
+import { readSetting, saveComputedSetting } from "./app-settings.js";
 // 集計画面「ランキング」タブ(2026-12-12 ユーザー要望。docs/design/stats-rules.md「ランキング」)。
 // 登録者全員の的中率・回収率の順位。夜間の計算(scripts/pace-nightly.mjs)が Node で数えて POST /api/cron/user-ranking で
 // app_settings の1行(key: user_ranking)に保存し、画面は GET /api/stats/ranking でその1行を読むだけ。
@@ -182,16 +183,9 @@ export function raceInfoOf(rows) {
 }
 
 export async function saveUserRanking(db, ranking) {
-  const now = new Date().toISOString();
-  await db.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(USER_RANKING_KEY, JSON.stringify({ computed_at: now, ...ranking }), now).run();
-  return { computed_at: now };
+  return saveComputedSetting(db, USER_RANKING_KEY, ranking);
 }
 
 export async function loadUserRanking(db) {
-  const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(USER_RANKING_KEY).first();
-  if (!row?.value) return null;
-  try { return JSON.parse(row.value); } catch { return null; }
+  return readSetting(db, USER_RANKING_KEY);
 }

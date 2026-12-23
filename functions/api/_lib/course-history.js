@@ -9,6 +9,7 @@
 //   上がり(l3): そのコースの勝ち馬の上がり3Fの平均・標準偏差・レース数(スローの展開の時計の物差し)
 //   段: コース("競馬場|芝ダ障|距離")・同場("競馬場|芝ダ障"。展開だけ)・全場(芝ダ障)
 // 全期間で数える(過去の年の採点では、わずかに先の結果が混ざる。補正値・平均勝ちタイムと同じ扱い)
+import { readSetting, saveComputedSetting } from "./app-settings.js";
 import { runningStyleOf, firstCornerPosition } from "./graded-race-search.js";
 import { predictPace, courseSumGroupOf } from "./race-factors.js";
 import { styleGroupOf } from "./race-lineup-cache.js";
@@ -107,21 +108,16 @@ export function computeCourseHistory(results, races) {
 
 // 保存(POST /api/cron/course-history から)。app_settings の1行
 export async function saveCourseHistory(db, { marker = null, history }) {
-  const now = new Date().toISOString();
-  await db.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(COURSE_HISTORY_KEY, JSON.stringify({ computed_at: now, marker, ...history }), now).run();
-  return { computed_at: now };
+  return saveComputedSetting(db, COURSE_HISTORY_KEY, { marker, ...history });
 }
 
 // 読み取り(主キーで1行。10分使い回し)。採点しやすい形にする: { courses: Map(k -> { s: Map, p: Map, l3 }), tracks: Map(k -> { p: Map }), all: Map(ct -> { s, p }) }。
 // 無ければ null(採点は以前の方式に戻る)
 export async function getCourseHistory(db, { fresh = false } = {}) {
   const load = async () => {
-    const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(COURSE_HISTORY_KEY).first();
-    if (!row) return null;
-    try { return toCourseHistory(JSON.parse(row.value)); } catch { return null; }
+    const v = await readSetting(db, COURSE_HISTORY_KEY);
+    if (!v) return null;
+    try { return toCourseHistory(v); } catch { return null; }
   };
   return fresh ? load() : memoized("course_history", load, 10 * 60 * 1000);
 }

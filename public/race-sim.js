@@ -11,6 +11,8 @@
 //
 // 計算(buildRaceSim)は DOM を使わない(tests/race-sim.test.mjs)。描画(mountRaceSim)は canvas。
 
+import { JRA_TRACKS as JRA_TRACK_LIST } from "./race-class.js";
+
 // 楕円の形(1周の長さ・ゴール前の直線の長さ。m。おおよそ)。無い競馬場は芝ダの既定(中央/地方)
 const COURSE_SHAPES = {
   "東京|芝": [2083, 525], "東京|ダート": [1899, 501],
@@ -30,7 +32,7 @@ const COURSE_SHAPES = {
 };
 // 回りの既定(レースに回りが無いとき)。ここに無い競馬場は右回り
 const LEFT_TRACKS = new Set(["東京", "中京", "新潟", "船橋", "川崎", "浦和", "盛岡"]);
-const JRA_TRACKS = new Set(["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"]);
+const JRA_TRACKS = new Set(JRA_TRACK_LIST); // public/race-class.js の一覧(2026-12-23 に一本化)
 
 // 序盤の位置(先頭からの差。m)。脚質不明は差しと先行の間
 // 推定の値(過去のレースの通過順で合わせる。分析は params で差し替えて試す)

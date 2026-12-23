@@ -340,6 +340,228 @@ if (FORCE_AUDIT) {
   process.exit(failed ? 1 : 0);
 }
 
+// ---- 2a で何を作り直すか(2026-12-23 リファクタリングで 2a から関数に切り出し。読みは各設定の主キー1行ずつ) ----
+async function nightly2aNeeds() {
+  const { distanceRatiosState } = await import("../functions/api/_lib/distance-ratios.js");
+  const { loadHorseRanking } = await import("../functions/api/_lib/horse-ranking.js");
+  const st = await distanceRatiosState(d1);
+  // 馬情報検索タブの出走回数・勝利回数のトップ10(2026-11-05)は、同じ読み取りのついでに数える。
+  // 換算の比を計算する晩に一緒に出し、まだ一度も保存していなければ換算の比を計算しない晩でも出す(主キーで1行読む)
+  const rankingMissing = !(await loadHorseRanking(d1).catch(() => null));
+  // 総合推奨馬の展開・同コースの物差し(2026-11-07)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
+  const { getCourseHistory } = await import("../functions/api/_lib/course-history.js");
+  const historyMissing = !(await getCourseHistory(d1, { fresh: true }).catch(() => null));
+  // 推奨馬比較タブの印ごとの的中・回収(2026-11-10)も同じ読み取りのついでに数える(同じ条件)
+  const { loadPickStats, PICK_STATS_VERSION } = await import("../functions/api/_lib/pick-stats.js");
+  // 印の組み合わせ(combo_cells。2026-12-01)がまだ無い形も作り直す
+  const savedPickStats = await loadPickStats(d1).catch(() => null);
+  // 自信度の式(race_confidence。2026-12-01)がまだ無い晩も作り直す
+  const { loadRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
+  const confidenceMissing = !(await loadRaceConfidence(d1).catch(() => null));
+  // 予想人気の式(popularity_model。2026-12-07)がまだ無い・形が古い晩も作り直す
+  const { loadPopularityModel, POPULARITY_VERSION } = await import("../functions/api/_lib/popularity.js");
+  const savedPopularity = await loadPopularityModel(d1).catch(() => null);
+  // 仮想着順の式(fin。2026-12-07)がまだ無い晩も作り直す
+  // オッズの目安の β(ob。2026-12-07)が無い晩も作り直す
+  const popularityMissing = savedPopularity?.v !== POPULARITY_VERSION || !savedPopularity?.fin || !savedPopularity?.ob || savedPopularity.fin.gb == null || !savedPopularity.fin.gm; // gb: 着差を強さの差から(2026-12-07)。gm: 着順ごとの実際の着差(2026-12-11)
+  // BACKFILL_SIGNALS=true(手動実行の backfill_signals。2026-12-01)は過去のレースの目印を書くため、同じ採点をする
+  const backfillSignals = process.env.BACKFILL_SIGNALS === "true";
+  // FORCE_PICK_STATS=1(2026-12-23。管理画面の「今すぐ計算」): 推奨馬比較の採点とおすすめの買い目の表を毎回作り直す(ユーザー要望)
+  const forcePickStats = process.env.FORCE_PICK_STATS === "1";
+  // おすすめの買い目の表(2026-12-23)がまだ無い晩も作り直す
+  const { loadBetAdviceTable } = await import("../functions/api/_lib/bet-advice-table.js");
+  const betAdviceMissing = !(await loadBetAdviceTable(d1, { fresh: true }).catch(() => null));
+  const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals || forcePickStats || betAdviceMissing;
+  // データ点検(2026-12-12。_lib/data-audit.js)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
+  const { loadDataAudit } = await import("../functions/api/_lib/data-audit.js");
+  const auditMissing = !(await loadDataAudit(d1).catch(() => null))?.races;
+  return { st, rankingMissing, historyMissing, savedPopularity, backfillSignals, pickStatsMissing, auditMissing };
+}
+
+// 2a の段を1つ動かす。失敗しても次の段へ進み、失敗の説明を返す(成功なら null)
+async function tryStep(label, fn) {
+  try {
+    await fn();
+    return null;
+  } catch (e) {
+    const failed = `失敗(次の晩にやり直す) ${e.message}`;
+    console.error(`${label}: ${failed}`);
+    return failed;
+  }
+}
+
+// ---- 2a の段: 推奨馬比較・自信度の式・予想人気と仮想着順の式・おすすめの買い目・過去の目印(2026-12-23 リファクタリングで 2a から関数に切り出し) ----
+// races・results は写し、history はこの回に作った展開・同コースの物差し(無ければ保存済み)。戻り値: 失敗の説明(成功なら null)
+async function runPickStats({ races, results, marker, history, savedPopularity, backfillSignals }) {
+  const { computePickStats, loadPickRecords } = await import("../functions/api/_lib/pick-stats.js");
+  const { loadRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
+  const { buildPopularityModel, buildFinishModel, analyzePopularity } = await import("../functions/api/_lib/popularity.js");
+  const { getCourseHistory } = await import("../functions/api/_lib/course-history.js");
+  const readAll = readAllById;
+  try {
+    const t0 = Date.now();
+    const ps = await import("../functions/api/_lib/pace-score.js");
+    const { createFactorContext } = await import("../functions/api/_lib/race-factors.js");
+    const { getRaceLineups } = await import("../functions/api/_lib/race-lineup-cache.js");
+    const { getRaceTimes } = await import("../functions/api/_lib/race-time-cache.js");
+    const { loadJockeyAliasMap } = await import("../functions/api/_lib/jockey-alias.js");
+    const { getPaceScoreSettings: settingsOf } = await import("../functions/api/_lib/pace-settings.js");
+    const { getDistanceRatios } = await import("../functions/api/_lib/distance-ratios.js");
+    const { loadGradedRaceMap } = await import("../functions/api/_lib/race-classification.js");
+    const { toCourseHistory } = await import("../functions/api/_lib/course-history.js");
+    const [records, lineups, raceTimes, aliasMap, scoreSettings, distanceRatios, gradedMap, weightsOf, masters, courseHistory, horseRows] = await Promise.all([
+      loadPickRecords(d1),
+      getRaceLineups(d1), getRaceTimes(d1), loadJockeyAliasMap(d1), settingsOf(d1, { fresh: true }), getDistanceRatios(d1), loadGradedRaceMap(d1),
+      ps.loadPaceWeightsResolver(d1), d1.prepare("SELECT id, name, name_key FROM graded_races").all().then((r) => r.results || []),
+      history ? toCourseHistory(history) : getCourseHistory(d1, { fresh: true }).catch(() => null),
+      // 予想人気の式の調教師・父(2026-12-07。馬情報 horses の全件。約7千行)
+      readAll("SELECT id, horse_key, sire, trainer FROM horses", 5000).catch(() => []),
+    ]);
+    const stats = computePickStats({
+      races, results, records, horseInfo: new Map(horseRows.map((h) => [h.horse_key, h])), ctx: createFactorContext(lineups, raceTimes, aliasMap), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
+      gradedPastOf: ps.gradedPastResolver([...races.values()], masters),
+    });
+    // 自信度の式(2026-12-01)も同じ採点から作り、一緒に送る(_lib/race-confidence.js)。作れなければ送らない(前の式のまま)
+    const { buildRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
+    const confidence = buildRaceConfidence(stats.confidence_rows);
+    const confidenceRowsAll = stats.confidence_rows || [];
+    const confidenceRows = confidenceRowsAll.length;
+    delete stats.confidence_rows;
+    // 予想人気の式(2026-12-07)も同じ採点から作り、一緒に送る(_lib/popularity.js)。作れなければ送らない(前の式のまま)
+    const tp = Date.now();
+    const popularityRows = stats.popularity_rows || [];
+    delete stats.popularity_rows;
+    let popularity = null;
+    try {
+      popularity = buildPopularityModel(popularityRows);
+    } catch (e) {
+      console.error(`予想人気: 式を作れなかった ${e.message}`);
+    }
+    console.log(popularity ? `予想人気: ${popularity.races}レースで式を作った(${((Date.now() - tp) / 1000).toFixed(1)}秒・オッズの目安 ${Object.keys(popularity.odds).length}組)` : `予想人気: 式を作れなかった(${popularityRows.length}レース)`);
+    // 仮想着順・ゴールタイム(2026-12-07。_lib/popularity.js の buildFinishModel)も同じ採点から作り、予想人気の式の fin に入れる。
+    // 結果の表の時計はここで読んだもの(読みは増えない)
+    if (popularity) {
+      const tf = Date.now();
+      try {
+        const { timeTextToSeconds } = await import("../functions/api/_lib/graded-race-search.js");
+        const rowIds = new Set(popularityRows.map((r) => r.id));
+        const timesByRace = new Map();
+        for (const x of results) {
+          if (!rowIds.has(x.race_id) || !x.horse_number) continue;
+          const t = timeTextToSeconds(x.time_text);
+          if (!(t > 0)) continue;
+          if (!timesByRace.has(x.race_id)) timesByRace.set(x.race_id, new Map());
+          timesByRace.get(x.race_id).set(Number(x.horse_number), t);
+        }
+        const fin = buildFinishModel(popularityRows, popularity, { raceOf: (id) => races.get(id) || null, timesOf: (id) => timesByRace.get(id) || null });
+        if (fin) popularity.fin = fin;
+        console.log(fin ? `仮想着順: ${fin.races}レースで式を作った(${((Date.now() - tf) / 1000).toFixed(1)}秒・勝ちタイムの物差し ${Object.keys(fin.base).length}組・着差 ${Object.keys(fin.gap).length}組)` : "仮想着順: 式を作れなかった");
+      } catch (e) {
+        console.error(`仮想着順: 式を作れなかった ${e.message}`);
+      }
+    }
+    // 予想人気の検証(2026-12-07。管理画面): 直近90日の結果の出たレースで、予想と実際の人気・確定オッズの差を数える(式が無ければ前の式で)
+    let popularityReview = null;
+    try {
+      popularityReview = analyzePopularity(popularity || savedPopularity, popularityRows);
+      if (popularityReview) console.log(`予想人気の検証: ${popularityReview.from}〜${popularityReview.to} ${popularityReview.races}レース・${popularityReview.horses}頭(確定オッズのあるレース ${popularityReview.summary.odds_races})・大きくずれた馬 ${popularityReview.misses.length}頭`);
+    } catch (e) {
+      console.error(`予想人気の検証: 数えられなかった ${e.message}`);
+    }
+    // おすすめの買い目の表(2026-12-23。public/bet-advice.js の buildAdviceTable): 同じ採点の印・ここで作った仮想着順の式と自信度の式で、
+    // 払戻のあるレースごとに 硬・荒 × 自信度 と9種類の買い目の払戻を数え、組ごとに回収率の高い2つを選ぶ。読みは増えない
+    let betAdvice = null;
+    try {
+      const ba = await import("../public/bet-advice.js");
+      const { predictFinish } = await import("../functions/api/_lib/popularity.js");
+      const { raceConfidenceOf } = await import("../functions/api/_lib/race-confidence.js");
+      const finModel = popularity?.fin ? popularity : savedPopularity;
+      const confModel = confidence || (await loadRaceConfidence(d1).catch(() => null));
+      if (finModel?.fin && confModel) {
+        const confById = new Map(confidenceRowsAll.map((c) => [c.id, raceConfidenceOf(confModel, c)?.level ?? null]));
+        const rows = [];
+        for (const row of popularityRows) {
+          const conf = confById.get(row.id);
+          if (conf == null) continue;
+          const race = races.get(row.id);
+          let pay = null;
+          try { pay = JSON.parse(race?.payouts || "null"); } catch { pay = null; }
+          if (!pay) continue;
+          const fh = predictFinish(finModel, row.horses.map((h) => h.input), race)?.horses;
+          const rough = ba.roughnessOf(row.pick_idx, fh);
+          const r = rough && ba.adviceRaceOf(row.pick_idx, fh, row.horses.map((h) => h.hn));
+          if (!r) continue;
+          rows.push({ local: row.local, sig: rough.level, conf, returns: ba.adviceReturnsOf(r, pay) });
+        }
+        betAdvice = rows.length ? ba.buildAdviceTable(rows) : null;
+      }
+      console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
+    } catch (e) {
+      console.error(`おすすめの買い目: 表を作れなかった ${e.message}`);
+    }
+    const saved = await api("/api/cron/pick-stats", { method: "POST", body: JSON.stringify({ marker, stats, confidence, popularity, popularity_review: popularityReview, bet_advice: betAdvice }) });
+    console.log(`推奨馬比較: ${stats.races}レース(うち記録した印 ${stats.recorded})・${Object.keys(stats.cells).length}組を保存 ${saved.computed_at}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
+    if (confidence) {
+      const r = (g, lv) => { const x = confidence.groups[g]?.rates?.[lv]; return x?.n ? `${(x.hit / x.n * 100).toFixed(1)}%(${x.n})` : "-"; };
+      console.log(`自信度: ${confidenceRows}レースで式を作った。◎複勝 中央 高 ${r("jra", "高")}・低 ${r("jra", "低")} / 地方 高 ${r("nar", "高")}・低 ${r("nar", "低")}`);
+    } else console.log(`自信度: 式を作れなかった(${confidenceRows}レース)`);
+    // 過去のレースの目印をまとめて書く(BACKFILL_SIGNALS=true のときだけ。2026-12-01)。今日より前で「硬」「荒」のレースだけ
+    // (2026-12-22〜 推奨馬の印と仮想着順の重なり。_lib/race-signals.js の roughnessOf。以前は自信度「高」「低」)。
+    // 材料は予想人気の式の材料と同じ行(全頭の実際の人気があるレースだけ)。仮想着順はここで作った式(無ければ保存済みの式)
+    // POST /api/cron/race-signals へ450件ずつ(書き込みは件数分+索引)
+    if (backfillSignals) {
+      const { roughnessOf } = await import("../functions/api/_lib/race-signals.js");
+      const { predictFinish } = await import("../functions/api/_lib/popularity.js");
+      const model = popularity?.fin ? popularity : savedPopularity;
+      if (!model?.fin) {
+        console.log("過去の目印: 仮想着順の式が無いので書かない");
+      } else {
+        const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+        const items = [];
+        for (const row of popularityRows) {
+          if (!(row.date < today)) continue;
+          const finish = predictFinish(model, row.horses.map((h) => h.input), races.get(row.id));
+          const level = roughnessOf(row.pick_idx, finish?.horses)?.level;
+          if (level === "硬" || level === "荒") items.push([row.id, level]);
+        }
+        let written = 0;
+        for (let i = 0; i < items.length; i += 450) {
+          const r = await api("/api/cron/race-signals", { method: "POST", body: JSON.stringify({ items: items.slice(i, i + 450) }) });
+          written += Number(r.written) || 0;
+        }
+        console.log(`過去の目印: 硬・荒 ${items.length}レースのうち ${written}件を書いた`);
+      }
+    }
+  } catch (e) {
+    const failed = `失敗(次の晩にやり直す) ${e.message}`;
+    console.error(`推奨馬比較: ${failed}`);
+    return failed;
+  }
+  return null;
+}
+
+// ---- 2a の段: 距離の換算の比と、換算の組み合わせごとの偏り(2026-12-23 リファクタリングで関数に切り出し)。失敗は throw ----
+async function runConversion({ results, races, marker, started }) {
+  const { computeConversionTables } = await import("../functions/api/_lib/distance-ratios.js");
+  const { convertTime, makeCourseOf } = await import("../functions/api/_lib/race-factors.js");
+  const { getRaceTimes } = await import("../functions/api/_lib/race-time-cache.js");
+  const { timeTextToSeconds } = await import("../functions/api/_lib/graded-race-search.js");
+  const runsByHorse = new Map();
+  for (const x of results) {
+    if (x.status !== "finished" || !x.horse_key) continue;
+    const r = races.get(x.race_id);
+    const sec = timeTextToSeconds(x.time_text);
+    if (!r || sec == null || !r.track || !(r.course_type === "芝" || r.course_type === "ダート") || !(Number(r.distance) > 0)) continue;
+    if (!runsByHorse.has(x.horse_key)) runsByHorse.set(x.horse_key, []);
+    runsByHorse.get(x.horse_key).push({ t: r.track, ct: r.course_type, d: Number(r.distance), sec, date: String(r.race_date), rn: Number(r.race_number) || 0, cond: r.track_condition });
+  }
+  const ctx = { courseOf: makeCourseOf(await getRaceTimes(d1)) };
+  // 偏りを測る換算は、新しく出した距離の比を使い、偏りは掛けない(ratios は pairBias を持たない Map)
+  const { pairs, bias } = computeConversionTables(runsByHorse, (sec, run, dst, ratios) => convertTime(ctx, sec, run, dst, ratios));
+  const saved = await api("/api/cron/conversion", { method: "POST", body: JSON.stringify({ marker, pairs, bias: Object.fromEntries(bias) }) });
+  console.log(`換算の比と偏り: 結果${results.length}行・${runsByHorse.size}頭から 距離の比${saved.ratios}件・偏り${saved.bias_pairs}件(${saved.bias_tracks}場)を保存(${((Date.now() - started) / 1000).toFixed(1)}秒)`);
+}
+
 // ---- 2a. 距離の換算の比と、換算の組み合わせごとの偏り(2026-11-04。Node で計算。D1 を読めて秘密情報があるときだけ) ----
 // 比率の計算(1)の採点が新しい換算を使うよう、1 より先に行う
 // 新しい結果があり前回から20時間たっていれば(distanceRatiosState の stale)、結果の表を主キーの順に読み(約19.5万行)、races を1回読み(約1.5万行)、
@@ -357,40 +579,11 @@ let auditFailed = null;
 // 2026-12-23〜 「今すぐ計算」(SKIP_DISTANCE=true)でも FORCE_PICK_STATS=1 なら入る(推奨馬比較とおすすめの買い目だけ作り直す。換算の比は doConversion で飛ばす)
 if (d1 && SECRET && !DRY_RUN && (process.env.SKIP_DISTANCE !== "true" || process.env.FORCE_PICK_STATS === "1") && (await withinBudget("換算の比と偏り(2a)", snapshotUsable() ? 50000 : 400000))) {
   try {
-    const { distanceRatiosState, computeConversionTables } = await import("../functions/api/_lib/distance-ratios.js");
-    const { computeHorseRanking, loadHorseRanking } = await import("../functions/api/_lib/horse-ranking.js");
+    const { computeHorseRanking } = await import("../functions/api/_lib/horse-ranking.js");
     const { loadHorseAliasMap } = await import("../functions/api/_lib/horse-alias.js");
-    const st = await distanceRatiosState(d1);
-    // 馬情報検索タブの出走回数・勝利回数のトップ10(2026-11-05)は、同じ読み取りのついでに数える。
-    // 換算の比を計算する晩に一緒に出し、まだ一度も保存していなければ換算の比を計算しない晩でも出す(主キーで1行読む)
-    const rankingMissing = !(await loadHorseRanking(d1).catch(() => null));
-    // 総合推奨馬の展開・同コースの物差し(2026-11-07)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
-    const { computeCourseHistory, getCourseHistory } = await import("../functions/api/_lib/course-history.js");
-    const historyMissing = !(await getCourseHistory(d1, { fresh: true }).catch(() => null));
-    // 推奨馬比較タブの印ごとの的中・回収(2026-11-10)も同じ読み取りのついでに数える(同じ条件)
-    const { computePickStats, loadPickStats, loadPickRecords, PICK_STATS_VERSION } = await import("../functions/api/_lib/pick-stats.js");
-    // 印の組み合わせ(combo_cells。2026-12-01)がまだ無い形も作り直す
-    const savedPickStats = await loadPickStats(d1).catch(() => null);
-    // 自信度の式(race_confidence。2026-12-01)がまだ無い晩も作り直す
-    const { loadRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
-    const confidenceMissing = !(await loadRaceConfidence(d1).catch(() => null));
-    // 予想人気の式(popularity_model。2026-12-07)がまだ無い・形が古い晩も作り直す
-    const { loadPopularityModel, buildPopularityModel, buildFinishModel, analyzePopularity, POPULARITY_VERSION } = await import("../functions/api/_lib/popularity.js");
-    const savedPopularity = await loadPopularityModel(d1).catch(() => null);
-    // 仮想着順の式(fin。2026-12-07)がまだ無い晩も作り直す
-    // オッズの目安の β(ob。2026-12-07)が無い晩も作り直す
-    const popularityMissing = savedPopularity?.v !== POPULARITY_VERSION || !savedPopularity?.fin || !savedPopularity?.ob || savedPopularity.fin.gb == null || !savedPopularity.fin.gm; // gb: 着差を強さの差から(2026-12-07)。gm: 着順ごとの実際の着差(2026-12-11)
-    // BACKFILL_SIGNALS=true(手動実行の backfill_signals。2026-12-01)は過去のレースの目印を書くため、同じ採点をする
-    const backfillSignals = process.env.BACKFILL_SIGNALS === "true";
-    // FORCE_PICK_STATS=1(2026-12-23。管理画面の「今すぐ計算」): 推奨馬比較の採点とおすすめの買い目の表を毎回作り直す(ユーザー要望)
-    const forcePickStats = process.env.FORCE_PICK_STATS === "1";
-    // おすすめの買い目の表(2026-12-23)がまだ無い晩も作り直す
-    const { loadBetAdviceTable } = await import("../functions/api/_lib/bet-advice-table.js");
-    const betAdviceMissing = !(await loadBetAdviceTable(d1, { fresh: true }).catch(() => null));
-    const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals || forcePickStats || betAdviceMissing;
-    // データ点検(2026-12-12。_lib/data-audit.js)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
-    const { computeRaceAudit, loadDataAudit } = await import("../functions/api/_lib/data-audit.js");
-    const auditMissing = !(await loadDataAudit(d1).catch(() => null))?.races;
+    const { computeCourseHistory } = await import("../functions/api/_lib/course-history.js");
+    const { computeRaceAudit } = await import("../functions/api/_lib/data-audit.js");
+    const { st, rankingMissing, historyMissing, savedPopularity, backfillSignals, pickStatsMissing, auditMissing } = await nightly2aNeeds();
     const doConversion = process.env.SKIP_DISTANCE !== "true" && !st.running && (st.stale || process.env.FORCE_CONVERSION === "1");
     if (st.running) {
       console.log("換算の比と偏り: Cloudflare 側の距離の比の計算の途中なので、今夜はそちらに任せる");
@@ -400,7 +593,6 @@ if (d1 && SECRET && !DRY_RUN && (process.env.SKIP_DISTANCE !== "true" || process
     const started = Date.now();
     let races = null, results = null, marker = 0;
     if (doConversion || rankingMissing || historyMissing || pickStatsMissing || auditMissing) {
-      const readAll = readAllById;
       // races・race_results は写し(2026-12-21〜。getNightlyData。列は scripts/lib/d1-snapshot.mjs の SNAP_RACE_COLS・SNAP_RESULT_COLS)。
       // race_name・class_flags・payouts(2026-11-10)は推奨馬比較用、weather・finish_order(2026-12-12)はデータ点検用、
       // corner_positions・final_furlong_time(2026-11-07)は展開・同コースの物差し用、horse_number・jockey・sex_age・weight_carried・body_weight(2026-11-10)は
@@ -408,198 +600,34 @@ if (d1 && SECRET && !DRY_RUN && (process.env.SKIP_DISTANCE !== "true" || process
       ({ races, results } = await getNightlyData());
       marker = results.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
       // 出走回数・勝利回数のトップ10(失敗しても換算の比は続ける)
-      try {
+      rankingFailed = await tryStep("出走回数・勝利回数のトップ10", async () => {
         const ranking = computeHorseRanking(results, races, await loadHorseAliasMap(d1));
         await api("/api/cron/horse-ranking", { method: "POST", body: JSON.stringify({ marker, ranking }) });
         const n = (g) => `出走${g.starts.length}頭・勝利${g.wins.length}頭`;
         console.log(`出走回数・勝利回数のトップ10: 中央 ${n(ranking.jra)} / 地方 ${n(ranking.local)} を保存`);
-      } catch (e) {
-        rankingFailed = `失敗(次の晩にやり直す) ${e.message}`;
-        console.error(`出走回数・勝利回数のトップ10: ${rankingFailed}`);
-      }
+      });
       // 展開・同コースの物差し(失敗しても換算の比は続ける)。比率の計算(1)の採点が使うので 1 より先に保存する
       let history = null;
-      try {
+      historyFailed = await tryStep("展開・同コースの物差し", async () => {
         history = computeCourseHistory(results, races);
         const saved = await api("/api/cron/course-history", { method: "POST", body: JSON.stringify({ marker, history }) });
         console.log(`展開・同コースの物差し: ${Object.keys(history.courses).length}コース(${(JSON.stringify(history).length / 1024).toFixed(0)}KB)を保存 ${saved.computed_at}`);
-      } catch (e) {
-        historyFailed = `失敗(次の晩にやり直す) ${e.message}`;
-        console.error(`展開・同コースの物差し: ${historyFailed}`);
-      }
+      });
       // データ点検(2026-12-12。失敗しても続ける): 読んだ races・race_results で不足を数え、開催ごとの一覧と一緒に保存する
-      try {
+      auditFailed = await tryStep("データ点検", async () => {
         const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); // 日本時間
         const audit = computeRaceAudit(races, results, today);
         await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "races", data: audit }) });
         console.log(`データ点検: ${Object.entries(audit.counts).map(([k, c]) => `${k} ${c.races}`).join("・") || "不足なし"}(${(JSON.stringify(audit).length / 1024).toFixed(0)}KB)を保存`);
-      } catch (e) {
-        auditFailed = `失敗(次の晩にやり直す) ${e.message}`;
-        console.error(`データ点検: ${auditFailed}`);
-      }
+      });
       // 推奨馬比較タブ(2026-11-10。失敗しても換算の比は続ける): 結果を登録する直前に記録した印(race_pick_records)があるレースはその印、
       // 無いレースはそのレースより前のデータだけ・今の比率で採点し直した印で、◎〇▲☆ごとの単勝・複勝の的中と払戻を
       // 「年×競馬場×芝ダ×印の出どころ」で数えて保存する(_lib/pick-stats.js)。
       // D1 の読み取りは上の2表のほかに、記録した印(1年で約5万行)・キャッシュ・比率・重賞一覧・設定の約800行だけ(レースごとには読まない)。
       // 手元の写しで約1.5万レース・約45秒
-      try {
-        const t0 = Date.now();
-        const ps = await import("../functions/api/_lib/pace-score.js");
-        const { createFactorContext } = await import("../functions/api/_lib/race-factors.js");
-        const { getRaceLineups } = await import("../functions/api/_lib/race-lineup-cache.js");
-        const { getRaceTimes } = await import("../functions/api/_lib/race-time-cache.js");
-        const { loadJockeyAliasMap } = await import("../functions/api/_lib/jockey-alias.js");
-        const { getPaceScoreSettings: settingsOf } = await import("../functions/api/_lib/pace-settings.js");
-        const { getDistanceRatios } = await import("../functions/api/_lib/distance-ratios.js");
-        const { loadGradedRaceMap } = await import("../functions/api/_lib/race-classification.js");
-        const { toCourseHistory } = await import("../functions/api/_lib/course-history.js");
-        const [records, lineups, raceTimes, aliasMap, scoreSettings, distanceRatios, gradedMap, weightsOf, masters, courseHistory, horseRows] = await Promise.all([
-          loadPickRecords(d1),
-          getRaceLineups(d1), getRaceTimes(d1), loadJockeyAliasMap(d1), settingsOf(d1, { fresh: true }), getDistanceRatios(d1), loadGradedRaceMap(d1),
-          ps.loadPaceWeightsResolver(d1), d1.prepare("SELECT id, name, name_key FROM graded_races").all().then((r) => r.results || []),
-          history ? toCourseHistory(history) : getCourseHistory(d1, { fresh: true }).catch(() => null),
-          // 予想人気の式の調教師・父(2026-12-07。馬情報 horses の全件。約7千行)
-          readAll("SELECT id, horse_key, sire, trainer FROM horses", 5000).catch(() => []),
-        ]);
-        const stats = computePickStats({
-          races, results, records, horseInfo: new Map(horseRows.map((h) => [h.horse_key, h])), ctx: createFactorContext(lineups, raceTimes, aliasMap), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
-          gradedPastOf: ps.gradedPastResolver([...races.values()], masters),
-        });
-        // 自信度の式(2026-12-01)も同じ採点から作り、一緒に送る(_lib/race-confidence.js)。作れなければ送らない(前の式のまま)
-        const { buildRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
-        const confidence = buildRaceConfidence(stats.confidence_rows);
-        const confidenceRowsAll = stats.confidence_rows || [];
-        const confidenceRows = confidenceRowsAll.length;
-        delete stats.confidence_rows;
-        // 予想人気の式(2026-12-07)も同じ採点から作り、一緒に送る(_lib/popularity.js)。作れなければ送らない(前の式のまま)
-        const tp = Date.now();
-        const popularityRows = stats.popularity_rows || [];
-        delete stats.popularity_rows;
-        let popularity = null;
-        try {
-          popularity = buildPopularityModel(popularityRows);
-        } catch (e) {
-          console.error(`予想人気: 式を作れなかった ${e.message}`);
-        }
-        console.log(popularity ? `予想人気: ${popularity.races}レースで式を作った(${((Date.now() - tp) / 1000).toFixed(1)}秒・オッズの目安 ${Object.keys(popularity.odds).length}組)` : `予想人気: 式を作れなかった(${popularityRows.length}レース)`);
-        // 仮想着順・ゴールタイム(2026-12-07。_lib/popularity.js の buildFinishModel)も同じ採点から作り、予想人気の式の fin に入れる。
-        // 結果の表の時計はここで読んだもの(読みは増えない)
-        if (popularity) {
-          const tf = Date.now();
-          try {
-            const { timeTextToSeconds } = await import("../functions/api/_lib/graded-race-search.js");
-            const rowIds = new Set(popularityRows.map((r) => r.id));
-            const timesByRace = new Map();
-            for (const x of results) {
-              if (!rowIds.has(x.race_id) || !x.horse_number) continue;
-              const t = timeTextToSeconds(x.time_text);
-              if (!(t > 0)) continue;
-              if (!timesByRace.has(x.race_id)) timesByRace.set(x.race_id, new Map());
-              timesByRace.get(x.race_id).set(Number(x.horse_number), t);
-            }
-            const fin = buildFinishModel(popularityRows, popularity, { raceOf: (id) => races.get(id) || null, timesOf: (id) => timesByRace.get(id) || null });
-            if (fin) popularity.fin = fin;
-            console.log(fin ? `仮想着順: ${fin.races}レースで式を作った(${((Date.now() - tf) / 1000).toFixed(1)}秒・勝ちタイムの物差し ${Object.keys(fin.base).length}組・着差 ${Object.keys(fin.gap).length}組)` : "仮想着順: 式を作れなかった");
-          } catch (e) {
-            console.error(`仮想着順: 式を作れなかった ${e.message}`);
-          }
-        }
-        // 予想人気の検証(2026-12-07。管理画面): 直近90日の結果の出たレースで、予想と実際の人気・確定オッズの差を数える(式が無ければ前の式で)
-        let popularityReview = null;
-        try {
-          popularityReview = analyzePopularity(popularity || savedPopularity, popularityRows);
-          if (popularityReview) console.log(`予想人気の検証: ${popularityReview.from}〜${popularityReview.to} ${popularityReview.races}レース・${popularityReview.horses}頭(確定オッズのあるレース ${popularityReview.summary.odds_races})・大きくずれた馬 ${popularityReview.misses.length}頭`);
-        } catch (e) {
-          console.error(`予想人気の検証: 数えられなかった ${e.message}`);
-        }
-        // おすすめの買い目の表(2026-12-23。public/bet-advice.js の buildAdviceTable): 同じ採点の印・ここで作った仮想着順の式と自信度の式で、
-        // 払戻のあるレースごとに 硬・荒 × 自信度 と9種類の買い目の払戻を数え、組ごとに回収率の高い2つを選ぶ。読みは増えない
-        let betAdvice = null;
-        try {
-          const ba = await import("../public/bet-advice.js");
-          const { predictFinish } = await import("../functions/api/_lib/popularity.js");
-          const { raceConfidenceOf } = await import("../functions/api/_lib/race-confidence.js");
-          const finModel = popularity?.fin ? popularity : savedPopularity;
-          const confModel = confidence || (await loadRaceConfidence(d1).catch(() => null));
-          if (finModel?.fin && confModel) {
-            const confById = new Map(confidenceRowsAll.map((c) => [c.id, raceConfidenceOf(confModel, c)?.level ?? null]));
-            const rows = [];
-            for (const row of popularityRows) {
-              const conf = confById.get(row.id);
-              if (conf == null) continue;
-              const race = races.get(row.id);
-              let pay = null;
-              try { pay = JSON.parse(race?.payouts || "null"); } catch { pay = null; }
-              if (!pay) continue;
-              const fh = predictFinish(finModel, row.horses.map((h) => h.input), race)?.horses;
-              const rough = ba.roughnessOf(row.pick_idx, fh);
-              const r = rough && ba.adviceRaceOf(row.pick_idx, fh, row.horses.map((h) => h.hn));
-              if (!r) continue;
-              rows.push({ local: row.local, sig: rough.level, conf, returns: ba.adviceReturnsOf(r, pay) });
-            }
-            betAdvice = rows.length ? ba.buildAdviceTable(rows) : null;
-          }
-          console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
-        } catch (e) {
-          console.error(`おすすめの買い目: 表を作れなかった ${e.message}`);
-        }
-        const saved = await api("/api/cron/pick-stats", { method: "POST", body: JSON.stringify({ marker, stats, confidence, popularity, popularity_review: popularityReview, bet_advice: betAdvice }) });
-        console.log(`推奨馬比較: ${stats.races}レース(うち記録した印 ${stats.recorded})・${Object.keys(stats.cells).length}組を保存 ${saved.computed_at}(${((Date.now() - t0) / 1000).toFixed(1)}秒)`);
-        if (confidence) {
-          const r = (g, lv) => { const x = confidence.groups[g]?.rates?.[lv]; return x?.n ? `${(x.hit / x.n * 100).toFixed(1)}%(${x.n})` : "-"; };
-          console.log(`自信度: ${confidenceRows}レースで式を作った。◎複勝 中央 高 ${r("jra", "高")}・低 ${r("jra", "低")} / 地方 高 ${r("nar", "高")}・低 ${r("nar", "低")}`);
-        } else console.log(`自信度: 式を作れなかった(${confidenceRows}レース)`);
-        // 過去のレースの目印をまとめて書く(BACKFILL_SIGNALS=true のときだけ。2026-12-01)。今日より前で「硬」「荒」のレースだけ
-        // (2026-12-22〜 推奨馬の印と仮想着順の重なり。_lib/race-signals.js の roughnessOf。以前は自信度「高」「低」)。
-        // 材料は予想人気の式の材料と同じ行(全頭の実際の人気があるレースだけ)。仮想着順はここで作った式(無ければ保存済みの式)
-        // POST /api/cron/race-signals へ450件ずつ(書き込みは件数分+索引)
-        if (backfillSignals) {
-          const { roughnessOf } = await import("../functions/api/_lib/race-signals.js");
-          const { predictFinish } = await import("../functions/api/_lib/popularity.js");
-          const model = popularity?.fin ? popularity : savedPopularity;
-          if (!model?.fin) {
-            console.log("過去の目印: 仮想着順の式が無いので書かない");
-          } else {
-            const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
-            const items = [];
-            for (const row of popularityRows) {
-              if (!(row.date < today)) continue;
-              const finish = predictFinish(model, row.horses.map((h) => h.input), races.get(row.id));
-              const level = roughnessOf(row.pick_idx, finish?.horses)?.level;
-              if (level === "硬" || level === "荒") items.push([row.id, level]);
-            }
-            let written = 0;
-            for (let i = 0; i < items.length; i += 450) {
-              const r = await api("/api/cron/race-signals", { method: "POST", body: JSON.stringify({ items: items.slice(i, i + 450) }) });
-              written += Number(r.written) || 0;
-            }
-            console.log(`過去の目印: 硬・荒 ${items.length}レースのうち ${written}件を書いた`);
-          }
-        }
-      } catch (e) {
-        pickStatsFailed = `失敗(次の晩にやり直す) ${e.message}`;
-        console.error(`推奨馬比較: ${pickStatsFailed}`);
-      }
+      pickStatsFailed = await runPickStats({ races, results, marker, history, savedPopularity, backfillSignals });
     }
-    if (doConversion) {
-      const { convertTime, makeCourseOf } = await import("../functions/api/_lib/race-factors.js");
-      const { getRaceTimes } = await import("../functions/api/_lib/race-time-cache.js");
-      const { timeTextToSeconds } = await import("../functions/api/_lib/graded-race-search.js");
-      const runsByHorse = new Map();
-      for (const x of results) {
-        if (x.status !== "finished" || !x.horse_key) continue;
-        const r = races.get(x.race_id);
-        const sec = timeTextToSeconds(x.time_text);
-        if (!r || sec == null || !r.track || !(r.course_type === "芝" || r.course_type === "ダート") || !(Number(r.distance) > 0)) continue;
-        if (!runsByHorse.has(x.horse_key)) runsByHorse.set(x.horse_key, []);
-        runsByHorse.get(x.horse_key).push({ t: r.track, ct: r.course_type, d: Number(r.distance), sec, date: String(r.race_date), rn: Number(r.race_number) || 0, cond: r.track_condition });
-      }
-      const ctx = { courseOf: makeCourseOf(await getRaceTimes(d1)) };
-      // 偏りを測る換算は、新しく出した距離の比を使い、偏りは掛けない(ratios は pairBias を持たない Map)
-      const { pairs, bias } = computeConversionTables(runsByHorse, (sec, run, dst, ratios) => convertTime(ctx, sec, run, dst, ratios));
-      const saved = await api("/api/cron/conversion", { method: "POST", body: JSON.stringify({ marker, pairs, bias: Object.fromEntries(bias) }) });
-      console.log(`換算の比と偏り: 結果${results.length}行・${runsByHorse.size}頭から 距離の比${saved.ratios}件・偏り${saved.bias_pairs}件(${saved.bias_tracks}場)を保存(${((Date.now() - started) / 1000).toFixed(1)}秒)`);
-    }
+    if (doConversion) await runConversion({ results, races, marker, started });
   } catch (e) {
     conversionFailed = `失敗(次の晩にやり直す) ${e.message}`;
     console.error(`換算の比と偏り: ${conversionFailed}`);

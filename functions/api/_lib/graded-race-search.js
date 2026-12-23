@@ -3,6 +3,7 @@
 // race_results から読んだものを渡す)。仕様は docs/design/graded-race-search.md。
 
 import { resolveGradedKeyOfRace } from "./race-classification.js";
+import { parseJsonSafe } from "./http.js";
 
 // 着別度数・走数として数えるステータス(取消・除外は数えない。中止は「着外」)
 export const RAN_STATUSES = new Set(["finished", "stopped"]);
@@ -98,15 +99,8 @@ export function fieldSizeOf(rows, fallback = null) {
   return fallback;
 }
 
-export function parseJsonSafe(text, fallback) {
-  if (text === null || text === undefined || text === "") return fallback;
-  if (typeof text !== "string") return text;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return fallback;
-  }
-}
+// JSON を安全に解く本体は _lib/http.js(2026-12-23 リファクタリングで一本化。ここからも同じ名前で使える)
+export { parseJsonSafe };
 
 // races_cache の全レースから、重賞マスタのキーに一致するレースを抜き出す。
 // nameKeys: キー1つ(文字列)またはキーの集合(保存済み name_key と、名前から計算し直したキー)。

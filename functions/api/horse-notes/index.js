@@ -1,3 +1,4 @@
+import { parseJsonSafe } from "../_lib/http.js";
 import {
   readJsonBody,
   parsePositiveIntId,
@@ -62,8 +63,7 @@ export async function onRequestGet(context) {
   const notModified = notModifiedResponse(request, etag);
   if (notModified) return notModified;
   const aliasMap = await loadHorseAliasMapCached(env.DB);
-  let entries = [];
-  try { entries = JSON.parse(race.entries || "[]"); } catch {}
+  const entries = parseJsonSafe(race.entries, []);
 
   // 出走各馬を「馬名エイリアス正規化 → 突き合わせキー(horseAliasKeyOf)」に変換する。
   // レスポンスのキーはクライアント(prediction.js の normalizeHorseName)が引ける形。

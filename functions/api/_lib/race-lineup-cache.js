@@ -36,6 +36,7 @@
 // 2026-10-08: 以前はレースや結果を1件変えると丸ごと作り直しており(1回で race_results 約5万行を読む)、
 // 編集・取込の多い日に数十回起きて D1 の1日の読み取り上限の92%に達した。変わった範囲だけ作り直すようにした。
 
+import { parseJsonSafe } from "./http.js";
 import { loadRangeChunks, rangeCondition, rangeIndexOf } from "./range-chunk-cache.js";
 import { memoized } from "./memo-cache.js";
 import { raceClassOf } from "./race-classification.js";
@@ -88,10 +89,7 @@ const RIDDEN_STATUSES = new Set(["finished", "stopped"]);
 const FIELD_SEP = "\u001f"; // group_concat の項目区切り(馬名等に出てこない制御文字)
 const ROW_SEP = "\u001e"; // group_concat の馬ごとの区切り
 
-function parseJson(text, fallback) {
-  if (!text) return fallback;
-  try { return JSON.parse(text); } catch { return fallback; }
-}
+const parseJson = parseJsonSafe; // _lib/http.js(2026-12-23 一本化)
 
 // 勝ち馬(1着・完走)のタイム(秒)。結果が無い・タイムが読めないときは null。全頭そろっていなくてもよい。
 function winnerTimeOf(rr) {

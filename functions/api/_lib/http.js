@@ -80,3 +80,16 @@ export function changedPairs(existing, pairs) {
   const same = (a, b) => (a === null || a === undefined ? b === null || b === undefined : b !== null && b !== undefined && String(a) === String(b));
   return pairs.filter(([col, val]) => !same(existing ? existing[col] : undefined, val));
 }
+
+// JSON を安全に解く(2026-12-23 リファクタリング。以前は parseJsonSafe〈graded-race-search.js〉・parseJson〈race-lineup-cache.js〉・
+// safeJson〈admin/pace-weights〉と、try を直接書いた箇所がいくつもあった)。
+// null・undefined・空文字は fallback、文字列でなければそのまま返す、解けなければ fallback
+export function parseJsonSafe(text, fallback = null) {
+  if (text === null || text === undefined || text === "") return fallback;
+  if (typeof text !== "string") return text;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}

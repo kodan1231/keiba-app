@@ -78,16 +78,8 @@ const noRaceHint = document.getElementById("no-race-hint");
 // (races.track)であり、地方競馬場はDBスキーマ上は元々入力可能だったが、この
 // 並び順定義を追加するまでは特別扱いされていなかった。一覧に無い競馬場名が来た
 // 場合は末尾に五十音順で追加表示する(将来の競馬場追加への保険)。
-const RACE_TRACK_ORDER = [
-  // 中央4場(主要場・東から)
-  "東京", "中山", "京都", "阪神",
-  // 中央ローカル6場(東から)
-  "札幌", "函館", "福島", "新潟", "中京", "小倉",
-  // 南関東4場(東から)
-  "船橋", "大井", "川崎", "浦和",
-  // その他地方10場(東から)
-  "門別", "盛岡", "水沢", "名古屋", "笠松", "金沢", "園田", "姫路", "高知", "佐賀",
-];
+// 並びは utils.js の TRACK_DISPLAY_ORDER(中央4場 → 中央ローカル6場 → 南関東4場 → その他地方。いずれも東から)。2026-12-23 に一本化
+const RACE_TRACK_ORDER = TRACK_DISPLAY_ORDER;
 
 function trackSortIndex(track) {
   const idx = RACE_TRACK_ORDER.indexOf(track);

@@ -221,6 +221,28 @@ const TRACK_DISPLAY_ORDER = [
   "船橋", "大井", "川崎", "浦和",
   "門別", "盛岡", "水沢", "名古屋", "笠松", "金沢", "園田", "姫路", "高知", "佐賀",
 ];
+// 百円単位の金額欄(値 = 金額 ÷ 100。後ろに「00円」を固定表示)のキー操作(2026-12-23 リファクタリング。かご・馬券購入画面・おすすめの買い目の予算で共用)。
+// 小数点・指数・符号は打てない。↑↓で1ずつ増減(1未満にしない。空欄なら placeholder の数〈無ければ emptyBase〉から)し、onStep(新しい値の文字列) を呼ぶ。
+// onEnter を渡せば Enter で呼ぶ
+function setupHundredsInputKeys(input, { onStep, onEnter, emptyBase = 1 } = {}) {
+  if (!input) return;
+  input.addEventListener("keydown", (e) => {
+    if ([".", ",", "e", "E", "+", "-"].includes(e.key)) { e.preventDefault(); return; }
+    if (e.key === "Enter" && onEnter) { e.preventDefault(); onEnter(); return; }
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const cur = input.value.trim() === "" ? Number(input.placeholder) || emptyBase : Number(input.value) || emptyBase;
+    input.value = String(Math.max(1, Math.round(cur) + (e.key === "ArrowUp" ? 1 : -1)));
+    if (onStep) onStep(input.value);
+  });
+}
+
+// 中央10場(先頭10個)と、中央かどうか(2026-12-23 リファクタリング。以前は buy.js・data-search.js・stats.js に同じ一覧があった)。
+// ES モジュール側の一覧は public/race-class.js の JRA_TRACKS(サーバー・race-sim.js が使う)。並びは違うが同じ10場
+const JRA_TRACK_LIST = TRACK_DISPLAY_ORDER.slice(0, 10);
+function isJraTrack(track) {
+  return JRA_TRACK_LIST.includes(String(track || "").trim());
+}
 // 一覧に無い競馬場(帯広等)・競馬場不明は末尾。
 function trackDisplayOrderIndex(track) {
   const i = TRACK_DISPLAY_ORDER.indexOf(track);

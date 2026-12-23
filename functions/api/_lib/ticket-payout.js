@@ -26,7 +26,7 @@
 //     単一レース版を使う)
 // 新しく finish_order / payouts を更新する処理を追加する場合は、必ずここも呼ぶこと。
 
-import { runBatchInChunks } from "./http.js";
+import { runBatchInChunks, parseJsonSafe } from "./http.js";
 
 const ORDERED_BET_TYPES = new Set(["umatan", "sanrentan"]);
 
@@ -135,7 +135,7 @@ export function computeSettledPayout(betType, selections, amount, finishOrder, p
 }
 
 function parseSelections(json) {
-  try { return JSON.parse(json || "[]"); } catch { return []; }
+  return parseJsonSafe(json, []);
 }
 
 // 1レース分の tickets / imported_ticket_items を再計算し、更新用 statement を statements へ push する。

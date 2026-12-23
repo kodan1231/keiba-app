@@ -8,6 +8,7 @@
 // どちらも POST /api/cron/data-audit で app_settings の1行(key: data_audit)に部分ごとに保存する(races / tickets)。
 // 1行の大きさ: 一覧は点検ごとに新しい開催から最大 AUDIT_LIST_MAX 件だけ持つ(レースが増えても上限で止まる)
 
+import { readSetting, writeSetting } from "./app-settings.js";
 import { JRA_TRACKS } from "./guest.js";
 
 export const DATA_AUDIT_KEY = "data_audit";
@@ -220,9 +221,7 @@ export function computeTicketAudit(tickets, raceRows) {
 export const AUDIT_PROGRESS_KEY = "data_audit_progress";
 
 export async function loadAuditProgress(db) {
-  const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(AUDIT_PROGRESS_KEY).first();
-  if (!row?.value) return null;
-  try { return JSON.parse(row.value); } catch { return null; }
+  return readSetting(db, AUDIT_PROGRESS_KEY);
 }
 
 // p: 夜間の計算から来た途中経過(検証済み)。終わったとき(finished)は所要時間を last_ms に残す(次の回の残り時間の見積もり用)。
@@ -238,17 +237,11 @@ export async function saveAuditProgress(db, p) {
     if (Number.isFinite(ms)) by[scope] = ms;
   }
   const next = { ...p, scope, updated_at: now, ...(p.finished ? { finished_at: now } : {}), last_ms_by: by, last_ms: by[scope] ?? null };
-  await db.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(AUDIT_PROGRESS_KEY, JSON.stringify(next), now).run();
-  return { updated_at: now };
+  return writeSetting(db, AUDIT_PROGRESS_KEY, next, now);
 }
 
 export async function loadDataAudit(db) {
-  const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(DATA_AUDIT_KEY).first();
-  if (!row?.value) return null;
-  try { return JSON.parse(row.value); } catch { return null; }
+  return readSetting(db, DATA_AUDIT_KEY);
 }
 
 // part: "races" | "tickets"。保存済みの行に部分を重ねて保存する(夜間の別々の段から来るため)
@@ -256,9 +249,6 @@ export async function saveDataAuditPart(db, part, data) {
   const cur = (await loadDataAudit(db)) || { v: DATA_AUDIT_VERSION };
   const now = new Date().toISOString();
   const next = { ...cur, v: DATA_AUDIT_VERSION, [part]: { ...data, computed_at: now } };
-  await db.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(DATA_AUDIT_KEY, JSON.stringify(next), now).run();
+  await writeSetting(db, DATA_AUDIT_KEY, next, now);
   return { computed_at: now };
 }

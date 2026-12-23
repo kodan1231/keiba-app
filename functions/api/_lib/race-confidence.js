@@ -6,6 +6,7 @@
 // POST /api/cron/pick-stats で app_settings の1行(key = race_confidence)に保存する。目印の計算(_lib/race-signals.js)がそれを読む。
 // 手元の写し(2026-11-30)で、2025年までで作った式を2026年に当てると、◎の複勝率は 中央 低 35.5%/高 63.1%(平均 51.1%)、
 // 地方 低 46.7%/高 68.0%(平均 58.0%)。式の出す%は実際より低めに出たため、画面には式の値ではなく「同じ組の実際の的中率」を出す。
+import { readSetting, saveComputedSetting } from "./app-settings.js";
 import { memoized } from "./memo-cache.js";
 
 export const RACE_CONFIDENCE_KEY = "race_confidence";
@@ -123,19 +124,10 @@ export function raceConfidenceOf(model, input) {
 }
 
 export async function saveRaceConfidence(db, model) {
-  const now = new Date().toISOString();
-  await db.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).bind(RACE_CONFIDENCE_KEY, JSON.stringify({ computed_at: now, ...model }), now).run();
-  return { computed_at: now };
+  return saveComputedSetting(db, RACE_CONFIDENCE_KEY, model);
 }
 
 // 読み取り(主キーで1行。同じ実行環境で2分使い回す)。無ければ null
 export async function loadRaceConfidence(db) {
-  return memoized(RACE_CONFIDENCE_KEY, async () => {
-    const row = await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(RACE_CONFIDENCE_KEY).first();
-    if (!row) return null;
-    try { return JSON.parse(row.value); } catch { return null; }
-  });
+  return memoized(RACE_CONFIDENCE_KEY, () => readSetting(db, RACE_CONFIDENCE_KEY));
 }

@@ -99,16 +99,11 @@
   // 確定(change)するとかごを描き直すので、描き直した後に同じ欄へカーソルを戻す(続けて押せるように)
   let refocusSelector = null;
   function blockNonDigitKeys(input) {
-    input.addEventListener("keydown", (e) => {
-      if ([".", ",", "e", "E", "+", "-"].includes(e.key)) e.preventDefault();
-      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-      e.preventDefault();
-      const cur = input.value.trim() === "" ? Number(input.placeholder) || 1 : Number(input.value) || 1;
-      input.value = String(Math.max(1, Math.round(cur) + (e.key === "ArrowUp" ? 1 : -1)));
+    setupHundredsInputKeys(input, { onStep: () => {
       const ci = input.dataset.ci != null ? `[data-ci="${window.CSS.escape(input.dataset.ci)}"]` : "";
       refocusSelector = `.${input.classList[0]}[data-key="${window.CSS.escape(input.dataset.key || "")}"]${ci}`;
       input.dispatchEvent(new Event("change"));
-    });
+    } });
   }
 
   // ---------- 公開関数: かごへの追加(購入モーダル側から呼ばれる) ----------

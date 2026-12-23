@@ -1,3 +1,4 @@
+import { parseJsonSafe } from "../../_lib/http.js";
 import {
   parsePositiveIntId,
   jsonError,
@@ -129,8 +130,7 @@ export async function onRequestGet(context) {
 // 出走各馬の直近5走を引いて、画面に返す形(out)にする。?debug=1 の切り分け用に途中の値も返す
 // sameTrack: 競馬場名(?track=1 のとき)。指定するとその競馬場の走だけで直近5走
 async function buildHistory(env, raceId, race, sameTrack = null) {
-  let entries = [];
-  try { entries = JSON.parse(race.entries || "[]"); } catch {}
+  const entries = parseJsonSafe(race.entries, []);
 
   const aliasMap = await loadHorseAliasMapCached(env.DB);
 

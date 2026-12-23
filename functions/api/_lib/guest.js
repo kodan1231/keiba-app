@@ -22,7 +22,9 @@ const GUEST_SETTINGS_KEY = "guest";
 const MEMO_GUEST_SETTINGS = "guest_settings";
 const MEMO_GUEST_BLOCKS = "guest_blocks";
 const RECORD_INTERVAL_MS = 10 * 60 * 1000;
-export const JRA_TRACKS = ["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"];
+// 中央10場は public/race-class.js の一覧(2026-12-23 に一本化。race-factors.js 等はここから import している)
+import { JRA_TRACKS } from "../../../public/race-class.js";
+export { JRA_TRACKS };
 
 // ---- 署名(セッションCookieと同じく env.APP_PASSWORD で HMAC-SHA256) ----
 function toB64url(bytes) {

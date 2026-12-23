@@ -1,3 +1,4 @@
+import { parseJsonSafe } from "../../_lib/http.js";
 import {
   parsePositiveIntId,
   jsonError,
@@ -74,8 +75,7 @@ export async function onRequestGet(context) {
 }
 
 async function buildBest(env, race) {
-  let entries = [];
-  try { entries = JSON.parse(race.entries || "[]"); } catch {}
+  const entries = parseJsonSafe(race.entries, []);
 
   const aliasMap = await loadHorseAliasMapCached(env.DB);
   const { canonByKey, searchKeyToKey } = buildHorseSearchKeys(aliasMap, entries.map((e) => e?.horse_name));

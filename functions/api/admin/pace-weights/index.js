@@ -1,3 +1,4 @@
+import { parseJsonSafe } from "../../_lib/http.js";
 import {
   requireAdmin, readJsonBody, jsonError, normalizePaceWeights, allPositiveWeights, DEFAULT_PACE_WEIGHTS, PACE_TYPES, PACE_WEIGHT_COLUMNS,
   parseByPace, parsePartner, getPaceScoreSettings, parseCourseKey, parseAdjust, normalizeAdjust, ADJUST_KEYS, GLOBAL_ADJUST_KEYS,
@@ -54,9 +55,7 @@ export async function onRequestGet(context) {
   });
 }
 
-function safeJson(text) {
-  try { return JSON.parse(text); } catch { return null; }
-}
+const safeJson = (text) => parseJsonSafe(text, null); // _lib/http.js(2026-12-23 一本化)
 
 // pace_type の値を検証する。{ pace } | { error }("" や未指定は共通 = null)
 function paceTypeOf(raw) {
