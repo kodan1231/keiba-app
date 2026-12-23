@@ -226,6 +226,19 @@
       }
       .cart-foot-total { margin-right: auto; font-family: var(--font-mono, monospace); font-size: 15px; }
       .cart-delete-group { color: var(--hanko, #b5231c); }
+      /* スマホ: かごの画面の余白を詰める(2026-12-23 ユーザー要望)。見出し・中身・各グループ・買い目の行・下の段を小さく */
+      @media (max-width: 600px) {
+        .cart-panel-head { padding: 8px 12px; }
+        .cart-panel-head h2 { font-size: 17px; }
+        .cart-panel-body { padding: 8px 10px; }
+        .cart-empty { padding: 24px 12px; }
+        .cart-group { margin-bottom: 6px; }
+        .cart-group-head { padding: 6px 10px 2px; gap: 6px; }
+        .cart-group-sub { padding: 0 10px 6px 30px; gap: 2px 10px; }
+        .cart-group-body { padding: 6px 10px; }
+        .cart-combo-row { padding: 4px 0; gap: 8px; }
+        .cart-panel-foot { padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); gap: 8px; }
+      }
     `;
     document.head.appendChild(style);
   }
