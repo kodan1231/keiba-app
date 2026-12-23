@@ -1,4 +1,4 @@
-import { verifyPassword, createSessionToken, readJsonBody, jsonError } from "../_shared.js";
+import { verifyPassword, createSessionToken, addSavedAccountCookie, readJsonBody, jsonError } from "../_shared.js";
 
 // usersテーブルに登録された個別のユーザー名+パスワードと照合する。
 export async function onRequestPost(context) {
@@ -43,6 +43,12 @@ export async function onRequestPost(context) {
     "Set-Cookie",
     `session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}`
   );
+  // ユーザーの切り替え用に覚える(2026-12-23。失敗してもログインは成功させる)
+  try {
+    headers.append("Set-Cookie", await addSavedAccountCookie(request.headers.get("Cookie"), env.APP_PASSWORD, token));
+  } catch (e) {
+    console.error("saved account cookie failed (ignored)", e);
+  }
 
   return new Response(JSON.stringify({ ok: true, username: user.username }), { headers });
 }

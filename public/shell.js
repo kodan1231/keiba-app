@@ -68,6 +68,7 @@
       <p class="ticket-eyebrow">MEMBERS ONLY</p>
       <h1 class="ticket-title">馬券帳</h1>
       <p class="ticket-sub">ユーザー名とパスワードを入力して入場してください</p>
+      <div id="login-saved" class="login-saved" hidden></div>
       <form id="login-form">
         <input type="text" id="login-username" placeholder="ユーザー名" autocomplete="username" required />
         <input type="password" id="login-password" placeholder="パスワード" autocomplete="current-password" required />
@@ -100,6 +101,7 @@
     </div>
     <div class="masthead-actions">
       <span id="current-username" class="current-username"></span>
+      <span class="user-switch-wrap"><button type="button" id="user-switch-btn" class="ghost-btn" title="この端末で入ったことのあるユーザーに切り替える">切替</button></span>
       <button type="button" id="cart-badge-btn" class="ghost-btn cart-badge-btn">かご<span id="cart-badge-count" class="cart-badge-count" hidden>0</span></button>
       ${PAGE_ACTIONS[currentPage] || ""}
       <button id="logout-btn" class="ghost-btn">退場</button>

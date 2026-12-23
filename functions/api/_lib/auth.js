@@ -152,10 +152,16 @@ export async function createSessionToken(env, { userId, username }) {
 
 export async function verifySessionToken(cookieHeader, secret) {
   if (!cookieHeader) return null;
-  const match = cookieHeader.match(/session=([^;]+)/);
+  // 名前の頭を揃えて読む(別の Cookie の名前の末尾が「session」でも拾わない)
+  const match = cookieHeader.match(/(?:^|;\s*)session=([^;]+)/);
   if (!match) return null;
+  const s = await verifyTokenString(match[1], secret);
+  return s ? { userId: s.userId, username: s.username } : null;
+}
 
-  const [payloadB64, sigB64] = match[1].split(".");
+// 署名付きの文字列(セッションの中身)を確かめる。正しく期限内なら { userId, username, exp }
+async function verifyTokenString(token, secret) {
+  const [payloadB64, sigB64] = String(token || "").split(".");
   if (!payloadB64 || !sigB64) return null;
 
   const enc = new TextEncoder();
@@ -170,8 +176,55 @@ export async function verifySessionToken(cookieHeader, secret) {
     if (!(payload.exp > Date.now())) return null;
     // uid が無い旧形式のセッションは無効として扱う。
     if (!Number.isInteger(payload.uid)) return null;
-    return { userId: payload.uid, username: payload.username || null };
+    return { userId: payload.uid, username: payload.username || null, exp: payload.exp };
   } catch {
     return null;
   }
+}
+
+// ---- ユーザーの切り替え(2026-12-23。docs/design/auth-multiuser.md「ユーザーの切り替え」) ----
+// その端末でログインしたユーザーのログイン情報(セッションと同じ署名付きの文字列)を HttpOnly の Cookie kbacc に
+// 「~」区切りで最大5件持つ。Path=/api/auth なので、ログイン・切り替えの API にだけ送られる。D1 は読まない
+export const SAVED_ACCOUNTS_COOKIE = "kbacc";
+export const MAX_SAVED_ACCOUNTS = 5;
+
+function savedTokensOf(cookieHeader) {
+  const m = String(cookieHeader || "").match(/(?:^|;\s*)kbacc=([^;]+)/);
+  if (!m) return [];
+  return m[1].split("~").filter(Boolean).slice(0, 20); // 20: 壊れた値でも確かめる数を抑える
+}
+
+// 覚えているユーザー(期限内で署名が正しいものだけ。同じユーザーは新しい方)。[{ userId, username, exp, token }]
+export async function readSavedAccounts(cookieHeader, secret) {
+  const out = [];
+  const seen = new Set();
+  for (const token of savedTokensOf(cookieHeader)) {
+    const s = await verifyTokenString(token, secret);
+    if (!s || seen.has(s.userId)) continue;
+    seen.add(s.userId);
+    out.push({ ...s, token });
+  }
+  return out;
+}
+
+// 覚えているユーザーの Cookie(Set-Cookie の値)。list は新しい順。空なら消す
+export function savedAccountsCookie(list) {
+  const items = list.slice(0, MAX_SAVED_ACCOUNTS);
+  if (!items.length) return `${SAVED_ACCOUNTS_COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=0`;
+  const maxAge = Math.max(60, Math.floor((Math.max(...items.map((a) => a.exp)) - Date.now()) / 1000));
+  return `${SAVED_ACCOUNTS_COOKIE}=${items.map((a) => a.token).join("~")}; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=${maxAge}`;
+}
+
+// ログイン・新規登録の直後に、そのユーザーを一覧の先頭に足した Cookie(Set-Cookie の値)
+export async function addSavedAccountCookie(cookieHeader, secret, token) {
+  const s = await verifyTokenString(token, secret);
+  const list = await readSavedAccounts(cookieHeader, secret);
+  const rest = s ? list.filter((a) => a.userId !== s.userId) : list;
+  return savedAccountsCookie(s ? [{ ...s, token }, ...rest] : rest);
+}
+
+// セッションの Cookie(Set-Cookie の値)。期限は exp(ミリ秒)まで
+export function sessionCookieOf(token, exp) {
+  const maxAge = Math.max(60, Math.floor((exp - Date.now()) / 1000));
+  return `session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
 }

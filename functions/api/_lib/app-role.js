@@ -73,9 +73,9 @@ export function blockedOnMain(request, url) {
   return false;
 }
 
-// admin でログインなしに使える API(ログイン・ログアウトだけ。新規登録は不可)
+// admin でログインなしに使える API(ログイン・ログアウト・ユーザーの切り替え〈2026-12-23。管理者だけを扱う〉。新規登録は不可)
 export function adminPublicApi(url) {
-  return url.pathname === "/api/auth/login" || url.pathname === "/api/auth/logout";
+  return url.pathname === "/api/auth/login" || url.pathname === "/api/auth/logout" || url.pathname === "/api/auth/accounts";
 }
 
 export const notFoundJson = () =>

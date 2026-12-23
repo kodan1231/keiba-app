@@ -80,6 +80,116 @@ function setupAuth(onReady) {
   function showLogin() {
     loginScreen.hidden = false;
     appScreen.hidden = true;
+    renderSavedLogins();
+  }
+
+  // ---- ユーザーの切り替え(2026-12-23。docs/design/auth-multiuser.md「ユーザーの切り替え」) ----
+  // その端末で入ったことのあるユーザー(サーバーが HttpOnly の Cookie で覚えている)の一覧。失敗したら空
+  async function loadSavedAccounts() {
+    try {
+      const res = await fetch("/api/auth/accounts");
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => ({}));
+      return Array.isArray(data.accounts) ? data.accounts : [];
+    } catch {
+      return [];
+    }
+  }
+  async function switchUser(username) {
+    const res = await fetch("/api/auth/accounts", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "switch", username }),
+    });
+    if (res.ok) { location.reload(); return; }
+    const data = await res.json().catch(() => ({}));
+    alert(data.error || "切り替えられませんでした");
+  }
+  async function forgetUser(username) {
+    if (!confirm(`「${username}」をこの端末の一覧から外しますか?(次はパスワードで入ります)`)) return false;
+    await fetch("/api/auth/accounts", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "forget", username }),
+    }).catch(() => {});
+    return true;
+  }
+  // 名前のボタンと × の1行
+  function savedAccountRow(a, { onSwitch, onForget }) {
+    const row = document.createElement("div");
+    row.className = "saved-account-row";
+    const nameBtn = document.createElement("button");
+    nameBtn.type = "button";
+    nameBtn.className = "saved-account-name" + (a.current ? " is-current" : "");
+    nameBtn.textContent = a.current ? `${a.username}(今)` : a.username;
+    nameBtn.disabled = Boolean(a.current);
+    nameBtn.addEventListener("click", () => onSwitch(a.username));
+    const x = document.createElement("button");
+    x.type = "button";
+    x.className = "saved-account-forget";
+    x.textContent = "×";
+    x.title = "この端末の一覧から外す";
+    x.addEventListener("click", () => onForget(a.username));
+    row.append(nameBtn, x);
+    return row;
+  }
+  // ログイン画面: 入ったことのあるユーザーのボタン(押すとパスワードなしで入る)
+  async function renderSavedLogins() {
+    const box = document.getElementById("login-saved");
+    if (!box) return;
+    const list = await loadSavedAccounts();
+    box.replaceChildren();
+    box.hidden = list.length === 0;
+    if (!list.length) return;
+    const title = document.createElement("p");
+    title.className = "login-saved-title";
+    title.textContent = "前に入ったユーザー(押すとそのまま入場)";
+    box.append(title);
+    for (const a of list) {
+      box.append(savedAccountRow({ ...a, current: false }, {
+        onSwitch: switchUser,
+        onForget: async (name) => { if (await forgetUser(name)) renderSavedLogins(); },
+      }));
+    }
+  }
+  // ヘッダーの「切替」: 一覧を開く
+  const switchBtn = document.getElementById("user-switch-btn");
+  let switchMenu = null;
+  function closeSwitchMenu() {
+    if (switchMenu) { switchMenu.remove(); switchMenu = null; }
+  }
+  async function openSwitchMenu() {
+    if (switchMenu) { closeSwitchMenu(); return; }
+    const menu = document.createElement("div");
+    menu.className = "user-switch-menu";
+    switchMenu = menu;
+    switchBtn.parentElement.append(menu);
+    const fill = async () => {
+      const list = await loadSavedAccounts();
+      if (switchMenu !== menu) return;
+      menu.replaceChildren();
+      if (!list.length) {
+        const p = document.createElement("p");
+        p.className = "user-switch-empty";
+        p.textContent = "覚えているユーザーはいません";
+        menu.append(p);
+      }
+      for (const a of list) {
+        menu.append(savedAccountRow(a, {
+          onSwitch: switchUser,
+          onForget: async (name) => { if (await forgetUser(name)) fill(); },
+        }));
+      }
+      const other = document.createElement("button");
+      other.type = "button";
+      other.className = "ghost-btn user-switch-other";
+      other.textContent = "別のユーザーでログイン";
+      other.addEventListener("click", () => { closeSwitchMenu(); if (logoutBtn) logoutBtn.click(); });
+      menu.append(other);
+    };
+    await fill();
+  }
+  if (switchBtn) {
+    switchBtn.addEventListener("click", (e) => { e.stopPropagation(); openSwitchMenu(); });
+    document.addEventListener("click", (e) => {
+      if (switchMenu && !switchMenu.contains(e.target)) closeSwitchMenu();
+    });
   }
 
   if (loginForm) {

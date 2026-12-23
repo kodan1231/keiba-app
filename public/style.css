@@ -223,6 +223,27 @@ button[disabled] {
   color: var(--ink);
 }
 
+/* ユーザーの切り替え(2026-12-23。public/auth.js) */
+.user-switch-wrap { position: relative; }
+.user-switch-menu {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 50; min-width: 200px;
+  background: var(--paper-raised, #fff); border: 1px solid var(--rule-strong); box-shadow: 0 4px 12px rgba(0,0,0,.15);
+  padding: 6px; display: flex; flex-direction: column; gap: 4px;
+}
+.saved-account-row { display: flex; gap: 4px; align-items: stretch; }
+.saved-account-name {
+  flex: 1; text-align: left; padding: 6px 8px; border: 1px solid var(--rule); background: transparent; cursor: pointer; font: inherit;
+}
+.saved-account-name:hover:not(:disabled) { background: rgba(0,0,0,.05); }
+.saved-account-name.is-current { font-weight: 700; cursor: default; }
+.saved-account-forget { padding: 0 8px; border: 1px solid var(--rule); background: transparent; cursor: pointer; color: var(--ink-soft, #55524a); }
+.saved-account-forget:hover { color: #b03028; }
+.user-switch-empty { margin: 4px; font-size: .85em; color: var(--ink-soft, #55524a); }
+.user-switch-other { margin-top: 4px; }
+.login-saved { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 12px; }
+.login-saved[hidden] { display: none; }
+.login-saved-title { margin: 0; font-size: .8em; color: var(--ink-soft, #55524a); }
+
 /* ---------- サマリーバー ---------- */
 .summary-bar {
   max-width: 960px;
@@ -3654,6 +3675,7 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 body.guest-mode .masthead-nav .nav-link:not([data-guest-ok]) { display: none; }
 body.guest-mode #cart-badge-btn,
 body.guest-mode #logout-btn,
+body.guest-mode .user-switch-wrap,
 body.guest-mode #current-username,
 body.guest-mode .gr-notes-heading,
 body.guest-mode #gr-notes { display: none; }

@@ -178,7 +178,8 @@ async function handle(context) {
   const isPublicAuthRoute =
     url.pathname === "/api/auth/login" ||
     url.pathname === "/api/auth/register" ||
-    url.pathname === "/api/auth/logout";
+    url.pathname === "/api/auth/logout" ||
+    url.pathname === "/api/auth/accounts"; // ユーザーの切り替え(2026-12-23。ログイン画面からも使う)
 
   // 夜間の計算(2026-10-18〜 GitHub Actions。以前は Cloudflare の定時起動 workers/pace-cron〈削除済み〉)からの呼び出し(2026-10-14):
   // ログインの代わりに秘密情報 PACE_CRON_SECRET で確かめる。

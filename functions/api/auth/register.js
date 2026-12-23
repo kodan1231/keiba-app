@@ -1,4 +1,4 @@
-import { hashPassword, createSessionToken, readJsonBody, jsonError } from "../_shared.js";
+import { hashPassword, createSessionToken, addSavedAccountCookie, readJsonBody, jsonError } from "../_shared.js";
 
 // ログイン画面から誰でも自己登録できる新規ユーザー登録API。
 // 招待コード等の制限は設けない(アプリのURLを知っている前提でオープンに登録可能)。
@@ -48,6 +48,12 @@ export async function onRequestPost(context) {
     "Set-Cookie",
     `session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}`
   );
+  // ユーザーの切り替え用に覚える(2026-12-23。失敗してもログインは成功させる)
+  try {
+    headers.append("Set-Cookie", await addSavedAccountCookie(request.headers.get("Cookie"), env.APP_PASSWORD, token));
+  } catch (e) {
+    console.error("saved account cookie failed (ignored)", e);
+  }
 
   return new Response(JSON.stringify({ ok: true, username }), { headers });
 }
