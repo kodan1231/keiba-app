@@ -95,9 +95,19 @@
     return input.value.trim() !== "" && Number.isInteger(n) && n >= 1 ? n * 100 : null;
   }
   // 小数点・指数・符号は打てないようにする(貼り付け等はchange時の検証で弾く)。
+  // 2026-12-23〜 キーボードの上下(↑↓)で百の位を1ずつ増減する(1未満にはしない。空欄なら表示中の目安〈placeholder〉から)。
+  // 確定(change)するとかごを描き直すので、描き直した後に同じ欄へカーソルを戻す(続けて押せるように)
+  let refocusSelector = null;
   function blockNonDigitKeys(input) {
     input.addEventListener("keydown", (e) => {
       if ([".", ",", "e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      const cur = input.value.trim() === "" ? Number(input.placeholder) || 1 : Number(input.value) || 1;
+      input.value = String(Math.max(1, Math.round(cur) + (e.key === "ArrowUp" ? 1 : -1)));
+      const ci = input.dataset.ci != null ? `[data-ci="${window.CSS.escape(input.dataset.ci)}"]` : "";
+      refocusSelector = `.${input.classList[0]}[data-key="${window.CSS.escape(input.dataset.key || "")}"]${ci}`;
+      input.dispatchEvent(new Event("change"));
     });
   }
 
@@ -318,6 +328,11 @@
     footTotal.textContent = `${checkedCount(cart)}点 ／ 合計${formatYen(checkedAmount(cart))}`;
 
     bindPanelEvents();
+    if (refocusSelector) {
+      const el = body.querySelector(refocusSelector);
+      refocusSelector = null;
+      if (el) el.focus();
+    }
   }
 
   function renderGroupHtml(g) {

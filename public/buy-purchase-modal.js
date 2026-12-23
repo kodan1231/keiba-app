@@ -912,6 +912,12 @@ function renderPreview() {
   const unitInput = document.getElementById("preview-unit-input");
   unitInput.addEventListener("keydown", (e) => {
     if ([".", ",", "e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+    // 2026-12-23〜 キーボードの上下(↑↓)で百の位を1ずつ増減する(1未満にはしない。空欄なら目安〈placeholder〉から)
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const cur = unitInput.value.trim() === "" ? Number(unitInput.placeholder) || 1 : Number(unitInput.value) || 1;
+    unitInput.value = String(Math.max(1, Math.round(cur) + (e.key === "ArrowUp" ? 1 : -1)));
+    unitInput.dispatchEvent(new Event("input"));
   });
   unitInput.oninput = () => {
     previewUnitHundreds = unitInput.value;
