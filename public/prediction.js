@@ -1237,7 +1237,7 @@ function paceAdviceHtml(a) {
   const bets = a.bets.map((b) => { const plan = adviceBetPlanText(b.kind); return `<li><b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span></li>`; }).join("");
   const canBuy = !GUEST_VIEW && typeof window.addToCart === "function" && adviceBuyItems(a).length > 0;
   return `<div class="pace-advice">
-      <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(paceAdviceBudget)}"><span class="cart-yen-suffix">00円</span></span><button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
+      <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(loadAdviceBudget())}"><span class="cart-yen-suffix">00円</span></span><button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
       ${a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
       ${bets ? `<ul class="pace-advice-bets">${bets}</ul>` : ""}
     </div>`;
@@ -1251,8 +1251,22 @@ function adviceBuyItems(a) {
   return a.bets.map((b) => (b.kind ? betAdviceModule.adviceBetCombos(b.kind, paceAdviceBuy) : null)).filter(Boolean);
 }
 let paceAdviceShown = null; // 最後に描いたおすすめの買い目
-// 予算(百の位以上。2026-12-23)。空なら1点100円。描き直しても残す(このページを開いている間)
+// 予算(百の位以上。2026-12-23)。空なら1点100円。
+// 2026-12-23〜 ブラウザ(localStorage)にユーザーごとに覚え、別のレース・次に開いたときも同じ値を出す(ユーザー要望)
+const adviceBudgetKey = () => `kb_advice_budget:${(window.currentUser && window.currentUser.username) || "anon"}`;
 let paceAdviceBudget = "";
+let paceAdviceBudgetLoaded = false;
+function loadAdviceBudget() {
+  if (paceAdviceBudgetLoaded && window.currentUser) return paceAdviceBudget;
+  try { paceAdviceBudget = localStorage.getItem(adviceBudgetKey()) || ""; } catch { paceAdviceBudget = ""; }
+  paceAdviceBudgetLoaded = Boolean(window.currentUser);
+  return paceAdviceBudget;
+}
+function saveAdviceBudget(v) {
+  paceAdviceBudget = String(v ?? "").trim();
+  paceAdviceBudgetLoaded = true;
+  try { if (paceAdviceBudget) localStorage.setItem(adviceBudgetKey(), paceAdviceBudget); else localStorage.removeItem(adviceBudgetKey()); } catch { /* 保存できなくても使える */ }
+}
 // 取消を除いた、このレースで買える組(「買い目を登録」と画面の表示で共用)
 function adviceUsableCombos(it) {
   const byNum = new Map((selectedRace?.entries || []).filter((e) => e && !e.scratched && e.horse_number).map((e) => [Number(e.horse_number), e]));
@@ -1276,7 +1290,7 @@ function registerAdviceBets(btn) {
   // 予算があれば bet-advice.js の allocateAdviceBudget で1点あたりの金額を決める(上6割・下4割、残りは単勝・複勝へ。予算を超えない)
   const budgetIn = btn.parentElement?.querySelector(".pace-advice-budget-input");
   const budgetText = String(budgetIn?.value ?? "").trim();
-  paceAdviceBudget = budgetText;
+  saveAdviceBudget(budgetText);
   const budget = budgetText === "" ? 0 : Number(budgetText) * 100;
   if (budgetText !== "" && !(Number.isInteger(Number(budgetText)) && budget >= 100)) { if (msg) msg.textContent = "予算は100円単位で入れてください"; return; }
   const plans = items.map((it) => ({ it, ...adviceUsableCombos(it) }));
@@ -1943,9 +1957,9 @@ function renderPace() {
     e.preventDefault();
     const cur = Number(budgetEl.value) || 0;
     budgetEl.value = String(Math.max(1, Math.round(cur) + (e.key === "ArrowUp" ? 1 : -1)));
-    paceAdviceBudget = budgetEl.value;
+    saveAdviceBudget(budgetEl.value);
   });
-  budgetEl?.addEventListener("input", () => { paceAdviceBudget = budgetEl.value; });
+  budgetEl?.addEventListener("input", () => saveAdviceBudget(budgetEl.value));
   setupRaceSim();
   // 展開・時計タブを表示中なら騎手成績・比率を取得する(取得済み・別タブ表示中なら何もしない)。
   ensureJockeyCourse();
