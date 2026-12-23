@@ -123,3 +123,18 @@ test("adviceBetCombos: 9種類すべてが買い目の文どおりの軸・相�
   // 推奨馬が仮想2〜4位と重ならなければ「と◎〇△」は相手が増える
   assert.equal(adviceBetCombos("st3", { axis: 3, finish24: [1, 7, 4], picks: [9, 10, 11, 12] }).combos.length, 6 * 5);
 });
+
+test("allocateAdviceBudget: 上6割・下4割、買い目の中は同じ額、残りは単勝・複勝へ、予算を超えない(2026-12-23)", async () => {
+  const { allocateAdviceBudget: a } = await import("../public/bet-advice.js");
+  const sum = (b, u) => b.reduce((s, x, i) => s + x.points * u[i], 0);
+  const st6fuku = [{ points: 6 }, { points: 1, single: true }];
+  assert.deepEqual(a(1000, st6fuku), [100, 400]); // 3連単 600円(6点×100)・複勝は残りも入れて400円
+  assert.deepEqual(a(3000, [{ points: 6 }, { points: 3 }]), [300, 400]); // 1800+1200 = 3000
+  assert.deepEqual(a(1000, [{ points: 1, single: true }, { points: 1, single: true }]), [600, 400]);
+  assert.deepEqual(a(2000, [{ points: 3 }]), [600]); // 1つだけなら全部(1800円。100円単位で同じ額)
+  assert.deepEqual(a(500, st6fuku), [0, 500]); // 3連単6点は買えない
+  for (const [b, bets] of [[1000, [{ points: 12 }, { points: 4 }]], [700, st6fuku], [10000, [{ points: 10 }, { points: 3 }]]]) {
+    assert.ok(sum(bets, a(b, bets)) <= b);
+  }
+  assert.deepEqual(a(0, st6fuku), [0, 0]);
+});

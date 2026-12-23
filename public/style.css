@@ -4135,3 +4135,6 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
   body[data-page="guest"] .horse-note-card .horse-note-toggle { padding: 4px 8px; }
 }
 .pace-advice-plan { font-weight: 700; color: var(--accent, #b22); margin-left: 2px; }
+/* おすすめの買い目の予算の欄(2026-12-23) */
+.pace-advice-head .pace-advice-budget { margin-left: 6px; vertical-align: middle; font-weight: 400; }
+.pace-advice-head .pace-advice-budget input { width: 4.5em; height: 28px; text-align: right; }

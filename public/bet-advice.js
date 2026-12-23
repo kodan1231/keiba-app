@@ -186,6 +186,34 @@ export function adviceTableForClient(t) {
 
 export const ADVICE_BET_TEXT = B;
 
+// 「買い目を登録」の予算(2026-12-23 ユーザー要望・仕様確認済み): 予算(円)を並んでいる買い目へ割り振り、各買い目の1点あたりの金額(円)を返す。
+// - 上の買い目に6割、下の買い目に4割(1つだけなら全部)。同じ買い目の中は全部同じ金額(100円単位)で、割り当ての中に収まる一番大きい額。
+// - 割り当てで1点100円も買えない買い目は、ほかの買い目の残りで買えれば100円にする。
+// - 残り: 単勝・複勝(1点の買い目。single)があればそこへ全部入れる。無ければ上の買い目から順に、1点100円ずつ上げられるだけ上げる。
+// - 合計は予算を超えない。bets: [{ points, single }] → [1点あたりの円(0 = 買えない)]
+export const BUDGET_SHARES = [0.6, 0.4];
+export function allocateAdviceBudget(budget, bets) {
+  const total = Math.floor(Number(budget) / 100) * 100;
+  const list = (bets || []).map((b) => ({ points: Math.max(0, Math.floor(Number(b?.points) || 0)), single: Boolean(b?.single) }));
+  const units = list.map(() => 0);
+  if (!(total > 0) || !list.length) return units;
+  const shares = list.length === 1 ? [1] : list.map((_, i) => BUDGET_SHARES[i] ?? 0);
+  list.forEach((b, i) => { if (b.points) units[i] = Math.floor((total * shares[i]) / (b.points * 100)) * 100; });
+  const used = () => list.reduce((s, b, i) => s + b.points * units[i], 0);
+  list.forEach((b, i) => { if (b.points && !units[i] && total - used() >= b.points * 100) units[i] = 100; });
+  let left = total - used();
+  const single = list.findIndex((b, i) => b.single && b.points === 1 && units[i] > 0);
+  const singleAny = single >= 0 ? single : list.findIndex((b) => b.single && b.points === 1);
+  if (singleAny >= 0 && left >= 100) { units[singleAny] += Math.floor(left / 100) * 100; left = total - used(); }
+  for (let moved = true; moved && left >= 100; ) {
+    moved = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].points && units[i] && left >= list[i].points * 100) { units[i] += 100; left -= list[i].points * 100; moved = true; break; }
+    }
+  }
+  return units;
+}
+
 // 「買い目を登録」(2026-12-23 ユーザー要望): おすすめの買い目の種類(betAdviceOf の bets[].kind)から、かごに入れる組み合わせを作る。
 // axis: 仮想1位の馬番、finish24: 仮想2〜4位の馬番、picks: 推奨馬の4頭(◎〇△★の順)の馬番。取消の馬は渡す前に除くこと。
 // 相手: 仮想2〜4位(と、種類によって推奨馬4頭・◎〇△)から軸を除いた馬。
