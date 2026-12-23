@@ -4036,3 +4036,24 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
   body[data-page="prediction"] .prediction-tickets { padding: 8px 10px; gap: 6px; }
   body[data-page="prediction"] .stats-table th, body[data-page="prediction"] .stats-table td { padding: 5px 6px; }
 }
+
+/* スマホ: 馬券購入画面と購入の窓の余白を詰める(2026-12-23 ユーザー要望)。ファイル末尾に置いて後勝ちにする。
+   画面の外側・レース一覧の行・購入の窓の見出し・券種のボタン・馬の行・買い目・下の段を小さく */
+@media (max-width: 600px) {
+  body[data-page="buy"] .buy-main { padding: 8px 12px 100px; gap: 10px; }
+  body[data-page="buy"] .race-column-row { min-height: 44px; padding: 6px 12px; }
+  body[data-page="buy"] .purchase-dialog-head { padding: 8px 12px 6px; gap: 10px; }
+  body[data-page="buy"] .purchase-dialog-head h2 { font-size: 16px; }
+  body[data-page="buy"] .purchase-kicker { margin-bottom: 2px; }
+  body[data-page="buy"] .purchase-dialog-body { padding: 10px 12px 20px; }
+  body[data-page="buy"] .purchase-dialog-modern .purchase-dialog-body { gap: 8px; }
+  body[data-page="buy"] .purchase-panel h3 { font-size: 16px; margin-bottom: 6px; }
+  body[data-page="buy"] .choice-grid { gap: 6px; }
+  body[data-page="buy"] .choice-button { min-height: 40px; padding: 6px 10px; }
+  body[data-page="buy"] .method-help { margin-top: 8px; }
+  body[data-page="buy"] .bet-horse-row { padding: 6px 8px; min-height: 36px; }
+  body[data-page="buy"] .preview-area { margin-bottom: 8px; }
+  body[data-page="buy"] .amount-toolbar { padding: 8px; margin-bottom: 8px; }
+  body[data-page="buy"] .purchase-submit { margin-top: 8px; }
+  body[data-page="buy"] .purchase-dialog-foot { padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); }
+}
