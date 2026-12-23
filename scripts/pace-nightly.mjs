@@ -354,7 +354,8 @@ let pickStatsFailed = null;
 let auditFailed = null;
 // FORCE_AUDIT=1 は 2026-12-16〜 上の「点検だけの回」で終わる(12/14〜12/16 はここで 2a の読み取りをして点検と一緒に他も数え直していた)
 // 読む行の見込み: 写しが使えれば変わったレースの分だけ(多くて数万行)、無ければ全件(約30万行)
-if (d1 && SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && (await withinBudget("換算の比と偏り(2a)", snapshotUsable() ? 50000 : 400000))) {
+// 2026-12-23〜 「今すぐ計算」(SKIP_DISTANCE=true)でも FORCE_PICK_STATS=1 なら入る(推奨馬比較とおすすめの買い目だけ作り直す。換算の比は doConversion で飛ばす)
+if (d1 && SECRET && !DRY_RUN && (process.env.SKIP_DISTANCE !== "true" || process.env.FORCE_PICK_STATS === "1") && (await withinBudget("換算の比と偏り(2a)", snapshotUsable() ? 50000 : 400000))) {
   try {
     const { distanceRatiosState, computeConversionTables } = await import("../functions/api/_lib/distance-ratios.js");
     const { computeHorseRanking, loadHorseRanking } = await import("../functions/api/_lib/horse-ranking.js");
