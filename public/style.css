@@ -254,6 +254,44 @@ button[disabled] {
 .login-saved[hidden] { display: none; }
 .login-saved-title { margin: 0; font-size: .8em; color: var(--ink-soft, #55524a); }
 
+/* スマホの下のアイコン・履歴｜集計の切り替え・右下のかご(2026-12-23。public/shell.js)。パソコンの幅では出さない */
+.bottom-nav, .mobile-subtabs, .cart-fab { display: none; }
+@media (max-width: 600px) {
+  body.has-bottom-nav .masthead { display: none; }
+  body.has-bottom-nav #app-screen { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .bottom-nav {
+    /* z-index は低めに(各画面のダイアログ .modal-overlay が 10。ダイアログの下に隠れるように) */
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    background: var(--paper-raised, #fff); border-top: 1px solid var(--rule-strong);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .bottom-nav-item {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    height: 58px; padding: 0; border: 0; background: transparent; color: var(--ink-soft, #55524a);
+    font: inherit; font-size: 11px; text-decoration: none; -webkit-appearance: none; appearance: none;
+  }
+  .bottom-nav-item .btn-icon { width: 24px; height: 24px; flex: none; stroke: currentColor; fill: none; }
+  .bottom-nav-item.active { color: var(--ink); font-weight: 700; }
+  .bottom-nav-item.active .btn-icon { stroke-width: 2.4; }
+  .mobile-subtabs { display: flex; gap: 0; margin: 10px 16px 0; border: 1px solid var(--rule-strong); border-radius: 999px; overflow: hidden; }
+  .mobile-subtab { flex: 1; text-align: center; padding: 8px 0; color: var(--ink); text-decoration: none; font-size: 14px; }
+  .mobile-subtab.active { background: var(--ink); color: #fff; font-weight: 700; }
+  /* cart.js が後から入れる .cart-badge-btn { position: relative } に負けないよう、button を付けて強くする */
+  button.cart-fab.cart-badge-btn {
+    display: flex; align-items: center; justify-content: center; position: fixed; z-index: 6;
+    right: 16px; bottom: calc(74px + env(safe-area-inset-bottom, 0px)); width: 56px; height: 56px; padding: 0;
+    border-radius: 50%; border: 1px solid var(--rule-strong); background: var(--paper-raised, #fff); color: var(--ink);
+    box-shadow: 0 4px 12px rgba(0,0,0,.2); -webkit-appearance: none; appearance: none;
+  }
+  .cart-fab .btn-icon { width: 26px; height: 26px; flex: none; stroke: currentColor; fill: none; }
+  .cart-fab .cart-badge-count { top: -2px; right: -2px; }
+  /* 購入履歴の「選んで操作」の段は下のアイコンの上に出す */
+  body.has-bottom-nav #bulk-action-bar { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+}
+.user-switch-me { margin: 2px 4px 4px; font-size: .85em; font-weight: 700; }
+.user-switch-item { text-align: left; padding: 6px 8px; border: 1px solid var(--rule); background: transparent; cursor: pointer; font: inherit; }
+.user-switch-item:hover { background: rgba(0,0,0,.05); }
+
 /* ---------- サマリーバー ---------- */
 .summary-bar {
   max-width: 960px;

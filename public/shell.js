@@ -65,6 +65,11 @@
 
   // ヘッダーのアイコン(2026-12-23。線の色は文字の色に合わせる)
   const ICON_CART = `<svg class="btn-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20.5 8H6.2"/><circle cx="9.5" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/></svg>`;
+  // スマホの下のアイコン(2026-12-23)
+  const svgIcon = (body) => `<svg class="btn-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  const ICON_TICKET = svgIcon('<path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 5v12" stroke-dasharray="2 2"/>');
+  const ICON_HISTORY = svgIcon('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>');
+  const ICON_SEARCH = svgIcon('<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>');
   const ICON_USER = `<svg class="btn-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>`;
 
   const LOGIN_HTML = `
@@ -119,5 +124,45 @@
   const masthead = document.querySelector("#app-screen .masthead");
   if (masthead && masthead.children.length === 0) {
     masthead.innerHTML = mastheadHtml;
+  }
+
+  // ---- スマホの下のアイコン(2026-12-23。docs/design/screens.md「スマホの下のアイコン」) ----
+  // 馬券帳(予想・擬似購入用)のアプリと手元の all だけ。幅 600px 以下で上のメニューの段を消し、下に4つのアイコンを常に出す(CSS)。
+  // 「ユーザー」は public/auth.js がユーザーの一覧を開く
+  const appScreen = document.getElementById("app-screen");
+  if (appScreen && (appRole === "main" || appRole === "all")) {
+    const BOTTOM_ITEMS = [
+      { pages: ["buy", "prediction"], href: "index.html", label: "予想・購入", icon: ICON_TICKET },
+      { pages: ["history", "stats"], href: "history.html", label: "履歴", icon: ICON_HISTORY },
+      { pages: ["data-search"], href: typeof appUrl === "function" ? appUrl("search", "data-search.html") : "data-search.html", label: "データ検索", icon: ICON_SEARCH },
+    ];
+    const nav = document.createElement("nav");
+    nav.className = "bottom-nav";
+    nav.innerHTML = BOTTOM_ITEMS.map((it) =>
+      `<a href="${it.href}" class="bottom-nav-item${it.pages.includes(currentPage) ? " active" : ""}">${it.icon}<span>${it.label}</span></a>`
+    ).join("") + `<button type="button" id="bottom-user-btn" class="bottom-nav-item">${ICON_USER.replace('width="20" height="20"', 'width="24" height="24"')}<span>ユーザー</span></button>`;
+    appScreen.append(nav);
+    document.body.classList.add("has-bottom-nav");
+
+    // 購入履歴・集計: スマホでは「履歴」のアイコンにまとめ、画面の上に切り替えを出す
+    if ((currentPage === "history" || currentPage === "stats") && masthead) {
+      const tabs = document.createElement("div");
+      tabs.className = "mobile-subtabs";
+      tabs.innerHTML = [["history", "history.html", "購入履歴"], ["stats", "stats.html", "集計"]]
+        .map(([page, href, label]) => `<a href="${href}" class="mobile-subtab${page === currentPage ? " active" : ""}">${label}</a>`).join("");
+      masthead.insertAdjacentElement("afterend", tabs);
+    }
+
+    // 予想登録・馬券購入: 右下に浮かぶかご(件数は cart.js が .cart-badge-count を全部書き換える)
+    if (currentPage === "buy" || currentPage === "prediction") {
+      const fab = document.createElement("button");
+      fab.type = "button";
+      fab.className = "cart-fab cart-badge-btn";
+      fab.title = "馬券かご";
+      fab.setAttribute("aria-label", "馬券かご");
+      fab.innerHTML = `${ICON_CART.replace('width="20" height="20"', 'width="26" height="26"')}<span class="cart-badge-count" hidden>0</span>`;
+      fab.addEventListener("click", () => { if (typeof window.openCart === "function") window.openCart(); });
+      appScreen.append(fab);
+    }
   }
 })();

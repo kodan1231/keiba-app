@@ -148,54 +148,80 @@ function setupAuth(onReady) {
       }));
     }
   }
-  // ヘッダーの「切替」: 一覧を開く
-  const switchBtn = document.getElementById("user-switch-btn");
+  // ユーザーの一覧: ヘッダーの人のアイコン(#user-switch-btn)と、スマホの下のアイコンの「ユーザー」(#bottom-user-btn。2026-12-23)から開く。
+  // 今のユーザー名・覚えたユーザー・パスワード変更・(管理者は)レース管理と管理・退場
+  const switchBtns = ["user-switch-btn", "bottom-user-btn"].map((id) => document.getElementById(id)).filter(Boolean);
   let switchMenu = null;
   function closeSwitchMenu() {
     if (switchMenu) { switchMenu.remove(); switchMenu = null; }
   }
-  async function openSwitchMenu() {
+  function menuButton(label, onClick, cls = "user-switch-item") {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.textContent = label;
+    b.addEventListener("click", () => { closeSwitchMenu(); onClick(); });
+    return b;
+  }
+  async function openSwitchMenu(anchor) {
     if (switchMenu) { closeSwitchMenu(); return; }
     const menu = document.createElement("div");
     menu.className = "user-switch-menu";
     switchMenu = menu;
-    // ヘッダーはスマホで横にスクロールする(overflow-x:auto)ので、中に置くと切れる。body の直下に、ボタンの位置に合わせて固定で置く
+    // ヘッダーはスマホで横にスクロールする(overflow-x:auto)ので、中に置くと切れる。body の直下に、ボタンの位置に合わせて固定で置く。
+    // ボタンが画面の下半分(下のアイコン)なら、ボタンの上に開く
     document.body.append(menu);
     const place = () => {
-      const r = switchBtn.getBoundingClientRect();
+      const r = anchor.getBoundingClientRect();
       const w = menu.offsetWidth || 220;
-      menu.style.top = `${Math.round(r.bottom + 4)}px`;
       menu.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)))}px`;
+      if (r.top > window.innerHeight / 2) {
+        menu.style.top = "";
+        menu.style.bottom = `${Math.round(window.innerHeight - r.top + 6)}px`;
+      } else {
+        menu.style.bottom = "";
+        menu.style.top = `${Math.round(r.bottom + 4)}px`;
+      }
     };
     place();
     const fill = async () => {
       const list = await loadSavedAccounts();
       if (switchMenu !== menu) return;
       menu.replaceChildren();
-      if (!list.length) {
-        const p = document.createElement("p");
-        p.className = "user-switch-empty";
-        p.textContent = "覚えているユーザーはいません";
-        menu.append(p);
+      const me = document.createElement("p");
+      me.className = "user-switch-me";
+      me.textContent = window.currentUser.username ? `${window.currentUser.username} で入場中` : "";
+      menu.append(me);
+      const others = list.filter((a) => !a.current);
+      if (others.length) {
+        const t = document.createElement("p");
+        t.className = "user-switch-empty";
+        t.textContent = "切り替える";
+        menu.append(t);
       }
-      for (const a of list) {
+      for (const a of others) {
         menu.append(savedAccountRow(a, {
           onSwitch: switchUser,
           onForget: async (name) => { if (await forgetUser(name)) fill(); },
         }));
       }
-      const other = document.createElement("button");
-      other.type = "button";
-      other.className = "ghost-btn user-switch-other";
-      other.textContent = "退場"; // ログイン画面へ(覚えたユーザーのボタンと、別のユーザーで入る欄が出る)
-      other.addEventListener("click", () => { closeSwitchMenu(); if (logoutBtn) logoutBtn.click(); });
-      menu.append(other);
+      menu.append(menuButton("パスワード変更", openPasswordChangeModal));
+      // 管理者: レース管理・管理(管理者用アプリの画面。スマホでは上のメニューを出さないため。管理者用アプリの中では上のメニューにある)
+      const role = typeof currentAppRole === "function" ? currentAppRole() : "all";
+      if (window.currentUser.isAdmin && role !== "admin") {
+        for (const [label, href] of [["レース管理", "races.html"], ["管理", "admin.html"]]) {
+          const url = typeof appUrl === "function" ? appUrl("admin", href) : href;
+          menu.append(menuButton(label, () => { location.href = url; }));
+        }
+      }
+      // ログイン画面へ(覚えたユーザーのボタンと、別のユーザーで入る欄が出る)
+      menu.append(menuButton("退場", () => { if (logoutBtn) logoutBtn.click(); }, "ghost-btn user-switch-other"));
       place();
     };
     await fill();
   }
-  if (switchBtn) {
-    switchBtn.addEventListener("click", (e) => { e.stopPropagation(); openSwitchMenu(); });
+  if (switchBtns.length) {
+    for (const b of switchBtns) b.addEventListener("click", (e) => { e.stopPropagation(); openSwitchMenu(b); });
     document.addEventListener("click", (e) => {
       if (switchMenu && !switchMenu.contains(e.target)) closeSwitchMenu();
     });
