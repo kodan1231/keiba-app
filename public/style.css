@@ -2562,8 +2562,16 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 /* 馬券購入・購入履歴: カレンダーの並びの「中央」「地方」のチェック(2026-10-28。utils.js の setupRegionFilter)。
    並びに収まらない幅では次の段へ折り返す */
 .race-calendar-toolbar:has(.region-filter){flex-wrap:wrap}
-.region-filter{display:inline-flex;gap:10px;margin-left:8px;font-size:13px;white-space:nowrap}
-.region-filter-item{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.region-filter{display:inline-flex;gap:4px;margin-left:4px;font-size:12px;white-space:nowrap}
+/* 2026-12-23〜 チェックボックスの代わりに小さな切替ボタン(選んでいると黒地に白文字)。チェックボックスは見えなくして label ごと押す。
+   スマホでも年月・今日と同じ1列に収めるため */
+.region-filter-item{
+  position:relative;display:inline-flex;align-items:center;cursor:pointer;
+  padding:3px 10px;border:1px solid var(--rule-strong);border-radius:999px;color:var(--ink-soft,#55524a);background:transparent;line-height:1.4;
+}
+.region-filter-item input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.region-filter-item:has(input:checked){background:var(--ink);color:#fff;border-color:var(--ink);font-weight:700}
+.region-filter-item:has(input:focus-visible){outline:2px solid var(--ink);outline-offset:2px}
 /* 集計画面の競馬場別・コース別・騎手別・馬別(2026-10-29)。見出しの下に1段で置く */
 .stats-region-filter{display:flex;margin:0 0 10px}
 /* レース管理画面: 年月ラベルを押すと年・月を選んで移動できる(2026-10-08) */
@@ -3361,12 +3369,14 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
    .race-calendar-toolbar配下のみにスコープしている。 */
 @media (max-width: 700px) {
   .race-calendar-toolbar {
-    gap: 6px;
+    gap: 4px;
   }
   .race-calendar-toolbar .ghost-btn {
     padding: 5px 10px;
     font-size: 12px;
   }
+  /* 年月・今日・中央/地方を1列に収める(2026-12-23) */
+  .race-calendar-toolbar strong { min-width: 0; font-size: 15px; margin: 0 2px; }
 }
 
 /* 管理画面: 登録済み一覧(騎手名エイリアス・馬名エイリアス・重賞)の開閉(2026-10-02)。
