@@ -1934,6 +1934,28 @@ body.history-selection-mode .group-detail-actions {
 .stats-table tr.ranking-me td { background: var(--paper-raised); font-weight: 700; }
 .stats-sub-tabs { margin-top: 6px; }
 .gr-trend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px 22px; }
+/* スマホ: 重賞検索タブの余白を詰める(2026-12-23 ユーザー要望)。案内文の下の大きな余白(28px)をなくし、見出し・カード・一覧の間隔を小さく */
+@media (max-width: 600px) {
+  [data-panel="graded-race"] .horse-index-search-label { max-width: none; gap: 2px; }
+  [data-panel="graded-race"] .horse-index-search-label input { padding: 6px 10px; }
+  .gr-grade-filter { margin: 6px 0 2px; }
+  .gr-list { margin-top: 4px; }
+  .gr-month { margin-bottom: 8px; }
+  .gr-month-label { margin-bottom: 4px; }
+  .gr-cand-wrap { gap: 6px; }
+  .gr-detail-head { gap: 4px 10px; margin-bottom: 4px; }
+  [data-panel="graded-race"] .stats-heading { font-size: 18px; margin: 12px 0 6px; padding-bottom: 4px; }
+  [data-panel="graded-race"] .stats-subheading { font-size: 15px; margin: 8px 0 4px; padding-bottom: 3px; }
+  .gr-detail-head .stats-heading { margin: 0; }
+  [data-panel="graded-race"] .ticket-sub { margin: 0 0 6px; font-size: 12px; }
+  .gr-notes-card, .gr-year-card { padding: 8px 10px; margin-bottom: 8px; }
+  .gr-main-payout { margin-top: 4px; }
+  .gr-year-more, .gr-all-runs-btn { margin-top: 4px; }
+  .gr-sub-heading { margin-top: 10px; }
+  .gr-detail-heading { margin: 10px 0 4px; }
+  .gr-trend-grid { gap: 8px; }
+  .gr-unannounced { padding: 6px 0; font-size: 16px; }
+}
 .gr-trend-grid .stats-subheading { margin-top: 0; }
 
 /* ---------- 管理画面: 馬名エイリアスの登録馬一覧(50音行 + 検索) ---------- */
