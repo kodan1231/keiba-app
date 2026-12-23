@@ -3356,6 +3356,13 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
   #race-grid .race-track-column.tab-active {
     display: block;
   }
+  /* 隙間を詰める(2026-12-23 ユーザー要望): カレンダー→競馬場タブ→レース一覧の間と、一覧の競馬場名の見出しの高さ */
+  .buy-main .race-calendar { margin-bottom: 10px; }
+  .buy-main .graded-day-list { margin-bottom: 8px; }
+  .race-track-tabs { margin-bottom: 6px; }
+  .race-track-tab { padding: 6px 14px; }
+  #race-grid .race-columns { padding-top: 0; }
+  #race-grid .race-track-column h3 { padding: 6px 12px; font-size: .95rem; line-height: 1.3; }
 }
 
 /* ---------- 2026-08-20: カレンダーツールバー(前月・次月・今日ボタン)の

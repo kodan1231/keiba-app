@@ -177,7 +177,11 @@ function openEntriesModal(race, prefill) {
   } else {
     // admin.html の「未登録レース一覧」から遷移してきた場合、日付・競馬場・レース番号を
     // 事前入力しておく(?new_date=&new_track=&new_race_number= のクエリパラメータ経由)。
-    document.getElementById("r-race-date").value = (prefill && prefill.race_date) || new Date().toISOString().slice(0, 10);
+    // 2026-12-23〜 レース管理画面のカレンダーで日を選んでいれば、その日(races.js の selectedRaceDate)。無ければ今日(日本時間)。
+    // 以前の今日は toISOString(UTC)で、朝9時前は前の日になっていた
+    const pickedDate = typeof selectedRaceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(selectedRaceDate) ? selectedRaceDate : null;
+    const todayJst = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    document.getElementById("r-race-date").value = (prefill && prefill.race_date) || pickedDate || todayJst;
     document.getElementById("r-track").value = (prefill && prefill.track) || "";
     raceNumberSelect.value = (prefill && prefill.race_number) || "1";
     document.getElementById("r-course-type").value = "";
