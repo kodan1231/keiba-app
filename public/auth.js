@@ -75,6 +75,13 @@ function setupAuth(onReady) {
     appScreen.hidden = false;
     onReady();
     document.dispatchEvent(new CustomEvent("keiba-auth-ready"));
+    // データ検索用のアプリの下のアイコン「ユーザー」から来たとき(#user。2026-12-23): ユーザーの一覧を開く
+    if (location.hash === "#user" && !window.currentUser.isGuest) {
+      history.replaceState(null, "", location.pathname + location.search);
+      const anchor = [document.getElementById("bottom-user-btn"), document.getElementById("user-switch-btn")]
+        .find((b) => b && b.getClientRects().length);
+      if (anchor) setTimeout(() => openSwitchMenu(anchor), 0);
+    }
   }
 
   function showLogin() {

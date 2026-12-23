@@ -127,20 +127,26 @@
   }
 
   // ---- スマホの下のアイコン(2026-12-23。docs/design/screens.md「スマホの下のアイコン」) ----
-  // 馬券帳(予想・擬似購入用)のアプリと手元の all だけ。幅 600px 以下で上のメニューの段を消し、下に4つのアイコンを常に出す(CSS)。
-  // 「ユーザー」は public/auth.js がユーザーの一覧を開く
+  // 馬券帳(予想・擬似購入用)のアプリと手元の all、データ検索用のアプリでは馬券帳から移ってきたとき(cameFromMain)。
+  // 幅 600px 以下で上のメニューの段を消し、下に4つのアイコンを常に出す(CSS)。
+  // 「ユーザー」は public/auth.js がユーザーの一覧を開く。データ検索用のアプリはログインしない(全員ゲスト)ので、
+  // 馬券帳の画面へ戻って一覧を開く(#user。auth.js)
   const appScreen = document.getElementById("app-screen");
-  if (appScreen && (appRole === "main" || appRole === "all")) {
+  const onSearchFromMain = appRole === "search" && cameFromMain;
+  if (appScreen && (appRole === "main" || appRole === "all" || onSearchFromMain)) {
+    const mainUrl = (path) => (typeof appUrl === "function" ? appUrl("main", path) : path);
     const BOTTOM_ITEMS = [
-      { pages: ["buy", "prediction"], href: "index.html", label: "予想・購入", icon: ICON_TICKET },
-      { pages: ["history", "stats"], href: "history.html", label: "履歴", icon: ICON_HISTORY },
+      { pages: ["buy", "prediction"], href: mainUrl("index.html"), label: "予想・購入", icon: ICON_TICKET },
+      { pages: ["history", "stats"], href: mainUrl("history.html"), label: "履歴", icon: ICON_HISTORY },
       { pages: ["data-search"], href: typeof appUrl === "function" ? appUrl("search", "data-search.html") : "data-search.html", label: "データ検索", icon: ICON_SEARCH },
     ];
     const nav = document.createElement("nav");
     nav.className = "bottom-nav";
     nav.innerHTML = BOTTOM_ITEMS.map((it) =>
       `<a href="${it.href}" class="bottom-nav-item${it.pages.includes(currentPage) ? " active" : ""}">${it.icon}<span>${it.label}</span></a>`
-    ).join("") + `<button type="button" id="bottom-user-btn" class="bottom-nav-item">${ICON_USER.replace('width="20" height="20"', 'width="24" height="24"')}<span>ユーザー</span></button>`;
+    ).join("") + (onSearchFromMain
+      ? `<a href="${mainUrl("index.html")}#user" class="bottom-nav-item">${ICON_USER.replace('width="20" height="20"', 'width="24" height="24"')}<span>ユーザー</span></a>`
+      : `<button type="button" id="bottom-user-btn" class="bottom-nav-item">${ICON_USER.replace('width="20" height="20"', 'width="24" height="24"')}<span>ユーザー</span></button>`);
     appScreen.append(nav);
     document.body.classList.add("has-bottom-nav");
 

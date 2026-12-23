@@ -465,6 +465,24 @@ function renderWakurenPicker() {
 // 取消の馬(枠連は全頭取消の枠)の行の選択欄を押せなくする(2026-10-15)
 function disableScratchedInputs() {
   pickerArea.querySelectorAll(".bet-horse-row.is-scratched input").forEach((i) => { i.disabled = true; i.checked = false; });
+  syncPickerChecks();
+}
+
+// 選択欄の見た目を、選んだ状態(描いたときの checked の有無)に合わせ直す(2026-12-23)。
+// iPhone の Safari で、かごへ追加のあと複勝に替えると、選んでいないのにチェックが付いて見えた(買い目には入っていない。
+// 手元の jsdom では再現しない)。作り直した直後のチェックボックスに前の見た目が残るとみて、一度反対にしてから戻し、
+// 次の描画でもう一度合わせる(checked を書き換えても change は起きない)
+function syncPickerChecks() {
+  const sync = () => {
+    pickerArea.querySelectorAll('input[type="checkbox"], input[type="radio"]').forEach((i) => {
+      if (i.disabled) return;
+      i.checked = !i.defaultChecked;
+      i.checked = i.defaultChecked;
+    });
+  };
+  sync();
+  const area = pickerArea.firstElementChild;
+  requestAnimationFrame(() => { if (pickerArea.firstElementChild === area) sync(); });
 }
 
 // 枠連の組み合わせ生成。a,bを枠番とし、同枠(a===b)は出走馬が2頭以上の枠のみ有効。
