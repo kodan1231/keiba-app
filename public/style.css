@@ -1742,6 +1742,13 @@ body.history-selection-mode .group-detail-actions {
 }
 .ds-filter { min-width: 150px; }
 .ds-filter-label { font-size: 12px; color: var(--ink-soft); }
+/* スマホ: 検索条件を2列に並べ、余白を詰める(2026-12-23 ユーザー要望)。文字は iPhone の自動ズームを避けるため 16px のまま */
+@media (max-width: 600px) {
+  body[data-page="data-search"] .stats-main { padding-top: 12px; gap: 14px; }
+  .ds-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 0 0 6px; }
+  .ds-filter { min-width: 0; gap: 2px; }
+  .ds-filter select { width: 100%; min-width: 0; padding: 6px 8px; }
+}
 .ds-status { font-family: var(--font-body); color: var(--ink-soft); padding: 16px 0; }
 #ds-results .stats-heading { margin-top: 26px; }
 #ds-results .stats-heading:first-child { margin-top: 0; }
