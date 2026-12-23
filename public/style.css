@@ -648,6 +648,23 @@ textarea { resize: vertical; }
 .ratio-value .ratio-pct { font-weight: 700; color: var(--ink); }
 .ratio-value .ratio-yen { margin-left: 6px; }
 .ratio-empty { font-size: 13px; color: var(--ink-soft); font-family: var(--font-body); }
+/* スマホ: 集計画面の余白を詰める(2026-12-23 ユーザー要望)。段の間隔(36px)・見出し・切り替えのボタン・カード・表のマスを小さく。
+   総合成績のカードは2列 */
+@media (max-width: 600px) {
+  body[data-page="stats"] .stats-main { padding-top: 8px; gap: 10px; }
+  body[data-page="stats"] .stats-sub-tabs { margin: 6px 0 0; gap: 4px; }
+  body[data-page="stats"] .stats-heading { font-size: 18px; margin: 0 0 6px; padding-bottom: 4px; }
+  body[data-page="stats"] .stats-subheading { font-size: 15px; margin: 0 0 4px; padding-bottom: 3px; }
+  body[data-page="stats"] .horse-index-rows { margin-bottom: 6px; gap: 4px; }
+  body[data-page="stats"] .horse-row-btn { padding: 4px 9px; font-size: 13px; }
+  body[data-page="stats"] .stats-region-filter { margin: 0 0 6px; }
+  body[data-page="stats"] .overall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  body[data-page="stats"] .overall-card { padding: 7px 10px; gap: 2px; }
+  body[data-page="stats"] .overall-value { font-size: 17px; }
+  body[data-page="stats"] .ratio-block { margin-top: 14px; }
+  body[data-page="stats"] .ratio-bars { gap: 5px; }
+  body[data-page="stats"] .stats-table th, body[data-page="stats"] .stats-table td { padding: 5px 8px; }
+}
 
 .table-wrap { overflow-x: auto; background: var(--paper-raised); border: 1px solid var(--rule-strong); }
 
