@@ -80,6 +80,16 @@ export async function onRequestGet(context) {
   //   読む行は通常(直近5走)と同じ(出走馬の horse_key の全過去走を読み ROW_NUMBER で絞る。競馬場は JOIN した races の行で判定)。
   //   タブを開いたときだけ1回呼ぶ。応答の形は通常と同じ
   const sameTrack = url.searchParams.get("track") === "1" ? String(race.track || "").trim() || null : null;
+  // ?wet=1(2026-12-24 ユーザー要望。「出走馬」の「道悪」タブ): 良以外(稍重・重・不良。馬場の無い走は除く)の走だけで、新しい順に最大5走と、
+  //   良以外の全部の走の芝・ダート・障害ごとの着別度数。読む行は通常と同じ(全過去走を読み ROW_NUMBER で絞るのは同じで、5走に絞る前の行で数える)。
+  //   タブを開いたときだけ1回呼ぶ。応答は { history: 通常と同じ形, wet_summary: { 馬名: { 芝: [1着,2着,3着,4着以下], … } } }
+  if (url.searchParams.get("wet") === "1") {
+    const body = await memoizedKeyed(`horse_history_wet:${raceId}:${race.race_date || ""}:${textFingerprint(race.entries)}`, async () => {
+      const r = await buildHistory(env, raceId, race, null, true);
+      return { history: r.out, wet_summary: r.wetSummary };
+    }, 60 * 1000);
+    return Response.json(body);
+  }
   if (sameTrack) {
     const body = await memoizedKeyed(`horse_history_track:${raceId}:${race.race_date || ""}:${sameTrack}:${textFingerprint(race.entries)}`, async () => (await buildHistory(env, raceId, race, sameTrack)).out, 60 * 1000);
     return Response.json(body);
@@ -129,7 +139,8 @@ export async function onRequestGet(context) {
 
 // 出走各馬の直近5走を引いて、画面に返す形(out)にする。?debug=1 の切り分け用に途中の値も返す
 // sameTrack: 競馬場名(?track=1 のとき)。指定するとその競馬場の走だけで直近5走
-async function buildHistory(env, raceId, race, sameTrack = null) {
+// wet: true(?wet=1 のとき)なら良以外の馬場の走だけで直近5走、wetSummary に良以外の着別度数
+async function buildHistory(env, raceId, race, sameTrack = null, wet = false) {
   const entries = parseJsonSafe(race.entries, []);
 
   const aliasMap = await loadHorseAliasMapCached(env.DB);
@@ -143,7 +154,7 @@ async function buildHistory(env, raceId, race, sameTrack = null) {
     entries.map((e) => e?.horse_name)
   );
   const keyMap = new Map([...canonByKey].map(([k, canon]) => [k, normalizeName(canon)]));
-  if (!keyMap.size) return { out: {}, entries, keyMap, searchKeys: [], aliasMap, rows: [] };
+  if (!keyMap.size) return { out: {}, wetSummary: {}, entries, keyMap, searchKeys: [], aliasMap, rows: [] };
 
   const searchKeys = [...searchKeyToEntryKey.keys()];
   // 出走各馬について、直近5走(欠番なく)だけをSQL側で確定する。
@@ -172,15 +183,30 @@ async function buildHistory(env, raceId, race, sameTrack = null) {
            FROM race_results rr
            JOIN races r ON r.id = rr.race_id
           WHERE rr.horse_key IN (${placeholders})
-            AND rr.race_id <> ?${beforeDate ? "\n            AND r.race_date < ?" : ""}${sameTrack ? "\n            AND r.track = ?" : ""}
+            AND rr.race_id <> ?${beforeDate ? "\n            AND r.race_date < ?" : ""}${sameTrack ? "\n            AND r.track = ?" : ""}${wet ? "\n            AND r.track_condition IS NOT NULL AND r.track_condition NOT IN ('', '良')" : ""}
        )
-       SELECT * FROM ranked WHERE rn <= ${MAX_PAST_RACES_PER_HORSE}
+       SELECT * FROM ranked${wet ? "" : ` WHERE rn <= ${MAX_PAST_RACES_PER_HORSE}`}
        ORDER BY horse_key, race_date DESC, race_number DESC`
     ).bind(...keysChunk, raceId, ...(beforeDate ? [beforeDate] : []), ...(sameTrack ? [sameTrack] : [])).all();
     rankedRows.push(...(chunkRows || []));
   }
 
-  const rows = rankedRows;
+  // 道悪(wet)は5走に絞る前の全部の行で着別度数を数えてから、5走に絞る(数える行は増えない。読む行は通常と同じ)
+  const wetSummary = {};
+  if (wet) {
+    for (const row of rankedRows) {
+      const entryKey = searchKeyToEntryKey.get(row.horse_key);
+      const displayKey = entryKey && keyMap.get(entryKey);
+      if (!displayKey || (row.status !== "finished" && row.status !== "stopped")) continue; // 取消・除外は数えない。中止は4着以下
+      const ct = String(row.course_type || "");
+      const surface = ct.includes("障") ? "障害" : ct.includes("ダ") ? "ダート" : "芝";
+      const s = (wetSummary[displayKey] ||= {});
+      const c = (s[surface] ||= [0, 0, 0, 0]);
+      const pos = row.status === "finished" ? Number(row.finish_position) : 0;
+      c[pos >= 1 && pos <= 3 ? pos - 1 : 3] += 1;
+    }
+  }
+  const rows = wet ? rankedRows.filter((r) => r.rn <= MAX_PAST_RACES_PER_HORSE) : rankedRows;
 
   // field_size(出走頭数)と、勝ち馬・2着馬(馬柱表示の「勝ち馬/2着馬名」用)を、
   // 対象レースぶんだけ一括で引く。race_id の数は「出走馬数 × 5走」(18頭なら最大90。特別登録ではそれ以上)で、
@@ -264,5 +290,5 @@ async function buildHistory(env, raceId, race, sameTrack = null) {
     });
   }
 
-  return { out, entries, keyMap, searchKeys, aliasMap, rows };
+  return { out, wetSummary, entries, keyMap, searchKeys, aliasMap, rows };
 }

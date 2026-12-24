@@ -4138,3 +4138,6 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 /* おすすめの買い目の予算の欄(2026-12-23) */
 .pace-advice-head .pace-advice-budget { margin-left: 6px; vertical-align: middle; font-weight: 400; }
 .pace-advice-head .pace-advice-budget input { width: 4.5em; height: 28px; text-align: right; }
+
+/* 道悪タブの着別度数(2026-12-24。馬名の下) */
+.ub-wet-sum { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ink-soft); white-space: nowrap; }

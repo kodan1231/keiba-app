@@ -283,7 +283,7 @@ async function selectRace() {
   renderRaceHeader();
   renderHorses();
   updateResultTab();
-  ensureTrackHistory(); // 同競馬場タブを見ていればそのレースの分を取る(2026-12-12)
+  ensureFilteredHistory(); // 同競馬場・道悪タブを見ていればそのレースの分を取る(2026-12-12。道悪 2026-12-24)
 
   if (GUEST_VIEW) {
     // ゲストは自分の予想・メモ・購入を持たない。過去成績(馬柱・展開・時計の元)だけ読む
@@ -645,11 +645,12 @@ const recommendEl = document.getElementById("prediction-recommend");
 const isPaceView = () => predictionView === "pace" || predictionView === "recommend";
 // 同競馬場タブ(2026-12-12): このレースと同じ競馬場の走だけの馬柱。GET /api/races/:id/horse-history?track=1 をタブを開いたときだけ取る
 const umabashiraTrackEl = document.getElementById("prediction-umabashira-track");
-let trackHistory = null; // { raceId, status: "loading"|"done"|"error", data }
+// 道悪タブ(2026-12-24): 良以外(稍重・重・不良)の走だけの馬柱と、良以外の着別度数。GET /api/races/:id/horse-history?wet=1
+const umabashiraWetEl = document.getElementById("prediction-umabashira-wet");
 
 // 2026-12-12: タブを2段に(上の段「出走馬」「情報」、下の段はその中のタブ)。下の段のボタンは以前の1段のタブのまま(data-view)。
 // 上の段を押すと、その中で最後に見ていたタブ(初めは先頭)を開く。上の段の「結果」は結果のあるレースだけ出し、下の段は無い
-const VIEW_GROUP = { card: "horses", umabashira: "horses", "umabashira-track": "horses", pace: "info", recommend: "info", result: "result" };
+const VIEW_GROUP = { card: "horses", umabashira: "horses", "umabashira-track": "horses", "umabashira-wet": "horses", pace: "info", recommend: "info", result: "result" };
 const lastViewOfGroup = { horses: "card", info: "pace", result: "result" };
 function setupPredictionViewTabs() {
   document.querySelectorAll(".prediction-group-tab").forEach(tab => {
@@ -679,11 +680,12 @@ function setupPredictionViewTabs() {
       horsesEl.hidden = predictionView !== "card";
       if (umabashiraEl) umabashiraEl.hidden = predictionView !== "umabashira";
       if (umabashiraTrackEl) umabashiraTrackEl.hidden = predictionView !== "umabashira-track";
+      if (umabashiraWetEl) umabashiraWetEl.hidden = predictionView !== "umabashira-wet";
       if (paceEl) paceEl.hidden = predictionView !== "pace";
       if (recommendEl) recommendEl.hidden = predictionView !== "recommend";
       if (resultEl) resultEl.hidden = predictionView !== "result";
       ensureRaceResults();
-      ensureTrackHistory();
+      ensureFilteredHistory();
       ensureHorseBest();
       ensureJockeyCourse();
       ensurePaceWeights();
@@ -825,7 +827,7 @@ function renderRaceResults() {
 // 馬柱・展開・時計タブを表示している時だけ、今のレースの持ちタイムを1回取得する(両タブで共用)。
 // 取得後に馬柱を描き直す(renderUmabashira() の中で展開・時計タブも描き直す)。
 function ensureHorseBest() {
-  if (!selectedRace || (predictionView !== "umabashira" && predictionView !== "umabashira-track" && !isPaceView())) return;
+  if (!selectedRace || (predictionView !== "umabashira" && !FILTERED_UB_VIEWS[predictionView] && !isPaceView())) return;
   const rid = selectedRace.id;
   if (horseBest && horseBest.raceId === rid) return; // 取得済み・取得中・失敗済み
   horseBest = { raceId: rid, status: "loading", data: null };
@@ -947,45 +949,77 @@ function ubRunCellHtml(r) {
 function renderUmabashira() {
   // 展開・時計タブも同じきっかけ(出走馬・過去走・持ちタイムの更新)で描き直す。
   renderPace();
-  renderUmabashiraTrack();
+  renderUmabashiraFilteredAll();
   renderUmabashiraInto(umabashiraEl, horseHistory, ["前走", "2走前", "3走前", "4走前", "5走前"]);
 }
 
-// 同競馬場タブ(2026-12-12): 同じ競馬場の走だけの直近5走。取得前・取得中は案内だけ
-function renderUmabashiraTrack() {
-  if (!umabashiraTrackEl || !selectedRace) return;
-  const th = trackHistory && trackHistory.raceId === selectedRace.id ? trackHistory : null;
+// 同競馬場タブ(2026-12-12)・道悪タブ(2026-12-24): 絞り込んだ走だけの直近5走。取得前・取得中は案内だけ
+// 同競馬場 = GET /api/races/:id/horse-history?track=1、道悪 = ?wet=1(良以外〈稍重・重・不良〉の走と、良以外の着別度数)。タブを開いたときだけ取る
+const FILTERED_UB_VIEWS = {
+  "umabashira-track": { query: "track=1", el: () => umabashiraTrackEl },
+  "umabashira-wet": { query: "wet=1", el: () => umabashiraWetEl },
+};
+const filteredHistory = {}; // view -> { raceId, status: "loading"|"done"|"error", data, summary }
+
+function wetSummaryHtml(s) {
+  const parts = ["芝", "ダート", "障害"].filter(k => s && s[k]).map(k => `${k === "ダート" ? "ダ" : k === "障害" ? "障" : "芝"} ${s[k].join("-")}`);
+  return `<small class="ub-wet-sum">${parts.length ? `道悪 ${parts.map(escapeHtml).join(" / ")}` : "道悪の出走なし"}</small>`;
+}
+
+function renderUmabashiraFiltered(view) {
+  const cfg = FILTERED_UB_VIEWS[view];
+  const el = cfg && cfg.el();
+  if (!el || !selectedRace) return;
+  const fh = filteredHistory[view] && filteredHistory[view].raceId === selectedRace.id ? filteredHistory[view] : null;
   const track = selectedRace.track || "同じ競馬場";
-  if (!th || th.status !== "done") {
-    umabashiraTrackEl.innerHTML = `<p class="pace-none">${th && th.status === "error" ? "読み込めませんでした" : `${escapeHtml(track)}での成績を読み込み中…`}</p>`;
+  const what = view === "umabashira-wet" ? "道悪(稍重・重・不良)" : track;
+  if (!fh || fh.status !== "done") {
+    el.innerHTML = `<p class="pace-none">${fh && fh.status === "error" ? "読み込めませんでした" : `${escapeHtml(what)}での成績を読み込み中…`}</p>`;
     return;
   }
-  renderUmabashiraInto(umabashiraTrackEl, th.data, ["1", "2", "3", "4", "5"].map(n => `${track} ${n}`),
+  if (view === "umabashira-wet") {
+    renderUmabashiraInto(el, fh.data, ["1", "2", "3", "4", "5"].map(n => `道悪 ${n}`),
+      `<p class="ub-track-note">良以外(稍重・重・不良)の馬場で走ったレースだけを新しい順に最大5走(このレースより前)。馬名の下は良以外の通算(1着-2着-3着-4着以下。芝・ダート・障害ごと)。</p>`,
+      (name) => wetSummaryHtml(fh.summary[name]));
+    return;
+  }
+  renderUmabashiraInto(el, fh.data, ["1", "2", "3", "4", "5"].map(n => `${track} ${n}`),
     `<p class="ub-track-note">${escapeHtml(track)}で走ったレースだけを新しい順に最大5走(このレースより前)。${escapeHtml(track)}で走ったことの無い馬は空欄です。</p>`);
 }
 
-function ensureTrackHistory() {
-  if (!selectedRace || predictionView !== "umabashira-track") return;
+function renderUmabashiraFilteredAll() {
+  for (const view of Object.keys(FILTERED_UB_VIEWS)) renderUmabashiraFiltered(view);
+}
+
+function ensureFilteredHistory() {
+  const view = predictionView;
+  const cfg = FILTERED_UB_VIEWS[view];
+  if (!selectedRace || !cfg) return;
   const rid = selectedRace.id;
-  if (trackHistory && trackHistory.raceId === rid) { renderUmabashiraTrack(); return; }
-  trackHistory = { raceId: rid, status: "loading", data: null };
-  renderUmabashiraTrack();
-  authedFetch(`/api/races/${rid}/horse-history?track=1`)
+  if (filteredHistory[view] && filteredHistory[view].raceId === rid) { renderUmabashiraFiltered(view); return; }
+  filteredHistory[view] = { raceId: rid, status: "loading", data: null, summary: {} };
+  renderUmabashiraFiltered(view);
+  authedFetch(`/api/races/${rid}/horse-history?${cfg.query}`)
     .then(res => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
     .then(data => {
-      if (!trackHistory || trackHistory.raceId !== rid) return;
-      trackHistory = { raceId: rid, status: "done", data: data && typeof data === "object" ? data : {} };
-      if (selectedRace && selectedRace.id === rid) renderUmabashiraTrack();
+      if (!filteredHistory[view] || filteredHistory[view].raceId !== rid) return;
+      const obj = data && typeof data === "object" ? data : {};
+      // 道悪は { history, wet_summary }、同競馬場は馬名→走の配列そのもの
+      filteredHistory[view] = view === "umabashira-wet"
+        ? { raceId: rid, status: "done", data: obj.history || {}, summary: obj.wet_summary || {} }
+        : { raceId: rid, status: "done", data: obj, summary: {} };
+      if (selectedRace && selectedRace.id === rid) renderUmabashiraFiltered(view);
     })
     .catch(() => {
-      if (!trackHistory || trackHistory.raceId !== rid) return;
-      trackHistory = { raceId: rid, status: "error", data: null };
-      if (selectedRace && selectedRace.id === rid) renderUmabashiraTrack();
+      if (!filteredHistory[view] || filteredHistory[view].raceId !== rid) return;
+      filteredHistory[view] = { raceId: rid, status: "error", data: null, summary: {} };
+      if (selectedRace && selectedRace.id === rid) renderUmabashiraFiltered(view);
     });
 }
 
-// el: 描く先、history: 馬名→走の配列(新しい順)、headLabels: 走の列の見出し、note: 表の上の注記(HTML)
-function renderUmabashiraInto(el, history, headLabels, note = "") {
+// el: 描く先、history: 馬名→走の配列(新しい順)、headLabels: 走の列の見出し、note: 表の上の注記(HTML)、
+// extraHtmlOf: 馬名(正規化)→ 馬名の欄の下に足す HTML(道悪タブの着別度数。2026-12-24)
+function renderUmabashiraInto(el, history, headLabels, note = "", extraHtmlOf = null) {
   if (!el || !selectedRace) return;
   const hasUnconfirmedNumbers = selectedRace.entries.some((e) => e.horse_number === null || e.horse_number === undefined);
   const entries = hasUnconfirmedNumbers
@@ -1018,6 +1052,7 @@ function renderUmabashiraInto(el, history, headLabels, note = "") {
           </div>
           <strong class="ub-horse-name">${escapeHtml(e.horse_name || "馬名未登録")}</strong>${e.scratched ? `<span class="scratched-badge">取消</span>` : ""}${raceClassChangeHtml((horseHistory[normalizeHorseName(e.horse_name)] || [])[0])}
           ${meta ? `<small class="ub-horse-meta">${meta}</small>` : ""}
+          ${extraHtmlOf ? extraHtmlOf(normalizeHorseName(e.horse_name)) : ""}
           ${ubPedigreeHtml(normalizeHorseName(e.horse_name))}
         </th>
         ${ubBestCellHtml(normalizeHorseName(e.horse_name))}
@@ -1273,7 +1308,7 @@ function applyPrediction() {
     if (select) select.value = mark;
   });
   // 馬柱タブの印セレクト(2026-10-03追加)も同じ印で揃える。
-  for (const ubEl of [umabashiraEl, umabashiraTrackEl]) { // 同競馬場タブ(2026-12-12)も同じ
+  for (const ubEl of [umabashiraEl, umabashiraTrackEl, umabashiraWetEl]) { // 同競馬場(2026-12-12)・道悪タブ(2026-12-24)も同じ
     if (!ubEl) continue;
     ubEl.querySelectorAll(".ub-mark-select").forEach(select => {
       if (!select.dataset.horseNumber) return;

@@ -29,6 +29,7 @@
   <button type="button" class="prediction-view-tab active" data-view="card" role="tab" aria-selected="true">出馬表</button>
   <button type="button" class="prediction-view-tab" data-view="umabashira" role="tab" aria-selected="false">馬柱(近5走)</button>
   <button type="button" class="prediction-view-tab" data-view="umabashira-track" role="tab" aria-selected="false">同競馬場</button>
+  <button type="button" class="prediction-view-tab" data-view="umabashira-wet" role="tab" aria-selected="false">道悪</button>
 </nav>
 <nav class="prediction-sub-tabs" data-group="info" role="tablist" hidden>
   <button type="button" class="prediction-view-tab" data-view="pace" role="tab" aria-selected="false">実績</button>
@@ -42,6 +43,8 @@
 <div id="prediction-umabashira" class="prediction-umabashira" hidden></div>
 <!-- 同競馬場タブ(2026-12-12): 同じ競馬場の走だけの馬柱(最大5走) -->
 <div id="prediction-umabashira-track" class="prediction-umabashira" hidden></div>
+<!-- 道悪タブ(2026-12-24): 良以外(稍重・重・不良)の走だけの馬柱(最大5走)と良以外の着別度数 -->
+<div id="prediction-umabashira-wet" class="prediction-umabashira" hidden></div>
 <!-- 展開・時計タブ(2026-10-12追加): 前走の脚質と、同場・同距離の持ちタイム順位 -->
 <div id="prediction-pace" class="prediction-pace" hidden></div>
 <!-- 推奨馬タブ(2026-12-12。以前は展開・時計タブの先頭にあった総合推奨馬) -->
