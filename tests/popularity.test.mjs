@@ -164,3 +164,56 @@ test("オッズの目安: 点の差から出すので、人気の順とオッズ
   const fav = (ps) => ps.find((p) => p.rank === 1).odds;
   assert.ok(fav(spread) < fav(close)); // 抜けた本命のいるレースは1番人気のオッズが低い
 });
+
+test("クラスの段(2026-12-24): オープンは OP 4〜G1 8、牝馬限定は 0.5 下げる。今回のレースは集計用キャッシュの段、無ければ条件の文字", async () => {
+  const { BEAT_POP_INDEX, popularityFeatures } = await import("../functions/api/_lib/popularity.js");
+  const run = (id, date, fin) => ({ race_id: id, race_date: date, race_number: 11, status: "finished", finish_position: fin, win_popularity: 11, time_text: null, distance: 2500, course_type: "芝", track: "中山", jockey: "A" });
+  const ctx = {
+    fieldSizeByRace: new Map([[1, 18], [2, 15]]),
+    flatById: new Map([[1, { win: null, cls: "open", og: 3 }], [2, { win: null, cls: "open", og: 4, fo: 1 }]]),
+    keyOf: (n) => n,
+  };
+  const race = { id: 9, race_date: "2026-12-27", distance: 2500, course_type: "芝", track: "中山", race_name: "有馬記念", class_flags: "3歳以上 オープン G1" };
+  const h = popularityHistoryOf([run(1, "2026-10-01", 1), run(2, "2026-09-01", 9)], race, "A", ctx);
+  assert.equal(h.cls, 8); // G1
+  assert.deepEqual(h.prev.map((p) => p[4]), [7, 7.5]); // 前走 G2・2走前 牝馬限定の G1
+  // 「前走で人気より着順が良かった」の位置
+  const f = popularityFeatures(popularityInputOf({}, 50, 50, h, null));
+  assert.ok(Math.abs(f[BEAT_POP_INDEX] - (Math.log(11) - Math.log(1))) < 1e-9);
+});
+
+test("重賞の Rt の補正(2026-12-24): 学べる重賞が100に届けば学んで使い、届かなければ使わない。近3走の一番高い Rt", () => {
+  const r = rng(7);
+  const graded = (n) => Array.from({ length: n }, () => {
+    const size = 12;
+    const rts = Array.from({ length: size }, (_, k) => (k < 8 ? 105 + Math.floor(r() * 15) : null)); // 4頭は Rt 無し
+    // 人気は Rt の高い順(Rt 無しは後ろ)。前走の人気は関係ない
+    const order = rts.map((v, k) => [(v ?? 90) + r() * 2, k]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+    const pop = new Array(size);
+    order.forEach((k, j) => (pop[k] = j + 1));
+    return {
+      local: false, n: size, tan: 500,
+      horses: rts.map((rt, k) => ({
+        input: { ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[1 + Math.floor(r() * size), 5, size, -1, 7]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: 8, rt }, tr: null, sr: null },
+        pop: pop[k], fin: pop[k] === 1 ? 1 : 2,
+      })),
+    };
+  });
+  const few = buildPopularityModel([...races(1000, 5), ...graded(40)]);
+  assert.equal(few.rt.w, null);
+  assert.equal(few.rt.races, 40);
+  const pm = buildPopularityModel([...races(1000, 5), ...graded(150)]);
+  assert.ok(Array.isArray(pm.rt.w) && pm.rt.w[1] > 0, `Rt の向き ${pm.rt?.w}`);
+  const horse = (rt) => ({ ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[5, 5, 12, -1, 7]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: 8, rt }, tr: null, sr: null });
+  // Rt の高い順(Rt の無い馬は「平均より少し低い Rt」の扱い)
+  const ranks = predictPopularity(pm, [horse(108), horse(118), horse(112), horse(null)]).map((x) => x.rank);
+  assert.equal(ranks[1], 1);
+  assert.equal(ranks[2], 2);
+  assert.ok(ranks[0] > ranks[2]);
+  // 近3走の一番高い Rt
+  const run = (id, date, rating) => ({ race_id: id, race_date: date, race_number: 11, status: "finished", finish_position: 3, win_popularity: 2, time_text: null, distance: 2000, course_type: "芝", track: "東京", jockey: "A", rating });
+  const ctx = { fieldSizeByRace: new Map(), flatById: new Map(), keyOf: (n) => n };
+  const h = popularityHistoryOf([run(1, "2026-10-01", 115), run(2, "2026-11-01", null), run(3, "2026-09-01", 118), run(4, "2026-08-01", 121)], { id: 9, race_date: "2026-12-27", distance: 2500, course_type: "芝", track: "中山", race_name: "有馬記念", class_flags: "オープン G1" }, "A", ctx);
+  assert.equal(h.rt, 118); // 4走前の121は入らない
+  assert.equal(h.cls, 8);
+});

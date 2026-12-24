@@ -114,6 +114,18 @@ function raceClassInfoBase(race) {
 // 中央と地方はまたがない。地方は同じ競馬場で両方に数字があれば細かい段(C1>C2)、それ以外は A・B・C・重賞の段だけで比べる。
 // 中央のオープン(OP・L・G3〜G1)は同じ段として比べる(2026-12-17 ユーザー要望。オープン馬になった後は G3→G1 でも昇級ではない)
 const JRA_OPEN_LEVEL = 5;
+
+// オープンの中の格の段(2026-12-24 ユーザー要望「G1・G2・G3・L・OP にしっかり差を」。予想人気・仮想着順の式のクラスに足す。
+// 馬柱の昇級・降級〈classChange〉は変えない)。OP 0・L 1・G3 2・G2 3・G1 4(障害の J・G も同じ)。
+// 地方は Jpn・G の1〜3 を G1〜G3 と同じ段、そのほかの重賞(S1〜S3・M・H 等)は 1、オープン・分からなければ 0。
+// race.graded(重賞一覧で当たった格)があれば使う(2026-12-15 より前の取り込みは条件に G の語が無い)
+export function openGradeStepOf(race) {
+  const info = raceClassInfo(race);
+  if (!info || info.level == null) return 0;
+  if (info.sys === "jra") return Math.max(0, Math.min(4, info.level - JRA_OPEN_LEVEL));
+  if (info.level >= 51) return Math.min(4, info.level - 49); // Jpn1・G1 53 → 4、2 → 3、3 → 2
+  return info.level >= 40 ? 1 : 0;
+}
 export function classChange(cur, past) {
   const a = raceClassInfo(cur);
   const b = raceClassInfo(past);

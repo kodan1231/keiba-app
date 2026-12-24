@@ -417,6 +417,24 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       // 予想人気の式の調教師・父(2026-12-07。馬情報 horses の全件。約7千行)
       readAll("SELECT id, horse_key, sire, trainer FROM horses", 5000).catch(() => []),
     ]);
+    // Rt(レーティング。2026-12-24。重賞の予想人気の補正の材料)は写しに入れず、中央の重賞(G3 以上)の結果からだけ読んで足す。
+    // 読む行は重賞の数×頭数(年に約130レース×約16頭)。IN のレースIDは90件ずつ
+    {
+      const { raceClassOf, gradedRaceOf } = await import("../functions/api/_lib/race-classification.js");
+      const { openGradeStepOf, JRA_TRACKS } = await import("../public/race-class.js");
+      const gradedIds = [...races.values()]
+        .filter((r) => JRA_TRACKS.includes(String(r.track || "").trim()) && raceClassOf(r) === "open" && openGradeStepOf({ ...r, graded: gradedRaceOf(gradedMap, r) }) >= 2)
+        .map((r) => Number(r.id));
+      const ratingOf = new Map();
+      for (let i = 0; i < gradedIds.length; i += 90) {
+        const ids = gradedIds.slice(i, i + 90);
+        const { results: rows } = await d1.prepare(`SELECT race_id, horse_key, rating FROM race_results WHERE race_id IN (${ids.map(() => "?").join(",")}) AND rating IS NOT NULL`).bind(...ids).all();
+        for (const x of rows || []) ratingOf.set(`${x.race_id}|${x.horse_key}`, Number(x.rating));
+      }
+      let n = 0;
+      for (const x of results) { const v = ratingOf.get(`${x.race_id}|${x.horse_key}`); if (v > 0) { x.rating = v; n++; } }
+      console.log(`Rt: 中央の重賞 ${gradedIds.length}レースから ${n}頭分`);
+    }
     const stats = computePickStats({
       races, results, records, horseInfo: new Map(horseRows.map((h) => [h.horse_key, h])), ctx: createFactorContext(lineups, raceTimes, aliasMap), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
       gradedPastOf: ps.gradedPastResolver([...races.values()], masters),

@@ -185,6 +185,7 @@ async function loadPopularityReview() {
   const s = review.summary || {};
   const head = `<p class="ticket-sub">${escapeHtml(review.from)}〜${escapeHtml(review.to)}・${review.races}レース・${review.horses}頭。予想1位が実際の1番人気 ${pct(s.top1)}・3番人気以内 ${pct(s.top1in3)}。
     確定オッズのあるレース ${s.odds_races || 0}(netkeiba で取り込んだレースだけ)。計算 ${escapeHtml(String(review.computed_at || "").slice(0, 16).replace("T", " "))}<br>
+    重賞の Rt の補正: ${s.rt_on ? `使っている(${s.rt_races}レースで学んだ)` : `まだ使っていない(前走に Rt がある重賞 ${s.rt_races ?? 0} / ${s.rt_min ?? 100}レース。PC 版で重賞の結果を取り込むと増える)`}<br>
     予想は今の式で、そのレースより前のデータから予想し直したもの(式を作ったレースに含まれるため、実際より少し良く出ます)。
     「ずれ」は 予想人気−実際の人気(+ は実際の方が人気になった)。</p>`;
   const groups = `<div class="table-wrap"><table class="stats-table popularity-review-table">

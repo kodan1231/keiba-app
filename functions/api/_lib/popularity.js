@@ -18,12 +18,14 @@ import { memoized } from "./memo-cache.js";
 import { finishFromScores } from "../../../public/finish-calc.js";
 import { FACTOR_KEYS } from "./race-factors.js";
 import { RACE_CLASSES, raceClassOf } from "./race-classification.js";
-import { isFillyOnlyRace, FILLY_LEVEL_DOWN } from "../../../public/race-class.js";
+import { isFillyOnlyRace, FILLY_LEVEL_DOWN, openGradeStepOf } from "../../../public/race-class.js";
 import { timeTextToSeconds } from "./graded-race-search.js";
 import { trainerAliasKeyOf } from "./trainer-alias.js";
 
 export const POPULARITY_KEY = "popularity_model";
-export const POPULARITY_VERSION = 2; // 2026-12-23 の牝馬限定の変更では上げない(上げると作り直すまで予想人気・仮想着順が出なくなる。今すぐ計算で式を作り直す)
+// 3(2026-12-24): クラスにオープンの中の格の段(OP〜G1)を足し、仮想着順で「前走で人気より着順が良かった」をプラスにしない。
+// 上げると式を作り直すまで予想人気・仮想着順が出なくなる(今すぐ計算で作り直す)。2026-12-23 の牝馬限定の変更では上げなかった
+export const POPULARITY_VERSION = 3;
 const PL_DEPTH = 3; // 何番人気まで並びを学ぶか(1〜6で試し、ほぼ同じ。3にした)
 const PREV_RUNS = 3;
 const MIN_RACES = 1000;
@@ -33,11 +35,28 @@ const ENC_MIN_RUNS = 5; // 調教師・父の平均を使う最低の出走数
 const ENC_SHRINK = 20; // 調教師・父の平均を全体の平均へ寄せる強さ(出走数がこの数のとき半分寄せる)
 const ENC_MAX_KEYS = 3000; // 保存する調教師・父の数の上限(多い順。1行の大きさを抑える)
 
-// 新馬未勝利 0〜オープン 4、分からなければ -1。牝馬限定のオープン以上は FILLY_LEVEL_DOWN(0.5)下げる(2026-12-23 ユーザー要望。
-// 前走 牝馬限定の重賞 → 今回 混合の重賞は少し「昇級」。docs/design/race-class.md「牝馬限定の重賞」)
-const clsLevel = (c, filly = false) => { const i = RACE_CLASSES.indexOf(c); return filly && c === "open" ? i - FILLY_LEVEL_DOWN : i; };
-// 仮想着順の勝ちタイムのクラスの物差しのキー(牝馬限定のオープン以上は "open_f"。無い式では "open" を使う)
-const clsKeyOf = (race) => { const c = raceClassOf(race) || ""; return c === "open" && isFillyOnlyRace(race) ? "open_f" : c; };
+// 新馬未勝利 0・1勝 1・2勝 2・3勝 3・オープンは OP 4・L 5・G3 6・G2 7・G1 8(2026-12-24 ユーザー要望「G1・G2・G3・L・OP にしっかり差を」。
+// og = オープンの中の格の段 0〜4。public/race-class.js の openGradeStepOf)、分からなければ -1。
+// 牝馬限定のオープン以上は FILLY_LEVEL_DOWN(0.5)下げる(2026-12-23 ユーザー要望。前走 牝馬限定の重賞 → 今回 混合の重賞は少し「昇級」。
+// docs/design/race-class.md「牝馬限定の重賞」)
+const clsLevel = (c, filly = false, og = 0) => {
+  const i = RACE_CLASSES.indexOf(c);
+  if (c !== "open") return i;
+  return i + (Number(og) > 0 ? Number(og) : 0) - (filly ? FILLY_LEVEL_DOWN : 0);
+};
+// 仮想着順の勝ちタイムのクラスの物差しのキー(2026-12-24〜 クラスの段 hist.cls〈牝馬限定は .5〉。分からなければ ""。
+// 以前は "open"・"open_f"(牝馬限定のオープン以上)などのクラス名だった)
+const clsKeyOfLevel = (level) => (Number.isFinite(level) && level >= 0 ? `L${level}` : "");
+// 物差しの無い段は、牝馬限定 → 混合の同じ格 → (オープン以上なら)OP の順で代わりを使う
+function clsSecOf(fin, courseType, level) {
+  const tries = [level];
+  if (Number.isFinite(level) && level >= 0) { tries.push(Math.ceil(level)); if (level >= 4) tries.push(4); }
+  for (const l of tries) {
+    const v = fin.cls?.[`${courseType}|${clsKeyOfLevel(l)}`];
+    if (v != null) return v;
+  }
+  return 0;
+}
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 
 // 近走の材料(2026-12-07)。runs: その馬の戦績 [{ race_id, race_date, race_number, status, finish_position, win_popularity, time_text,
@@ -56,10 +75,12 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
     const info = ctx.flatById.get(Number(x.race_id));
     const t = timeTextToSeconds(x.time_text);
     const diff = t > 0 && info?.win > 0 ? Math.round(Math.min(Math.max(t - info.win, 0), 5) * 10) / 10 : -1;
-    return [Number(x.win_popularity) || 0, Number(x.finish_position) || 0, Number(ctx.fieldSizeByRace.get(Number(x.race_id))) || 0, diff, clsLevel(info?.cls, Boolean(info?.fo))];
+    return [Number(x.win_popularity) || 0, Number(x.finish_position) || 0, Number(ctx.fieldSizeByRace.get(Number(x.race_id))) || 0, diff, clsLevel(info?.cls, Boolean(info?.fo), info?.og)];
   });
   const last = list[0];
   const jkNow = jockey ? ctx.keyOf(jockey) : "";
+  // 近3走で一番高い Rt(レーティング。2026-12-24。JRA の重賞の結果にだけ載る。重賞の予想人気の補正 rtAdjustOf の材料)
+  const rts = list.map((x) => Number(x.rating)).filter((v) => v > 0);
   return {
     prev,
     days: last ? daysBetween(String(last.race_date), date) : -1,
@@ -67,7 +88,9 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
     ctc: last && String(last.course_type || "").trim() !== String(race.course_type || "").trim() ? 1 : 0,
     tc: last && String(last.track || "").trim() !== String(race.track || "").trim() ? 1 : 0,
     sj: !last ? -1 : jkNow && last.jockey && ctx.keyOf(last.jockey) === jkNow ? 1 : 0,
-    cls: clsLevel(raceClassOf(race), isFillyOnlyRace(race)),
+    // 今回の格の段: 結果のあるレースは集計用キャッシュの値(重賞一覧で当てた格)、無ければ条件・レース名の文字と race.graded から
+    cls: clsLevel(raceClassOf(race), isFillyOnlyRace(race), ctx.flatById.get(Number(race.id))?.og ?? (raceClassOf(race) === "open" ? openGradeStepOf(race) : 0)),
+    rt: rts.length ? Math.max(...rts) : null,
   };
 }
 
@@ -94,6 +117,9 @@ export function popularityInputOf(factors, axis, partner, hist, pedigree = null)
 
 const lg = (v) => Math.log(Math.max(1, v));
 const z = (v) => (v == null ? 0 : (v - 50) / 10);
+
+// 特徴の並びの中の「前走で人気より着順が良かった」(lg(前走の人気)−lg(前走の着順))の位置。仮想着順ではプラスにしない(2026-12-24)
+export const BEAT_POP_INDEX = 31;
 
 // 材料 → 特徴の数の並び。enc: 調教師・父の平均({ tr: { キー: 値 }, sr: {...} }。値は人気の付き方〈1番人気=1・最下位=0〉の平均−0.5)。
 // 順番を変えたら POPULARITY_VERSION を上げる
@@ -267,7 +293,42 @@ export function buildPopularityModel(races) {
     const beta = scored.length >= 100 ? fitOddsBeta(scored) : null;
     if (beta) ob[local ? 1 : 0] = beta;
   }
-  return { v: POPULARITY_VERSION, w: wr, odds, ob, enc, races: usable.length };
+  return { v: POPULARITY_VERSION, w: wr, odds, ob, enc, races: usable.length, rt: buildRtAdjust(usable, wr, enc) };
+}
+
+// ---- 重賞の Rt の補正(2026-12-24 ユーザー要望「Rt が出るのは重賞だけなので、重賞の予想人気の精度が上がればいい」・仕様確認済み) ----
+// 重賞(G3 以上。クラスの段 hist.cls が 5.5 以上 = G3牝 以上)で、出走馬の3頭以上に近3走の Rt があるレースだけ、
+// 点 s' = c × s + a × (Rt − 出走馬の Rt の平均)÷ 5 + b × (Rt が無い) にする。c・a・b は過去のそういう重賞の実際の人気の並びから学ぶ。
+// そういう重賞が RT_MIN_RACES に届くまでは学ばず使わない(w: null。races に今の数)。Rt は 2026-12-12 から取り込み始めたため少ない
+const RT_MIN_RACES = 100;
+const RT_MIN_HORSES = 3;
+const RT_MIN_CLS = 5.5;
+const isRtRace = (inputs) => (inputs[0]?.hist?.cls ?? -1) >= RT_MIN_CLS && inputs.filter((h) => h?.hist?.rt > 0).length >= RT_MIN_HORSES;
+function rtFeaturesOf(inputs, s) {
+  const rts = inputs.map((h) => h?.hist?.rt).filter((v) => v > 0);
+  const mean = rts.reduce((a, b) => a + b, 0) / rts.length;
+  return inputs.map((h, i) => (h?.hist?.rt > 0 ? [s[i], (h.hist.rt - mean) / 5, 0] : [s[i], 0, 1]));
+}
+function buildRtAdjust(usable, w, enc) {
+  const rows = usable.filter((r) => isRtRace(r.horses.map((h) => h.input)));
+  if (rows.length < RT_MIN_RACES) return { w: null, races: rows.length, min: RT_MIN_RACES };
+  const data = rows.map((r) => {
+    const inputs = r.horses.map((h) => h.input);
+    const s = inputs.map((h) => dotW(popularityFeatures(h, enc), w));
+    return { X: rtFeaturesOf(inputs, s), pop: r.horses.map((h) => h.pop) };
+  });
+  const rw = fitPlackettLuce(data);
+  if (!rw.every(Number.isFinite)) return { w: null, races: rows.length, min: RT_MIN_RACES };
+  if (rw[0] < 0) rw[0] = 0; // 今の点の向きは逆にしない
+  return { w: rw.map((x) => Math.round(x * 1e6) / 1e6), races: rows.length, min: RT_MIN_RACES };
+}
+
+// 予想人気の点(出走馬の並び)。重賞の Rt の補正が使えるレースなら補正する
+function popularityScoresOf(model, inputs) {
+  const s = inputs.map((h) => dotW(popularityFeatures(h, model.enc), model.w));
+  const rw = model.rt?.w;
+  if (!Array.isArray(rw) || !isRtRace(inputs)) return s;
+  return rtFeaturesOf(inputs, s).map((x) => dotW(x, rw));
 }
 
 // 予想人気の順位のオッズの目安。表に無い人気は、表にある一つ上の人気から1つ下がるごとに15%ずつ上げる
@@ -283,7 +344,7 @@ function oddsOf(model, local, n, rank) {
 // 式が無い・古い・頭数が足りなければ null
 export function predictPopularity(model, inputs, { local = false } = {}) {
   if (!model || model.v !== POPULARITY_VERSION || !Array.isArray(model.w) || !inputs || inputs.length < 2) return null;
-  const s = inputs.map((h) => popularityFeatures(h, model.enc).reduce((t, v, i) => t + v * (model.w[i] || 0), 0));
+  const s = popularityScoresOf(model, inputs);
   const order = s.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[1]);
   const out = new Array(inputs.length);
   const beta = model.ob?.[local ? 1 : 0];
@@ -317,9 +378,11 @@ const FIN_GAP_MAX = 10;   // 勝ち馬との差がこれ(秒)を超える馬は�
 const finBand = (n) => (n <= 10 ? 0 : n <= 14 ? 1 : 2);
 const finBaseKey = (track, ct, dist, cond) => (cond ? `${track}|${ct}|${dist}|${cond}` : `${track}|${ct}|${dist}`);
 const dotW = (x, w) => x.reduce((t, v, i) => t + v * (w[i] || 0), 0);
+// 仮想着順の材料 = 予想人気の材料 + 予想人気の点。予想人気の点からは「前走で人気より着順が良かった」の分を除く
+// (2026-12-24 ユーザー要望。馬の場合はプラスに扱わない。予想人気では実際に人気になりやすいので今のまま)
 const finFeatures = (input, popModel) => {
   const f = popularityFeatures(input, popModel.enc);
-  return [...f, dotW(f, popModel.w)];
+  return [...f, dotW(f, popModel.w) - (f[BEAT_POP_INDEX] || 0) * (popModel.w[BEAT_POP_INDEX] || 0)];
 };
 
 // rows: buildPopularityModel と同じ popularity_rows(id 付き)、popModel: 作ったばかりの予想人気の式、
@@ -330,8 +393,16 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
   const usable = (rows || []).filter((r) => r && r.horses?.length >= 5 && r.horses.every((h) => h.fin > 0));
   if (usable.length < MIN_RACES) return null;
   const X = usable.map((r) => r.horses.map((h) => finFeatures(h.input, popModel)));
-  const w = fitPlackettLuce(usable.map((r, i) => ({ X: X[i], pop: r.horses.map((h) => h.fin) })), 1e-2, 30, FIN_DEPTH);
+  let w = fitPlackettLuce(usable.map((r, i) => ({ X: X[i], pop: r.horses.map((h) => h.fin) })), 1e-2, 30, FIN_DEPTH);
   if (!w.every(Number.isFinite)) return null;
+  // 「前走で人気より着順が良かった」はプラスにしない(2026-12-24 ユーザー要望。実力以上の結果として扱う)。
+  // 学んだ向きがプラスなら、その材料を 0 にして学び直す(その重みは 0 のまま)
+  if (w[BEAT_POP_INDEX] > 0) {
+    const X0 = X.map((xs) => xs.map((x) => x.map((v, k) => (k === BEAT_POP_INDEX ? 0 : v))));
+    w = fitPlackettLuce(usable.map((r, i) => ({ X: X0[i], pop: r.horses.map((h) => h.fin) })), 1e-2, 30, FIN_DEPTH);
+    if (!w.every(Number.isFinite)) return null;
+    w[BEAT_POP_INDEX] = 0;
+  }
   // 勝ちタイムの平均
   const sums = new Map();
   const add = (m, k, v) => { const c = m.get(k) || [0, 0]; c[0] += v; c[1]++; m.set(k, c); };
@@ -361,7 +432,7 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
   const gmD = new Map();
   for (const { r, i, race, times, dist, wt } of timed) {
     const k = base[finBaseKey(race.track, race.course_type, dist, race.track_condition || null)] ? finBaseKey(race.track, race.course_type, dist, race.track_condition || null) : finBaseKey(race.track, race.course_type, dist, null);
-    if (base[k]) add(cls, `${race.course_type}|${clsKeyOf(race)}`, (wt - base[k][0]) / (dist / 1000));
+    if (base[k]) add(cls, `${race.course_type}|${clsKeyOfLevel(r.horses[0]?.input?.hist?.cls)}`, (wt - base[k][0]) / (dist / 1000));
     const s = X[i].map((x) => dotW(x, w));
     const order = s.map((v, j) => [v, j]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
     const band = finBand(r.horses.length);
@@ -387,7 +458,7 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
   let gn = 0, gx = 0, gy = 0, gxx = 0, gxy = 0;
   for (const { r, i, race, times, dist, wt } of timed) {
     const km = dist / 1000;
-    const winPred = winTimeOf({ base, cls: clsOut }, race, race.track_condition || null);
+    const winPred = winTimeOf({ base, cls: clsOut }, race, race.track_condition || null, r.horses[0]?.input?.hist?.cls);
     const top = topTimeScoreOf(r.horses.map((h) => h.input));
     if (winPred !== null && top !== null) { txy += ((wt - winPred) / km) * top; txx += top * top; }
     const s = X[i].map((x) => dotW(x, w));
@@ -418,14 +489,12 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
   };
 }
 
-// 1着のタイムの物差し(勝ちタイムの平均+クラスの差)。無ければ null
-function winTimeOf(fin, race, cond) {
+// 1着のタイムの物差し(勝ちタイムの平均+クラスの差)。level: 今回のクラスの段(hist.cls)。無ければ null
+function winTimeOf(fin, race, cond, level) {
   const dist = Number(race?.distance);
   if (!(dist > 0)) return null;
   const b = fin.base?.[finBaseKey(race.track, race.course_type, dist, cond)] || fin.base?.[finBaseKey(race.track, race.course_type, dist, null)];
-  const ck = clsKeyOf(race);
-  const clsSec = fin.cls?.[`${race.course_type}|${ck}`] ?? (ck === "open_f" ? fin.cls?.[`${race.course_type}|open`] : null) ?? 0;
-  return b ? b[0] + clsSec * (dist / 1000) : null;
+  return b ? b[0] + clsSecOf(fin, race.course_type, level) * (dist / 1000) : null;
 }
 
 // 出走馬の補正タイムの点(データのある馬)の上位3頭の平均−50。1頭も無ければ null
@@ -446,7 +515,7 @@ export function predictFinish(model, inputs, race) {
   const km = dist / 1000;
   const cond = race?.track_condition || "良";
   const top = topTimeScoreOf(inputs);
-  const base = winTimeOf(fin, race, cond);
+  const base = winTimeOf(fin, race, cond, inputs[0]?.hist?.cls);
   const winTime = base === null ? null : base + (top !== null ? (fin.ta || 0) * top * km : 0);
   const band = finBand(inputs.length);
   // 順位ごとの物差し(表に無い順位は一つ上の順位)。並び・タイムの計算は public/finish-calc.js(画面と共用。2026-12-22)
@@ -574,12 +643,13 @@ export function analyzePopularity(model, rows, { days = REVIEW_DAYS } = {}) {
   const recent = usable.filter((r) => r.date >= from);
   const total = FEATURE_GROUPS.reduce((t, g) => t + g[2], 0);
   const acc = new Map(REVIEW_CATEGORIES.map(([key]) => [key, { n: 0, abs: 0, bias: 0, oddsLog: [], within: 0 }]));
-  const summary = { races: 0, top1: 0, top1in3: 0, odds_races: 0 };
+  // rt_races・rt_min・rt_on(2026-12-24): 重賞の Rt の補正を学べる重賞の数・使い始める数・使っているか
+  const summary = { races: 0, top1: 0, top1in3: 0, odds_races: 0, rt_races: model.rt?.races ?? 0, rt_min: model.rt?.min ?? RT_MIN_RACES, rt_on: Array.isArray(model.rt?.w) };
   const misses = [];
   for (const r of recent) {
     const X = r.horses.map((h) => popularityFeatures(h.input, model.enc));
     if (X[0].length !== total) return null; // 並びと組が合わない(直し忘れ)
-    const s = X.map((x) => x.reduce((t, v, i) => t + v * (model.w[i] || 0), 0));
+    const s = popularityScoresOf(model, r.horses.map((h) => h.input));
     const order = s.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[1]);
     const pred = new Array(s.length);
     order.forEach((i, k) => (pred[i] = k + 1));

@@ -106,3 +106,14 @@ test("牝馬限定の重賞: 格の表示に「牝」。昇級・降級は付け
   assert.equal(raceClassInfo(nar).label, "Jpn1牝");
   assert.equal(classChange(narMix, nar), null);
 });
+
+test("オープンの中の格の段(openGradeStepOf。2026-12-24): OP 0・L 1・G3 2・G2 3・G1 4。重賞一覧の格・地方の Jpn・地方重賞", async () => {
+  const { openGradeStepOf } = await import("../public/race-class.js");
+  assert.equal(openGradeStepOf({ track: "中山", class_flags: "3歳以上 オープン （国際）（指定） G1", race_name: "有馬記念" }), 4);
+  assert.equal(openGradeStepOf({ track: "東京", class_flags: "3歳以上 オープン G2", race_name: "" }), 3);
+  assert.equal(openGradeStepOf({ track: "東京", class_flags: "3歳以上 オープン", race_name: "ジャパンカップ", graded: { grade: "G1", is_jump: false } }), 4);
+  assert.equal(openGradeStepOf({ track: "京都", class_flags: "3歳以上 オープン (L)", race_name: "" }), 1);
+  assert.equal(openGradeStepOf({ track: "京都", class_flags: "3歳以上 オープン", race_name: "" }), 0);
+  assert.equal(openGradeStepOf({ track: "大井", class_flags: "", race_name: "東京大賞典(Jpn1)" }) >= 0, true);
+  assert.equal(openGradeStepOf(null), 0);
+});
