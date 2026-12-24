@@ -30,6 +30,14 @@ const COURSE_SHAPES = {
   "金沢|ダート": [1200, 236], "笠松|ダート": [1100, 201], "名古屋|ダート": [1180, 240], "園田|ダート": [1051, 213],
   "姫路|ダート": [1200, 230], "高知|ダート": [1100, 200], "佐賀|ダート": [1100, 200],
 };
+// 芝スタートのダート戦(2026-12-24 ユーザー要望)。キー = 競馬場|距離、値 = スタートから芝を走るおよその長さ(m。目安)。
+// ここに無いダート戦はダートスタート。数字は手で入れたおおよそなので、違っていたらここを直す
+export const TURF_START_DIRT = {
+  "東京|1600": 150, "中山|1200": 100, "京都|1400": 100, "阪神|1400": 100, "阪神|2000": 100,
+  "中京|1400": 100, "新潟|1200": 100, "福島|1150": 100,
+};
+// コースの色(芝・ダート)。帯の色と、隊列の図の地面の色
+const SURFACE_COLORS = { 芝: { band: "#9cc98a", ground: "#eef5e6" }, ダート: { band: "#cfae84", ground: "#f4ece0" } };
 // 回りの既定(レースに回りが無いとき)。ここに無い競馬場は右回り
 const LEFT_TRACKS = new Set(["東京", "中京", "新潟", "船橋", "川崎", "浦和", "盛岡"]);
 const JRA_TRACKS = new Set(JRA_TRACK_LIST); // public/race-class.js の一覧(2026-12-23 に一本化)
@@ -61,10 +69,12 @@ const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
 export function courseShapeOf(track, courseType, distance) {
   const t = String(track || "").trim();
-  const ct = String(courseType || "").includes("ダ") ? "ダート" : "芝";
-  if (t === "新潟" && ct === "芝" && Number(distance) === 1000) return { straightOnly: true, lap: 1000, straight: 1000 };
+  const ct = String(courseType || "").includes("ダ") ? "ダート" : "芝"; // 障害は芝
+  // surface = 芝/ダート(色分け)。turfStart = 芝スタートのダート戦で、スタートから芝を走る長さ(m。無ければ 0)
+  const turfStart = ct === "ダート" ? TURF_START_DIRT[`${t}|${Number(distance)}`] || 0 : 0;
+  if (t === "新潟" && ct === "芝" && Number(distance) === 1000) return { straightOnly: true, lap: 1000, straight: 1000, surface: ct, turfStart };
   const s = COURSE_SHAPES[`${t}|${ct}`] || COURSE_SHAPES[`${t}|ダート`] || (JRA_TRACKS.has(t) ? [1700, 350] : [1200, 230]);
-  return { straightOnly: false, lap: s[0], straight: s[1] };
+  return { straightOnly: false, lap: s[0], straight: s[1], surface: ct, turfStart };
 }
 
 // horses: [{ num, waku, style, rank, time }](time は仮想着順のゴールタイム。秒。無ければ null)
@@ -264,21 +274,31 @@ export function mountRaceSim(root, sim) {
     g.fillText(String(h.num ?? ""), x, y + 0.5);
   };
 
+  // 芝・ダートの色(2026-12-24 ユーザー要望)。芝スタートのダート戦は、スタートから芝の部分だけ芝の色
+  const surfaceAt = (x) => (x < (c.turfStart || 0) ? "芝" : c.surface === "ダート" ? "ダート" : "芝");
   const drawTrack = () => {
     ctx.clearRect(0, 0, W, H);
     ctx.lineCap = "round";
-    const pathOf = (lane) => {
+    // u0 から len m ぶんの道(既定は1周)
+    const pathOf = (lane, u0 = 0, len = c.lap) => {
       ctx.beginPath();
-      const steps = 240;
+      const steps = Math.max(8, Math.round((240 * len) / c.lap));
       for (let i = 0; i <= steps; i++) {
-        const p = toScreen(coursePoint(c, (c.lap * i) / steps, lane));
+        const p = toScreen(coursePoint(c, u0 + (len * i) / steps, lane));
         if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
       }
     };
+    const bandWidth = Math.max(12, 18 * scale);
     pathOf(4.5);
-    ctx.strokeStyle = "#9cc98a";
-    ctx.lineWidth = Math.max(12, 18 * scale);
+    ctx.strokeStyle = SURFACE_COLORS[surfaceAt(Infinity)].band;
+    ctx.lineWidth = bandWidth;
     ctx.stroke();
+    if (c.turfStart > 0) {
+      ctx.lineCap = "butt";
+      pathOf(4.5, uOf(sim, 0), Math.min(c.turfStart, sim.distance));
+      ctx.strokeStyle = SURFACE_COLORS.芝.band; ctx.lineWidth = bandWidth; ctx.stroke();
+      ctx.lineCap = "round";
+    }
     pathOf(-1.3); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2; ctx.stroke();
     // ゴール(赤)とスタート(青)
     const mark = (u, color, label) => {
@@ -307,7 +327,6 @@ export function mountRaceSim(root, sim) {
     }
     // 隊列(先頭からの差。横は m、縦は内外)
     sctx.clearRect(0, 0, W, SH);
-    sctx.fillStyle = "#f6f4ee"; sctx.fillRect(0, 0, W, SH);
     const leadX = Math.max(...rows.map((h) => h.x));
     // 見る位置: 先頭が START_VIEW m 進むまではスタートの地点を後ろの端に置き、ゲートから馬が出ていくように見せる(2026-12-22)。その後は先頭に付いていく
     const cam = Math.max(leadX, START_VIEW);
@@ -317,6 +336,12 @@ export function mountRaceSim(root, sim) {
     if (stripDir == null || dtReal == null) stripDir = want; // 最初・つまみで動かしたときはすぐ合わせる
     else stripDir += Math.max(-1, Math.min(1, want - stripDir)) * Math.min(1, dtReal / 0.3);
     const gx = (g) => W / 2 + stripDir * (W / 2 - pad - ((W - 2 * pad) * g) / maxGap);
+    // 地面の色: 芝・ダート。芝スタートのダート戦は、芝の部分(スタートからの距離が turfStart 未満 = 先頭からの差が cam − turfStart より大きい所)だけ芝の色
+    sctx.fillStyle = SURFACE_COLORS[surfaceAt(Infinity)].ground; sctx.fillRect(0, 0, W, SH);
+    if (c.turfStart > 0 && cam - c.turfStart < maxGap) {
+      const a = Math.max(0, Math.min(W, gx(cam - c.turfStart))), b = stripDir > 0 ? 0 : W; // 境目が先頭より前なら図の端まで芝
+      sctx.fillStyle = SURFACE_COLORS.芝.ground; sctx.fillRect(Math.min(a, b), 0, Math.abs(a - b), SH);
+    }
     sctx.strokeStyle = "#ddd"; sctx.lineWidth = 1; sctx.fillStyle = "#888"; sctx.font = "10px sans-serif"; sctx.textAlign = "center";
     const stepM = maxGap > 60 ? 20 : maxGap > 30 ? 10 : 5;
     for (let g = 0; g <= maxGap; g += stepM) {

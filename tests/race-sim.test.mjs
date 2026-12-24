@@ -84,4 +84,12 @@ test("coursePoint・courseShapeOf: 1周で元の点に戻る。新潟芝1000は�
   assert.ok(Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6);
   assert.equal(courseShapeOf("新潟", "芝", 1000).straightOnly, true);
   assert.equal(courseShapeOf("高知", "ダート", 1400).lap, 1100);
+  // 芝・ダートと芝スタート(2026-12-24)
+  assert.equal(courseShapeOf("東京", "芝", 1600).surface, "芝");
+  assert.equal(courseShapeOf("東京", "芝", 1600).turfStart, 0);
+  assert.equal(courseShapeOf("東京", "ダート", 1600).surface, "ダート");
+  assert.equal(courseShapeOf("東京", "ダート", 1600).turfStart, 150);
+  assert.equal(courseShapeOf("東京", "ダート", 1400).turfStart, 0);
+  assert.equal(courseShapeOf("中山", "障害", 3200).surface, "芝");
+  assert.equal(courseShapeOf("大井", "ダート", 1200).turfStart, 0);
 });
