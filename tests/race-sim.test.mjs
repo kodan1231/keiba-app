@@ -93,3 +93,21 @@ test("coursePoint・courseShapeOf: 1周で元の点に戻る。新潟芝1000は�
   assert.equal(courseShapeOf("中山", "障害", 3200).surface, "芝");
   assert.equal(courseShapeOf("大井", "ダート", 1200).turfStart, 0);
 });
+
+test("buildRaceSim: 内外の位置が急に飛ばない(2026-12-25)。つまみで飛んでも同じ位置", () => {
+  const styles = ["逃げ", "先行", "先行", "差し", "差し", "差し", "追込", "先行", "差し", "追込", "先行", "差し", "逃げ", "差し", "追込", "先行"];
+  const horses = styles.map((s, i) => ({ num: i + 1, waku: Math.ceil((i + 1) / 2), style: s, rank: ((i * 7) % 16) + 1, time: null }));
+  for (const [track, distance] of [["中山", 2500], ["東京", 1600], ["京都", 1200]]) {
+    const sim = buildRaceSim({ distance, track, courseType: "芝", paceType: "M", horses });
+    const dt = 4 / 60; // ×4 の速さの1コマ
+    let prev = null, worst = 0;
+    for (let t = 0; t <= sim.duration; t += dt) {
+      const m = new Map(sim.at(t).map((r) => [r.num, r.lane]));
+      if (prev) for (const [k, v] of m) worst = Math.max(worst, Math.abs(v - prev.get(k)));
+      prev = m;
+    }
+    assert.ok(worst <= 0.3, `${track}${distance}: 1コマで ${worst.toFixed(2)} 頭分動いた`);
+    const t = sim.duration * 0.6;
+    assert.deepEqual(sim.at(t).map((r) => r.lane), sim.at(t).map((r) => r.lane));
+  }
+});

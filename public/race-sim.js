@@ -65,6 +65,11 @@ const MAX_LANE = 7;
 const START_VIEW = 25; // 隊列の図で、スタート直後に映す長さ(m)
 const END_RANK = 5; // この着順の馬がゴールしたら終わり
 
+const AVOID_STEP = 0.1;   // 重ならないようにずらす位置を計算する間隔(秒)
+const AVOID_NEAR = 1.5;   // 前後の差がこれ以内(m)なら内外に1頭分(約1.5m)の間隔を取る
+const AVOID_FAR = 4;      // これより離れていればよけない(m)
+const AVOID_RETURN = 1;   // よけた馬が元の線へ戻る速さ(1秒に何頭分)
+const AVOID_PUSH = 4;     // よけるときの横の速さの上限(1秒に何頭分)
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
 export function courseShapeOf(track, courseType, distance) {
@@ -141,7 +146,8 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
   };
   // 5着の馬がゴールしたところで終える(2026-12-22 ユーザー要望。5頭未満は最後の馬まで)
   const duration = [...sims].sort((a, b) => a.rank - b.rank)[Math.min(END_RANK, sims.length) - 1].time;
-  const at = (t) => {
+  // ずらす前の並び(内外は脚質・位置取りの線)
+  const baseRows = (t) => {
     const lead = leadAt(Math.max(0, t));
     const s = Math.min(1, Math.max(0, lead / D));
     // form: ゲートの並びの残り具合(1 = ゲートの中・0 = 隊列ができた。隊列の図の縦の位置に使う)
@@ -151,19 +157,54 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
       const x = Math.min(D, Math.max(0, lead - gap));
       return { num: h.num, waku: h.waku, rank: h.rank, x, gap, lane: Math.min(MAX_LANE, laneAt(s, h)), gateFrac: h.gateFrac, form, done: x >= D };
     });
-    if (form > 0.05) return rows.sort((a, b) => b.x - a.x); // ゲートを出たばかりの間はずらさない(ゲートの並びのまま)
-    // 同じ位置で重ならないよう、近い馬(2.5m 以内)が同じ線にいれば外へずらす(前の馬から順に)
-    rows.sort((a, b) => b.x - a.x);
-    const placed = [];
-    for (const r of rows) {
-      if (r.done) continue; // ゴールした馬はずらさない
-      let lane = r.lane;
-      for (let k = 0; k < 10; k++) {
-        if (!placed.some((p) => Math.abs(p.x - r.x) < 2.5 && Math.abs(p.lane - lane) < 0.9)) break;
-        lane += 1;
+    return rows.sort((a, b) => b.x - a.x);
+  };
+  // 重ならないようにする(2026-12-25 ユーザー要望で作り直し)。レース全体を AVOID_STEP 秒ごとに前から順に置いていく:
+  // ・近い馬との間に要る内外の間隔は、前後の差が AVOID_NEAR m 以内で1頭分、AVOID_FAR m まで離れるにつれて 0 へ(近づくほど少しずつよける)
+  // ・内にいる馬は内へ、外にいる馬は外へよける(内の柵より内へは行かない)
+  // ・よけた馬は、元の線(脚質・位置取りの線。ゲートから位置取りへ移る間も含む)からのずれを1秒に AVOID_RETURN 頭分の速さで戻す。
+  //   ゲートを出た直後から効かせる(列ができてから始めると、始まった瞬間にまとめて横へ飛んだ)。求める間隔は列ができるにつれて増やす。ゴールした馬はそのまま
+  // 以前はその場で「2.5m 以内で同じ線なら1頭分外」と決めていたため、近づいた瞬間・離れた瞬間に横へ飛んでいた。
+  // 先に計算するので、つまみ・角のボタンで飛んでも同じ位置になる
+  const needOf = (dx) => (dx <= AVOID_NEAR ? 1 : dx >= AVOID_FAR ? 0 : 1 - (dx - AVOID_NEAR) / (AVOID_FAR - AVOID_NEAR));
+  const offSteps = [];
+  {
+    let cur = new Map();
+    for (let i = 0; i * AVOID_STEP <= duration + AVOID_STEP; i++) {
+      const rows = baseRows(i * AVOID_STEP);
+      const next = new Map();
+      const placed = [];
+      for (const r of rows) {
+        const prevOff = cur.get(r.num) || 0;
+        if (r.done) { next.set(r.num, prevOff); continue; }
+        let lane = r.lane + prevOff - Math.sign(prevOff) * Math.min(Math.abs(prevOff), AVOID_RETURN * AVOID_STEP);
+        for (let pass = 0; pass < 6; pass++) {
+          let moved = false;
+          for (const p of placed) {
+            const need = needOf(Math.abs(p.x - r.x)) * (1 - r.form); // ゲートの中(並びが1頭分より狭い)は求めず、列ができるにつれて
+            if (need <= 0 || Math.abs(lane - p.lane) >= need - 1e-9) continue;
+            lane = lane < p.lane && p.lane - need >= 0 ? p.lane - need : p.lane + need;
+            moved = true;
+          }
+          if (!moved) break;
+        }
+        lane = Math.min(MAX_LANE + 2, Math.max(0, lane));
+        // よけるときも横へは1秒に AVOID_PUSH 頭分まで(押し合いで一度に動きすぎないように)
+        const lim = AVOID_PUSH * AVOID_STEP;
+        lane = r.lane + prevOff + Math.max(-lim, Math.min(lim, lane - r.lane - prevOff));
+        next.set(r.num, lane - r.lane);
+        placed.push({ x: r.x, lane });
       }
-      r.lane = Math.min(MAX_LANE + 2, lane);
-      placed.push(r);
+      offSteps.push(next);
+      cur = next;
+    }
+  }
+  const at = (t) => {
+    const rows = baseRows(t);
+    const f = Math.max(0, t) / AVOID_STEP, i = Math.min(offSteps.length - 1, Math.floor(f)), j = Math.min(offSteps.length - 1, i + 1), w = f - Math.floor(f);
+    for (const r of rows) {
+      const o = (offSteps[i].get(r.num) || 0) * (1 - w) + (offSteps[j].get(r.num) || 0) * w;
+      r.lane = Math.min(MAX_LANE + 2, Math.max(0, r.lane + o));
     }
     return rows;
   };
