@@ -63,7 +63,7 @@ const DEFAULT_SPEED = 16.5; // 1着のタイムが無いときの速さ(m/秒)
 const DEFAULT_GAP_SEC = 0.3; // タイムが無いときの1着順あたりの差(秒)
 const MAX_LANE = 7;
 const START_VIEW = 25; // 隊列の図で、スタート直後に映す長さ(m)
-const END_RANK = 5; // この着順の馬がゴールしたら終わり
+const END_RANK = 1; // この着順の馬がゴールしたら終わり(2026-12-25〜 1着。以前は5着)
 
 const AVOID_STEP = 0.1;   // 重ならないようにずらす位置を計算する間隔(秒)
 const AVOID_NEAR = 1.5;   // 前後の差がこれ以内(m)なら内外に1頭分(約1.5m)の間隔を取る
@@ -144,7 +144,7 @@ export function buildRaceSim({ distance, track, courseType, direction, paceType,
     if (s > straightFrom && h.early > h.final + 2) return h.lane + 2 * smooth((s - straightFrom) / (1 - straightFrom) * 2);
     return h.lane;
   };
-  // 5着の馬がゴールしたところで終える(2026-12-22 ユーザー要望。5頭未満は最後の馬まで)
+  // 1着の馬がゴールしたところで終える(2026-12-25 ユーザー要望。以前〈2026-12-22〜〉は5着の馬〈5頭未満は最後の馬〉まで)
   const duration = [...sims].sort((a, b) => a.rank - b.rank)[Math.min(END_RANK, sims.length) - 1].time;
   // ずらす前の並び(内外は脚質・位置取りの線)
   const baseRows = (t) => {

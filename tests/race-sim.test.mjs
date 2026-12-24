@@ -12,7 +12,7 @@ const base = { distance: 1600, track: "東京", courseType: "芝", direction: nu
 
 test("buildRaceSim: スタートは全頭0m、各馬のゴールタイムでちょうどゴール", () => {
   const sim = buildRaceSim(base);
-  assert.equal(sim.duration, 97.0);
+  assert.equal(sim.duration, 96.0); // 1着のタイム(2026-12-25〜。以前は5着の 97.0)
   for (const h of sim.at(0)) assert.equal(h.x, 0);
   for (const h of horses) {
     const row = sim.at(h.time).find((r) => r.num === h.num);
@@ -54,9 +54,9 @@ test("buildRaceSim: ゲートから止まった状態で出て、出た直後は
   assert.ok(sim.at(60).every((r) => r.form === 0));
 });
 
-test("buildRaceSim: 5着の馬がゴールしたところで終わる", () => {
+test("buildRaceSim: 1着の馬がゴールしたところで終わる(2026-12-25〜)", () => {
   const six = [1, 2, 3, 4, 5, 6].map((i) => ({ num: i, waku: i, style: "差し", rank: i, time: 95 + i * 0.2 }));
-  assert.equal(buildRaceSim({ ...base, horses: six }).duration, 96.0);
+  assert.equal(buildRaceSim({ ...base, horses: six }).duration, 95.2);
 });
 
 test("buildRaceSim: タイムが無ければ既定の速さ、材料が足りなければ null", () => {
