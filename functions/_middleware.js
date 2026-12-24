@@ -22,7 +22,7 @@
 // 追加のリダイレクト処理は一切不要になった。詳細はdocs/DESIGN.md
 // 「トップページ(/)の表示について」参照。
 import {
-  verifySessionToken, isAdminUsername, verifyApiToken, serviceGuardResponse, resolveGuest,
+  verifySessionToken, isAdminUsername, verifyApiToken, touchUserActivity, serviceGuardResponse, resolveGuest,
   appRoleOf, pageRedirect, blockedOnMain, adminPublicApi, notFoundJson, readGuestCookie, createGuestCookie, getGuestSettings, randomToken,
   isD1LimitError, isD1LimitReached, d1LimitResponse,
 } from "./api/_shared.js";
@@ -273,6 +273,8 @@ async function handle(context) {
       context.data.userId = session.userId;
       context.data.username = session.username;
       context.data.isAdmin = isAdminUsername(env, session.username);
+      // 最終操作日時(2026-12-25。_lib/auth.js の touchUserActivity。10分に1回まで。応答は待たせない)
+      try { context.waitUntil?.(touchUserActivity(env.DB, session.userId)); } catch { /* 記録の失敗で操作を止めない */ }
       // 管理者用アプリは管理者だけ(画面はログイン画面に戻し「管理者のアカウントで」と出す。public/auth.js)
       if (role === "admin" && !context.data.isAdmin) {
         return new Response(JSON.stringify({ error: "admin_only" }), { status: 403, headers: { "Content-Type": "application/json" } });

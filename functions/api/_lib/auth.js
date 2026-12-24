@@ -150,6 +150,28 @@ export async function createSessionToken(env, { userId, username }) {
   return { token, maxAgeSeconds: 60 * 60 * 24 * SESSION_DAYS };
 }
 
+// 最終操作日時(users.last_active_at。2026-12-25 ユーザー要望)。ログインしている人の API の呼び出しのたびに、ミドルウェアが waitUntil で呼ぶ。
+// D1 の書き込みを増やさないよう、1人につき ACTIVITY_INTERVAL_MIN 分に1回まで: 同じ実行環境では覚えた時刻で飛ばし、SQL の条件でも
+// 前の記録から10分たっていない行は書き換えない(主キーで1行読むだけ。1人1日最大144行の書き込み)。列が無い・失敗しても握りつぶす
+const ACTIVITY_INTERVAL_MIN = 10;
+const lastActivityWrite = new Map(); // userId → 最後に書きに行った時刻(ミリ秒)
+export async function touchUserActivity(db, userId, now = Date.now()) {
+  if (!db || !Number.isInteger(userId)) return false;
+  const prev = lastActivityWrite.get(userId);
+  if (prev != null && now - prev < ACTIVITY_INTERVAL_MIN * 60 * 1000) return false;
+  lastActivityWrite.set(userId, now);
+  try {
+    await db.prepare(
+      `UPDATE users SET last_active_at = datetime('now')
+        WHERE id = ? AND (last_active_at IS NULL OR last_active_at < datetime('now', '-${ACTIVITY_INTERVAL_MIN} minutes'))`
+    ).bind(userId).run();
+    return true;
+  } catch (e) {
+    console.error("last_active_at update failed", e);
+    return false;
+  }
+}
+
 export async function verifySessionToken(cookieHeader, secret) {
   if (!cookieHeader) return null;
   // 名前の頭を揃えて読む(別の Cookie の名前の末尾が「session」でも拾わない)

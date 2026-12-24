@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS users (
                        -- 新規登録時は登録日時を初期値としてセットする。管理画面の
                        -- 登録ユーザー一覧で表示する。詳細はdocs/DESIGN.md「認証・
                        -- 複数ユーザー対応」参照。
+  last_active_at TEXT, -- 2026-12-25追加: 最終操作日時。ログインしている人の API の呼び出しで、10分に1回まで更新(_lib/auth.js の touchUserActivity)
   password_reset_pending INTEGER NOT NULL DEFAULT 0,
                        -- 2026-09-10追加: 管理者がこのユーザーのパスワードをリセットすると1になる。
                        -- 本人が自分でパスワードを変更すると0へ戻る。1の間は全画面共通の

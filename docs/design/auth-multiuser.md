@@ -19,7 +19,17 @@
   表示にならないようにするため)。この更新に失敗してもログイン処理自体は失敗させない
   (致命的でない付随処理として扱う)。管理画面(`admin.html`)の登録ユーザー一覧に
   「最終ログイン日時(JST)」列として表示する(`functions/api/admin/users.js`が返し、
-  `public/admin.js`が`created_at`と同じ方式でJSTに変換して表示する)
+  `public/admin.js`が`created_at`と同じ方式でJSTに変換して表示する)。
+  2026-12-25〜 管理画面の列は下の「最終操作日時」に替えた(last_login_at は記録を続け、最終操作日時が無い人の代わりに出す)
+- **最終操作日時(`users.last_active_at`。2026-12-25〜 ユーザー要望「ほんとのログインではなく最終操作時刻に」)**: ログインしている人
+  (セッションの Cookie・個人用アクセストークン)の API の呼び出しのたびに、`functions/_middleware.js` が `waitUntil` で
+  `_lib/auth.js` の `touchUserActivity` を呼ぶ(応答は待たせない)。D1 の書き込みを増やさないよう **1人につき10分に1回まで**:
+  同じ実行環境では最後に書きに行った時刻を覚えて飛ばし、SQL も「前の記録から10分たっていない行は書き換えない」条件付き
+  (`UPDATE users SET last_active_at = datetime('now') WHERE id = ? AND (last_active_at IS NULL OR last_active_at < datetime('now','-10 minutes'))`)。
+  主キーで1行読むだけ(手元の EXPLAIN で `SEARCH users USING INTEGER PRIMARY KEY`)。見積もり: 書き込みは1人1日最大144行、
+  読み取りは実行環境の数×6回/時×人数程度(数人なら1日数千行未満)。ゲスト・夜間の計算(cron)は記録しない。失敗しても操作は止めない。
+  管理画面の登録ユーザー一覧に「最終操作日時(JST)」として出す(最大10分ずれる。記録がまだ無い人・最終ログインの方が新しい人は最終ログイン日時)。
+  マイグレーション `users_last_active`(列を足すだけ)。適用前は `functions/api/admin/users.js` が列なしで読み直す
 - **ユーザーの切り替え(2026-12-23〜)**: その端末で一度ログイン(または新規登録)したユーザーを最大5人まで覚えておき、
   パスワードを入れずに切り替えられる。
   - 覚え方: ログイン情報(セッションと同じ署名付きの文字列)を HttpOnly の Cookie `kbacc`(Path=/api/auth。画面の JS からは読めない)に

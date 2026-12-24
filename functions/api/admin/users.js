@@ -14,10 +14,19 @@ export async function onRequestGet(context) {
   if (deny) return deny;
 
   const { env } = context;
-  const { results } = await env.DB.prepare(
-    `SELECT id, username, created_at, last_login_at, password_reset_pending
-     FROM users ORDER BY created_at ASC, id ASC`
-  ).all();
+  // 2026-12-25〜 last_active_at(最終操作日時)も返す。列がまだ無い(マイグレーション users_last_active の前)ときは無しで読む
+  let results;
+  try {
+    ({ results } = await env.DB.prepare(
+      `SELECT id, username, created_at, last_login_at, last_active_at, password_reset_pending
+       FROM users ORDER BY created_at ASC, id ASC`
+    ).all());
+  } catch {
+    ({ results } = await env.DB.prepare(
+      `SELECT id, username, created_at, last_login_at, password_reset_pending
+       FROM users ORDER BY created_at ASC, id ASC`
+    ).all());
+  }
 
   return Response.json({ ok: true, items: results || [] });
 }

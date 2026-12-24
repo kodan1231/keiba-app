@@ -63,6 +63,12 @@ async function loadUnregisteredRaces() {
   `;
 }
 
+// 最終操作日時(2026-12-25〜。以前は最終ログイン日時)。記録がまだ無い人は最終ログイン日時。10分ごとの記録なので最大10分ずれる
+function lastActiveText(u) {
+  const t = u.last_active_at && (!u.last_login_at || u.last_active_at >= u.last_login_at) ? u.last_active_at : u.last_login_at;
+  return t ? formatDateTime(t) : "未ログイン";
+}
+
 async function loadUsers() {
   const table = document.getElementById("users-table");
   if (!table) return;
@@ -71,7 +77,7 @@ async function loadUsers() {
   const data = await res.json();
   const items = data.items || [];
   table.innerHTML = `
-    <thead><tr><th>ユーザー名</th><th>登録日時(JST)</th><th>最終ログイン日時(JST)</th><th>操作</th></tr></thead>
+    <thead><tr><th>ユーザー名</th><th>登録日時(JST)</th><th>最終操作日時(JST)</th><th>操作</th></tr></thead>
     <tbody>
       ${items.map((u) => {
         const isSelf = u.username === window.currentUser?.username;
@@ -79,7 +85,7 @@ async function loadUsers() {
         <tr>
           <td>${escapeHtml(u.username)}${isSelf ? "(自分)" : ""}${u.password_reset_pending ? '<span class="ticket-sub" style="display:block">パスワードリセット済み(本人の変更待ち)</span>' : ""}</td>
           <td>${formatDateTime(u.created_at)}</td>
-          <td>${u.last_login_at ? formatDateTime(u.last_login_at) : "未ログイン"}</td>
+          <td>${lastActiveText(u)}</td>
           <td>${isSelf ? "" : `<button type="button" class="ghost-btn user-reset-pw-btn" data-user-id="${u.id}" data-username="${escapeHtml(u.username)}">パスワードリセット</button>`}</td>
         </tr>`;
       }).join("")}

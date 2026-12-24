@@ -648,3 +648,8 @@ BEGIN
     ON CONFLICT(tbl, race_id) DO UPDATE SET claimed = 0 WHERE claimed <> 0;
 END;
 INSERT INTO schema_migrations (name) VALUES ('nightly_snapshot_dirty');
+
+-- @STEP: users_last_active
+-- 最終操作日時(2026-12-25)。ログインしている人の API の呼び出しで10分に1回まで更新する。列を足すだけで既存の行は書き換えない
+ALTER TABLE users ADD COLUMN last_active_at TEXT;
+INSERT INTO schema_migrations (name) VALUES ('users_last_active');
