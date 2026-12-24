@@ -317,8 +317,15 @@ function buildRtAdjust(usable, w, enc) {
     const s = inputs.map((h) => dotW(popularityFeatures(h, enc), w));
     return { X: rtFeaturesOf(inputs, s), pop: r.horses.map((h) => h.pop) };
   });
-  const rw = fitPlackettLuce(data);
+  let rw = fitPlackettLuce(data);
   if (!rw.every(Number.isFinite)) return { w: null, races: rows.length, min: RT_MIN_RACES };
+  // 「Rt が無い」はプラスにしない(2026-12-24 ユーザー指摘「Rt がない馬がプラスはおかしい」。24レースの試算で +0.72 になった)。
+  // プラスで学んだら、その材料を 0 にして学び直す(その重みは 0 = Rt が出走馬の平均の馬と同じ扱い)
+  if (rw[2] > 0) {
+    rw = fitPlackettLuce(data.map((d) => ({ ...d, X: d.X.map((x) => [x[0], x[1], 0]) })));
+    if (!rw.every(Number.isFinite)) return { w: null, races: rows.length, min: RT_MIN_RACES };
+    rw[2] = 0;
+  }
   if (rw[0] < 0) rw[0] = 0; // 今の点の向きは逆にしない
   return { w: rw.map((x) => Math.round(x * 1e6) / 1e6), races: rows.length, min: RT_MIN_RACES };
 }
@@ -710,7 +717,8 @@ export function analyzePopularity(model, rows, { days = REVIEW_DAYS } = {}) {
   });
   return {
     v: POPULARITY_REVIEW_VERSION, from, to, days, races: summary.races, horses: acc.get("all").n,
-    summary: { top1: summary.races ? Math.round((summary.top1 / summary.races) * 1000) / 1000 : null, top1in3: summary.races ? Math.round((summary.top1in3 / summary.races) * 1000) / 1000 : null, odds_races: summary.odds_races },
+    summary: { top1: summary.races ? Math.round((summary.top1 / summary.races) * 1000) / 1000 : null, top1in3: summary.races ? Math.round((summary.top1in3 / summary.races) * 1000) / 1000 : null, odds_races: summary.odds_races,
+      rt_races: summary.rt_races, rt_min: summary.rt_min, rt_on: summary.rt_on },
     groups, misses: misses.slice(0, REVIEW_MAX_MISSES),
   };
 }

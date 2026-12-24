@@ -455,6 +455,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
     } catch (e) {
       console.error(`予想人気: 式を作れなかった ${e.message}`);
     }
+    if (popularity?.rt) console.log(`重賞の Rt の補正: 学べる重賞 ${popularity.rt.races}レース(${Array.isArray(popularity.rt.w) ? `使う。今の点 ×${popularity.rt.w[0]}・Rt 5 ごとに ${popularity.rt.w[1]}・Rt 無し ${popularity.rt.w[2]}` : `${popularity.rt.min}レースまでは使わない`})`);
     console.log(popularity ? `予想人気: ${popularity.races}レースで式を作った(${((Date.now() - tp) / 1000).toFixed(1)}秒・オッズの目安 ${Object.keys(popularity.odds).length}組)` : `予想人気: 式を作れなかった(${popularityRows.length}レース)`);
     // 仮想着順・ゴールタイム(2026-12-07。_lib/popularity.js の buildFinishModel)も同じ採点から作り、予想人気の式の fin に入れる。
     // 結果の表の時計はここで読んだもの(読みは増えない)
