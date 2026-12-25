@@ -52,6 +52,7 @@ import { applyJockeyAliasMap, jockeyAliasKeyOf } from "./jockey-alias.js";
 import { pairDistanceRatioOf, pairBiasOf } from "./distance-ratios.js";
 import { JRA_TRACKS } from "./guest.js";
 import { PACE_FACTOR_KEYS } from "../../../public/recommend-marks.js";
+import { courseBiasBonusOf } from "./course-bias.js";
 
 // 2026-10-14: sexage(性齢)・weight(馬体重)・course(同コース)を追加。2026-10-15: week(週目)を追加
 // 2026-11-24〜 一覧は画面と共用の public/recommend-marks.js に1か所
@@ -630,7 +631,8 @@ function convertTimeRaw(ctx, sec, run, race, distanceRatios) {
 // opts.distanceRatios: 同じ馬の組から出した距離の比(2026-10-16。_lib/distance-ratios.js の getDistanceRatios。省略可)
 // opts.gradedPastIds: 重賞のレースなら、その重賞の過去の年のレースID(最大10年。2026-11-07。帯の要素の元の成績。そのレースより前の年だけ数える)
 // opts.courseHistory: 夜間に数えた展開・同コースの物差し(2026-11-07。_lib/course-history.js の getCourseHistory。無ければ以前の方式)
-export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore = DEFAULT_MISSING_SCORE, adjust = null, prevRaceId = null, gradedPastIds = null, weightSecPerKg = DEFAULT_WEIGHT_SEC_PER_KG, distanceRatios = null, courseHistory = null, jockeyMix = DEFAULT_JOCKEY_MIX } = {}) {
+// opts.courseBias(2026-12-25): このレースのコースの傾向(_lib/course-bias.js の courseBiasOf)。当てはまる馬の totalAdjust に足す
+export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore = DEFAULT_MISSING_SCORE, adjust = null, prevRaceId = null, gradedPastIds = null, weightSecPerKg = DEFAULT_WEIGHT_SEC_PER_KG, distanceRatios = null, courseHistory = null, jockeyMix = DEFAULT_JOCKEY_MIX, courseBias = null } = {}) {
   const date = String(race.race_date);
   const n = runners.length;
   const localRace = isLocalRace(race);
@@ -1150,9 +1152,16 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
       sorted.forEach((v, i) => { v.rank = i > 0 && v.score === sorted[i - 1].score ? sorted[i - 1].rank : i + 1; });
     }
   }
-  // 総合点から直接足し引きする評価点(間隔。2026-10-15)。adjust が無ければ空
+  // 総合点から直接足し引きする評価点(間隔。2026-10-15)。adjust が無ければ空。
+  // 2026-12-25〜 コースの傾向(脚質・馬番。_lib/course-bias.js)の点も足す(予想登録画面の「その日の傾向で調整」と同じ形をコースごとに自動で)
   const totalAdjust = new Map();
-  if (adjust) for (const x of horses) totalAdjust.set(x.key, totalAdjustOf(flags.get(x.key), adjust));
+  if (adjust || courseBias) {
+    for (const x of horses) {
+      const a = adjust ? totalAdjustOf(flags.get(x.key), adjust) : { value: 0, note: "" };
+      const b = courseBiasBonusOf(courseBias, x.paceStyle, x.h?.horse_number);
+      totalAdjust.set(x.key, { value: a.value + b.value, note: [a.note, b.note].filter(Boolean).join("・") });
+    }
+  }
   // 脚質(前走の位置取り。2026-12-07。予想登録画面の「その日の傾向で調整」が逃げ・先行/差し・追込に加点する)
   const styleByKey = new Map(horses.map((x) => [x.key, x.paceStyle || null]));
   const posRatioByKey = new Map(horses.map((x) => [x.key, x.posRatio]));

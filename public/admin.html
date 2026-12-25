@@ -28,6 +28,7 @@
         <button type="button" class="stats-tab" data-admin-tab-btn="import" role="tab">取り込み</button>
         <button type="button" class="stats-tab" data-admin-tab-btn="alias" role="tab">名寄せ</button>
         <button type="button" class="stats-tab" data-admin-tab-btn="graded" role="tab">重賞・予想</button>
+        <button type="button" class="stats-tab" data-admin-tab-btn="track" role="tab">競馬場</button>
         <button type="button" class="stats-tab" data-admin-tab-btn="users" role="tab">ユーザー</button>
       </nav>
 
@@ -108,6 +109,14 @@
         <h2 class="stats-section-title">登録ユーザー一覧</h2>
         <p class="ticket-sub">閲覧のみです(編集・削除はできません)。管理者にしたい場合は、Cloudflare Pagesの環境変数 ADMIN_USERNAMES にユーザー名を追加してください。</p>
         <div class="table-wrap"><table class="stats-table" id="users-table"></table></div>
+      </section>
+
+      <!-- 競馬場タブ: コースの傾向(2026-12-25。public/admin-course-bias.js・functions/api/admin/course-bias.js) -->
+      <section class="stats-section" data-admin-tab="track" data-admin-fold hidden>
+        <h2 class="stats-section-title">コースの傾向</h2>
+        <p class="ticket-sub">コース(競馬場・芝ダ・距離)ごとの、前残り・後ろ有利と有利な馬番の傾向です。夜間の計算が直近2年の結果から自動で決め、総合推奨馬の軸指数・相手指数に足します(予想登録画面の「その日の傾向で調整」と同じ形)。
+          「前 / 後ろ」は3着内 ÷ 期待の3着内(1.00 が平均)。傾向は全競馬場の同じ芝ダと比べ、偶然でない差のときだけ付けます。コースごとに手動で上書きできます。</p>
+        <div id="course-bias-admin"></div>
       </section>
 
       <!-- ランキング(2026-12-25。集計画面のランキングを今すぐ数え直す) -->
@@ -402,6 +411,7 @@
 <script src="admin-aliases.js"></script>
 <script src="admin-pace.js"></script>
 <script src="admin-review.js"></script>
+<script src="admin-course-bias.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>

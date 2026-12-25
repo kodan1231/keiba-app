@@ -611,6 +611,7 @@ const ADMIN_TAB_LOADERS = {
   import: () => [loadUnregisteredRaces(), loadDataAudit(), loadApiTokenStatus()], // 未登録レース一覧は取り込みタブ(2026-10-14)。データ点検(2026-12-12)
   alias: () => [loadJockeyAliases(), loadHorseAliases(), setupHorseIndex(), loadTrainerAliases()],
   graded: () => [loadGradedRaces(), loadPaceWeights(), loadBetAdviceList(), loadPopularityReview()],
+  track: () => [loadCourseBiasAdmin()], // 競馬場タブ: コースの傾向(2026-12-25。admin-course-bias.js)
   users: () => [loadUsers(), loadRankingAdmin(), loadGuestAdmin()], // ゲスト閲覧もユーザータブ(2026-10-14。当初は「ゲスト」タブ)
 };
 // 以前のタブ名(ブックマーク・前回のタブの復元用)

@@ -123,7 +123,8 @@ function recordedPicks(marksJson, runners) {
 // 戻り値: { v: 2, races, recorded, cells: { "年|競馬場|芝ダ|r or c": [PICK_CELL_LEN 個の数] }, combo_cells: { 同じキー: [PICK_COMBO_CELL_LEN 個の数] } }
 // onRace(省略可。手元の確かめ用): (race, src, 印ごとの馬番) を数えたレースごとに呼ぶ
 // horseInfo(2026-12-07。省略可): Map(horse_key -> { sire, trainer })(馬情報 horses。予想人気の式の調教師・父)
-export function computePickStats({ races, results, records = new Map(), horseInfo = null, ctx, scoreSettings, distanceRatios = null, courseHistory = null, weightsOf, gradedMap, gradedPastOf, onProgress = null, onRace = null }) {
+// courseBiasFor(2026-12-25): (race) → そのレースのコースの傾向(_lib/course-bias.js の courseBiasOf)。予想登録画面と同じく totalAdjust に足す
+export function computePickStats({ races, results, records = new Map(), horseInfo = null, ctx, scoreSettings, distanceRatios = null, courseHistory = null, weightsOf, gradedMap, gradedPastOf, onProgress = null, onRace = null, courseBiasFor = null }) {
   // 各馬の全戦績(採点の材料。採点はそのレースより前の走だけを使う)と、レースごとの出走馬
   const runsByHorse = new Map();
   const runnersByRace = new Map();
@@ -156,6 +157,7 @@ export function computePickStats({ races, results, records = new Map(), horseInf
     const rf = computeRaceFactors(ctx, race, runners, runsByHorse, {
       missingScore: scoreSettings.missing_score, adjust, prevRaceId: past?.prevId ?? null, gradedPastIds: past?.pastIds || null,
       weightSecPerKg: scoreSettings.weight_sec_per_kg, distanceRatios, courseHistory, jockeyMix: weights.jockey_mix,
+      courseBias: courseBiasFor ? courseBiasFor(race) : null,
     });
     if (!rf.pace_type) return null;
     const pick = (d) => d.paces?.[rf.pace_type] || d;

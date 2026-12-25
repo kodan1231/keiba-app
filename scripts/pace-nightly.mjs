@@ -390,7 +390,10 @@ async function nightly2aNeeds() {
   // おすすめの買い目の表(2026-12-23)がまだ無い晩も作り直す
   const { loadBetAdviceTable } = await import("../functions/api/_lib/bet-advice-table.js");
   const betAdviceMissing = !(await loadBetAdviceTable(d1, { fresh: true }).catch(() => null));
-  const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals || forcePickStats || betAdviceMissing;
+  // コースの傾向(2026-12-25。_lib/course-bias.js)がまだ無い・形が古い晩も作り直す(推奨馬比較の採点がこれを使うため同じ段で)
+  const { loadCourseBias } = await import("../functions/api/_lib/course-bias.js");
+  const courseBiasMissing = !(await loadCourseBias(d1, { fresh: true }).catch(() => null));
+  const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals || forcePickStats || betAdviceMissing || courseBiasMissing;
   // データ点検(2026-12-12。_lib/data-audit.js)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
   const { loadDataAudit } = await import("../functions/api/_lib/data-audit.js");
   const auditMissing = !(await loadDataAudit(d1).catch(() => null))?.races;
@@ -453,9 +456,29 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       for (const x of results) { const v = ratingOf.get(`${x.race_id}|${x.horse_key}`); if (v > 0) { x.rating = v; n++; } }
       console.log(`Rt: 中央の重賞 ${gradedIds.length}レースから ${n}頭分`);
     }
+    // コースの傾向(2026-12-25。_lib/course-bias.js): 同じ結果の表から直近2年を数えて保存し、採点にも使う(手動の上書きは管理画面の1行を読む)。
+    // 作れなければ保存済みのもの(無ければ傾向なし)で採点する。読みは手動の1行だけ
+    let courseBiasFor = null;
+    try {
+      const cb = await import("../functions/api/_lib/course-bias.js");
+      const tb = Date.now();
+      const bias = cb.computeCourseBias(results, races);
+      await api("/api/cron/course-bias", { method: "POST", body: JSON.stringify({ bias }) });
+      const manual = await cb.loadCourseBiasManual(d1, { fresh: true }).catch(() => ({}));
+      courseBiasFor = (race) => cb.courseBiasOf(bias, manual, race);
+      const n = (f) => Object.values(bias.courses).filter(f).length;
+      console.log(`コースの傾向: ${bias.from}〜${bias.to} ${Object.keys(bias.courses).length}コース(脚質の傾向 ${n((c) => c.style)}・馬番の傾向 ${n((c) => c.num)}・手動 ${Object.keys(manual).length})を保存(${((Date.now() - tb) / 1000).toFixed(1)}秒)`);
+    } catch (e) {
+      console.error(`コースの傾向: 作れなかった(保存済みのもので採点する) ${e.message}`);
+      try {
+        const cb = await import("../functions/api/_lib/course-bias.js");
+        const [bias, manual] = await Promise.all([cb.loadCourseBias(d1, { fresh: true }), cb.loadCourseBiasManual(d1, { fresh: true })]);
+        courseBiasFor = (race) => cb.courseBiasOf(bias, manual, race);
+      } catch { courseBiasFor = null; }
+    }
     const stats = computePickStats({
       races, results, records, horseInfo: new Map(horseRows.map((h) => [h.horse_key, h])), ctx: createFactorContext(lineups, raceTimes, aliasMap), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
-      gradedPastOf: ps.gradedPastResolver([...races.values()], masters),
+      gradedPastOf: ps.gradedPastResolver([...races.values()], masters), courseBiasFor,
     });
     // 自信度の式(2026-12-01)も同じ採点から作り、一緒に送る(_lib/race-confidence.js)。作れなければ送らない(前の式のまま)
     const { buildRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");

@@ -178,6 +178,16 @@ function paceTopListHtml(items, emptyText) {
 
 // 自信度(2026-12-01。サーバーの race-factors の confidence。_lib/race-confidence.js)。
 // 高・低は ◎ の複勝の見込みが直近1年の上位・下位20%のレース。%は同じ組の過去のレースで実際に◎が3着内に入った割合
+// コースの傾向(2026-12-25。サーバーの race-factors の course_bias。管理画面「競馬場」タブ・夜間に自動で決める)。
+// 当てはまる馬の軸指数・相手指数にはサーバーで足し済み(表の馬名の横の「コースの傾向 先行+2」)
+function courseBiasLineHtml(b) {
+  if (!b || (!b.style && !b.num)) return "";
+  const parts = [];
+  if (b.style) parts.push(`${b.style.dir === "front" ? "前(逃げ・先行)" : "後ろ(差し・追込)"}+${b.style.lv}${b.manual?.style ? "(手動)" : ""}`);
+  if (b.num) parts.push(`${b.num.from}〜${b.num.to}番+${b.num.lv}${b.manual?.num ? "(手動)" : ""}`);
+  return `<p class="ticket-sub pace-course-bias" title="このコースの過去2年の傾向。当てはまる馬の軸指数・相手指数に足しています">コースの傾向: ${escapeHtml(parts.join("・"))}</p>`;
+}
+
 function paceConfidenceHtml(c) {
   if (!c) return "";
   const label = c.level === "高" ? "高" : c.level === "低" ? "低" : "—";
@@ -620,6 +630,7 @@ function paceTotalSectionHtml(entries) {
         ${marks.size && !GUEST_VIEW ? `<button type="button" class="ghost-btn pace-apply-marks-btn">予想を反映</button><span class="pace-apply-marks-msg ticket-sub"></span>` : ""}</div>
       ${rf.data_shortage?.flagged ? `<p class="pace-data-shortage" title="初競馬場かつ初距離の馬・補正タイムのデータが無い馬が出走馬の2割以上。補正タイムが当てになりにくいレースです">データ不足(初競馬場・初距離 ${rf.data_shortage.count}頭/${rf.data_shortage.total}頭)</p>` : ""}
       ${paceConfidenceHtml(rf.confidence)}
+      ${courseBiasLineHtml(rf.course_bias)}
     </div>`;
   // データ不足の注記(2026-11-04。地方だけ。サーバーの race-factors の data_shortage。印・複・ワは変えない)
   const sortKey = ["axis", "partner"].includes(paceTotalSort) ? paceTotalSort : "total";
