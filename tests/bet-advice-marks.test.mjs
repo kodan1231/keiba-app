@@ -42,3 +42,28 @@ test("adviceMarkKey・storedConfOf", () => {
   assert.equal(storedConfOf({ level: "" }), "中");
   assert.equal(storedConfOf(null), "");
 });
+
+test("backfillPastRaceSignals: 自信度つきは無印のレースも書き、自信度の列も書く(2026-12-25)", async () => {
+  const { backfillPastRaceSignals } = await import("../functions/api/_lib/race-signals.js");
+  const entries = JSON.stringify([1, 2, 3, 4, 5, 6].map((n) => ({ horse_number: n, horse_name: `馬${n}`, jockey: "騎手" })));
+  const race = (id) => ({ id, race_date: "2026-11-01", track: "東京", course_type: "芝", distance: 1600, track_condition: "良", race_name: "1勝クラス", class_flags: "1勝クラス", entries });
+  const runs = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return { sql, args, all: async () => ({ results: args.map((id) => race(Number(id))) }), run: async () => runs.push({ sql, args }) };
+        },
+      };
+    },
+    batch: async (stmts) => { stmts.forEach((s) => runs.push(s)); return []; },
+  };
+  const { written } = await backfillPastRaceSignals(db, [[1, "硬", "高"], [2, "", "中"], [3, ""], [4, "荒"], [5, "", "x"]]);
+  assert.equal(written, 3); // 3(無印・自信度なし)と 5(自信度の値が不正な無印)は書かない
+  const byId = new Map(runs.map((r) => [r.args[0], r]));
+  assert.ok(byId.get(1).sql.includes("conf"));
+  assert.equal(byId.get(1).args.at(-1), "高");
+  assert.equal(byId.get(2).args[3], "");
+  assert.equal(byId.get(2).args.at(-1), "中");
+  assert.ok(!byId.get(4).sql.includes("conf"));
+});

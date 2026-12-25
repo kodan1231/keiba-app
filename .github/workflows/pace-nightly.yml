@@ -45,6 +45,11 @@ on:
         description: "過去のレースの目印をまとめて書く"
         required: false
         default: "false"
+      # 過去の目印を書く期間の始まり(YYYY-MM-DD。2026-12-25。空なら全期間)
+      backfill_from:
+        description: "過去の目印を書く期間の始まり(YYYY-MM-DD。空なら全期間)"
+        required: false
+        default: ""
       # 集計画面のランキングを12時間を待たずに数え直す(2026-12-12。数え方を変えた後に)
       force_user_ranking:
         description: "ランキングを今すぐ数え直す"
@@ -100,6 +105,7 @@ jobs:
           AUDIT_SCOPE: ${{ github.event.schedule == '47 22 * * *' && 'full' || 'flagged' }}
           ADJUST_DEFAULT: ${{ inputs.adjust_default || 'false' }}
           BACKFILL_SIGNALS: ${{ inputs.backfill_signals || 'false' }}
+          BACKFILL_FROM: ${{ inputs.backfill_from || '' }}
           FORCE_PICK_STATS: ${{ inputs.force_pick_stats == 'true' && '1' || '0' }}
       # 写しを作った回だけ保存する(計算が途中で失敗しても、写しは用意した時点で書いてある)
       - name: races・race_results の写しを保存する

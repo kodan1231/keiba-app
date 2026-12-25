@@ -358,14 +358,21 @@ async function saveRaceSignal(db, race, { signals, marks, confidence, noModel = 
 // 過去の日は一覧で計算し直さないため、規則を変えた後に過去の分も出したいとき用。夜間の計算がメモリ上で出した「高」「低」だけを受け取る
 // (無印のレースは書かない。過去の日は行が無ければ何も出ないため)。
 // items: [[レースID, "硬"|"荒"], ...](1回最大 BACKFILL_SIGNALS_MAX 件。2026-12-22〜 以前は "高"|"低")。今日より前のレースで、点数を出せるものだけ書く。
+// 2026-12-25〜 [レースID, "硬"|"荒"|"", 自信度 "高"|"中"|"低"|""] の形も受け取り、自信度(列 conf。馬券購入画面の「推」)も書く。
+//   自信度があれば無印("")のレースも書く(「推」は無印の組にも付くため)。自信度の無い形は以前どおり硬・荒だけ
 // 既にある行は目印と指紋だけ替える(推奨馬の印 marks と計算日は残す。結果の登録の直前の印の記録〈race_pick_records〉に関わるため)。
 // 読み取り: races を主キーで件数分(90件ずつ)。書き込み: 件数分の行(+日付の索引)
 export const BACKFILL_SIGNALS_MAX = 450;
 export async function backfillPastRaceSignals(db, items) {
   const levelById = new Map();
+  const confById = new Map();
+  const CONF_OK = ["高", "中", "低", ""];
   for (const it of items) {
     const id = Number(it?.[0]);
-    if (Number.isInteger(id) && id > 0 && (it[1] === "硬" || it[1] === "荒")) levelById.set(id, it[1]);
+    if (!Number.isInteger(id) || id <= 0) continue;
+    const hasConf = it.length >= 3 && CONF_OK.includes(it[2]);
+    if (it[1] === "硬" || it[1] === "荒" || (hasConf && it[1] === "")) levelById.set(id, it[1]);
+    if (hasConf && levelById.has(id)) confById.set(id, it[2]);
   }
   const ids = [...levelById.keys()];
   const today = todayJst();
@@ -378,14 +385,23 @@ export async function backfillPastRaceSignals(db, items) {
   }
   const stmts = races
     .filter((r) => r.race_date < today && canScoreRace(r))
-    .map((r) =>
-      db
+    .map((r) => {
+      const id = Number(r.id);
+      if (confById.has(id)) {
+        return db
+          .prepare(
+            `INSERT INTO race_signals (race_id, race_date, fp, signals, computed_on, conf) VALUES (?, ?, ?, ?, '', ?)
+             ON CONFLICT(race_id) DO UPDATE SET race_date = excluded.race_date, fp = excluded.fp, signals = excluded.signals, conf = excluded.conf`
+          )
+          .bind(id, r.race_date, raceSignalFingerprint(r), levelById.get(id), confById.get(id));
+      }
+      return db
         .prepare(
           `INSERT INTO race_signals (race_id, race_date, fp, signals, computed_on) VALUES (?, ?, ?, ?, '')
            ON CONFLICT(race_id) DO UPDATE SET race_date = excluded.race_date, fp = excluded.fp, signals = excluded.signals`
         )
-        .bind(Number(r.id), r.race_date, raceSignalFingerprint(r), levelById.get(Number(r.id)))
-    );
+        .bind(id, r.race_date, raceSignalFingerprint(r), levelById.get(id));
+    });
   // 文の数: 1回最大450件なので200件ずつ
   await runBatchInChunks(db, stmts);
   return { written: stmts.length };

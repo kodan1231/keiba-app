@@ -189,13 +189,57 @@ function addRaceDateTrack(date, track) {
   raceDateTracks.get(date).add(track || "");
 }
 // 中央・地方のチェック(utils.js の setupRegionFilter。購入履歴と共通)。カレンダーの印と、選んだ日の重賞・競馬場・レースを絞る
+// 2026-12-25〜 歯車の「表示の設定」の枠の中に置く(setupBuyViewSettings)
 let regionFilter = setupRegionFilter(document.getElementById("region-filter"), (f) => {
   regionFilter = f;
   selectedTrackTab = null;
   renderCalendar();
   renderGrid();
   runRaceSignalQueue(); // 絞り込みで新しく出した競馬場の計算待ち
+  updateBuyViewBtn();
 });
+// レース一覧の目印「推」「硬」「荒」の表示(2026-12-25 ユーザー要望)。ブラウザに覚える(中央・地方と同じく端末ごと)。
+// 3つとも消したら目印の計算もしない(D1 の読み取りが減る)
+const MARK_FILTER_KEY = "kb_buy_mark_filter";
+const MARK_FILTER_ITEMS = [["advice", "推"], ["hard", "硬"], ["rough", "荒"]];
+function loadMarkFilter() {
+  const f = { advice: true, hard: true, rough: true };
+  try { Object.assign(f, JSON.parse(localStorage.getItem(MARK_FILTER_KEY) || "{}")); } catch (_) { /* 読めなければ全部出す */ }
+  return { advice: f.advice !== false, hard: f.hard !== false, rough: f.rough !== false };
+}
+let markFilter = loadMarkFilter();
+const marksAllOff = () => !markFilter.advice && !markFilter.hard && !markFilter.rough;
+function setupMarkFilter(container) {
+  if (!container) return;
+  container.innerHTML = MARK_FILTER_ITEMS.map(([k, label]) => `<label class="region-filter-item"><input type="checkbox" data-mark-filter="${k}" ${markFilter[k] ? "checked" : ""} />${label}</label>`).join("");
+  container.querySelectorAll("input[data-mark-filter]").forEach((input) => input.addEventListener("change", () => {
+    markFilter = { ...markFilter, [input.dataset.markFilter]: input.checked };
+    try { localStorage.setItem(MARK_FILTER_KEY, JSON.stringify(markFilter)); } catch (_) { /* 覚えられなくてもこの画面では効く */ }
+    raceGrid.querySelectorAll("[data-signal-race]").forEach((el) => updateRaceSignalBadge(el.dataset.signalRace));
+    if (!marksAllOff()) showRaceSignals(dateInput.value);
+    updateBuyViewBtn();
+  }));
+}
+// 歯車のボタンと枠。外を押す・Esc で閉じる。何か外していればボタンに印(buy-view-btn-filtered)
+function updateBuyViewBtn() {
+  const btn = document.getElementById("buy-view-btn");
+  if (!btn) return;
+  const filtered = !regionFilter.central || !regionFilter.local || !markFilter.advice || !markFilter.hard || !markFilter.rough;
+  btn.classList.toggle("buy-view-btn-filtered", filtered);
+  btn.title = filtered ? "表示の設定(一部を隠しています)" : "表示の設定";
+}
+function setupBuyViewSettings() {
+  const btn = document.getElementById("buy-view-btn");
+  const panel = document.getElementById("buy-view-panel");
+  if (!btn || !panel) return;
+  setupMarkFilter(document.getElementById("mark-filter"));
+  const open = (v) => { panel.hidden = !v; btn.setAttribute("aria-expanded", String(v)); };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); open(panel.hidden); });
+  document.addEventListener("click", (e) => { if (!panel.hidden && !panel.contains(e.target) && e.target !== btn) open(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { open(false); btn.focus(); } });
+  updateBuyViewBtn();
+}
+setupBuyViewSettings();
 const loadedRaceDates = new Set();
 async function loadRacesOfDate(date) {
   if (loadedRaceDates.has(date)) return true;
@@ -234,6 +278,7 @@ async function showDate(date) {
 
 // その日の保存済みの目印を取り、行へ出してから、計算し直しが要るレースを計算する。失敗しても一覧はそのまま(目印が出ないだけ)
 async function showRaceSignals(date) {
+  if (marksAllOff()) return; // 推・硬・荒を全部隠しているときは読まない・計算しない(2026-12-25)
   if (!signalLoadedDates.has(date)) {
     try {
       const res = await authedFetch(`/api/data-search/race-signals?date=${encodeURIComponent(date)}`);
@@ -266,6 +311,7 @@ function takeNextSignalRace() {
 }
 
 function runRaceSignalQueue() {
+  if (marksAllOff()) return;
   while (signalWorkers < SIGNAL_WORKERS_MAX) {
     const id = takeNextSignalRace();
     if (id === null) return;
@@ -294,9 +340,9 @@ async function computeRaceSignal(id) {
 }
 
 function raceSignalHtml(id) {
-  const advice = raceAdvice.get(Number(id));
+  const advice = markFilter.advice ? raceAdvice.get(Number(id)) : null;
   return [...(raceSignals.get(Number(id)) || "")]
-    .filter((c) => SIGNAL_CLASSES[c])
+    .filter((c) => SIGNAL_CLASSES[c] && markFilter[SIGNAL_CLASSES[c]])
     .map((c) => `<span class="race-signal-badge race-signal-${SIGNAL_CLASSES[c]}" title="${escapeAttr(SIGNAL_TITLES[c] || "")}">${escapeHtml(c)}</span>`)
     .join("") + (advice ? `<span class="race-signal-badge race-signal-advice" title="${escapeAttr(`おすすめの買い目: ${advice}`)}">推</span>` : "");
 }
@@ -373,7 +419,7 @@ function renderGrid() {
   const tracks = sortTracksForDisplay([...new Set(day.map(r => r.track))]);
   noRaceHint.hidden = tracks.length > 0;
   noRaceHint.textContent = races.some(r => r.race_date === date)
-    ? `この日は${regionFilter.central ? "地方" : "中央"}のレースだけです(上の「${regionFilter.central ? "地方" : "中央"}」にチェックを入れると表示します)。`
+    ? `この日は${regionFilter.central ? "地方" : "中央"}のレースだけです(「今日」の横の歯車で「${regionFilter.central ? "地方" : "中央"}」を選ぶと表示します)。`
     : "この日に登録済みのレースがありません。";
 
   if (!tracks.length) {

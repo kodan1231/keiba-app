@@ -571,27 +571,37 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
     // (2026-12-22〜 推奨馬の印と仮想着順の重なり。_lib/race-signals.js の roughnessOf。以前は自信度「高」「低」)。
     // 材料は予想人気の式の材料と同じ行(全頭の実際の人気があるレースだけ)。仮想着順はここで作った式(無ければ保存済みの式)
     // POST /api/cron/race-signals へ450件ずつ(書き込みは件数分+索引)
+    // 2026-12-25〜 自信度(馬券購入画面の「推」の組)も一緒に書き、自信度があれば無印のレースも書く。
+    // BACKFILL_FROM(YYYY-MM-DD。手動実行の backfill_from)があればその日以降のレースだけ(書き込みを抑えるため)
     if (backfillSignals) {
       const { roughnessOf } = await import("../functions/api/_lib/race-signals.js");
       const { predictFinish } = await import("../functions/api/_lib/popularity.js");
+      const { raceConfidenceOf } = await import("../functions/api/_lib/race-confidence.js");
+      const { storedConfOf } = await import("../functions/api/_lib/bet-advice-marks.js");
       const model = popularity?.fin ? popularity : savedPopularity;
+      const confModel = confidence || (await loadRaceConfidence(d1).catch(() => null));
+      const confRowById = new Map(confidenceRowsAll.map((c) => [c.id, c]));
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(process.env.BACKFILL_FROM || "") ? process.env.BACKFILL_FROM : "";
       if (!model?.fin) {
         console.log("過去の目印: 仮想着順の式が無いので書かない");
       } else {
         const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
         const items = [];
         for (const row of popularityRows) {
-          if (!(row.date < today)) continue;
+          if (!(row.date < today) || (from && row.date < from)) continue;
           const finish = predictFinish(model, row.horses.map((h) => h.input), races.get(row.id));
-          const level = roughnessOf(row.pick_idx, finish?.horses)?.level;
-          if (level === "硬" || level === "荒") items.push([row.id, level]);
+          const level = roughnessOf(row.pick_idx, finish?.horses)?.level || "";
+          const c = confModel && confRowById.has(row.id) ? raceConfidenceOf(confModel, confRowById.get(row.id)) : null;
+          const conf = storedConfOf(c);
+          if (conf) items.push([row.id, level, conf]);
+          else if (level === "硬" || level === "荒") items.push([row.id, level]);
         }
         let written = 0;
         for (let i = 0; i < items.length; i += 450) {
           const r = await api("/api/cron/race-signals", { method: "POST", body: JSON.stringify({ items: items.slice(i, i + 450) }) });
           written += Number(r.written) || 0;
         }
-        console.log(`過去の目印: 硬・荒 ${items.length}レースのうち ${written}件を書いた`);
+        console.log(`過去の目印: ${from ? `${from}以降 ` : ""}${items.length}レース(自信度つき ${items.filter((x) => x.length >= 3).length})のうち ${written}件を書いた`);
       }
     }
   } catch (e) {

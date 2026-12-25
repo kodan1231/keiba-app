@@ -8,8 +8,15 @@
     <strong id="calendar-month-label"></strong>
     <button type="button" id="next-month-btn" class="ghost-btn">›</button>
     <button type="button" id="today-btn" class="ghost-btn">今日</button>
-    <!-- 中央・地方の絞り込み(2026-10-28。utils.js の setupRegionFilter。購入履歴と共通) -->
-    <span id="region-filter" class="region-filter"></span>
+    <!-- 表示の設定(2026-12-25): 歯車を押すと「中央」「地方」(utils.js の setupRegionFilter。購入履歴と共通)と目印「推」「硬」「荒」の表示を切り替える枠。buy.js の setupBuyViewSettings -->
+    <span class="buy-view-settings">
+      <button type="button" id="buy-view-btn" class="ghost-btn svg-icon-btn buy-view-btn" title="表示の設定" aria-label="表示の設定" aria-expanded="false" aria-controls="buy-view-panel"><svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+      <div id="buy-view-panel" class="buy-view-panel" hidden>
+        <p class="buy-view-label">表示する</p>
+        <span id="region-filter" class="region-filter"></span>
+        <span id="mark-filter" class="region-filter"></span>
+      </div>
+    </span>
   </div>
   <div id="calendar-grid" class="calendar-grid"></div>
   <input type="hidden" id="date-input" />

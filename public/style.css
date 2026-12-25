@@ -4165,3 +4165,11 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .race-signal-advice { background: #fff; color: #1a5fb4; box-shadow: inset 0 0 0 1.5px #1a5fb4; }
 .bet-advice-mark { white-space: nowrap; }
 .bet-advice-mark input { vertical-align: middle; }
+/* 馬券購入: 「今日」の横の歯車の「表示の設定」(2026-12-25。中央・地方と目印 推・硬・荒)。押すと下に小さな枠 */
+.buy-view-settings{position:relative;display:inline-flex}
+.buy-view-btn{position:relative}
+.buy-view-btn-filtered::after{content:"";position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:var(--hanko,#c0392b)}
+.buy-view-panel{position:absolute;top:calc(100% + 6px);right:0;z-index:30;display:flex;flex-direction:column;gap:6px;padding:10px 12px;background:var(--paper,#fff);border:1px solid var(--rule-strong);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.12);white-space:nowrap}
+.buy-view-panel[hidden]{display:none}
+.buy-view-panel .region-filter{margin-left:0}
+.buy-view-label{margin:0;font-size:11px;color:var(--ink-soft,#55524a)}
