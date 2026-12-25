@@ -110,6 +110,13 @@
         <div class="table-wrap"><table class="stats-table" id="users-table"></table></div>
       </section>
 
+      <!-- ランキング(2026-12-25。集計画面のランキングを今すぐ数え直す) -->
+      <section class="stats-section" data-admin-tab="users" data-admin-fold hidden>
+        <h2 class="stats-section-title">ランキング</h2>
+        <p class="ticket-sub">集計画面「ランキング」の的中率・回収率の順位は、夜間の計算で1日1回数えます。すぐに反映したいときは「今すぐ数え直す」を押してください(1〜2分。GitHub で数えます)。</p>
+        <p><span id="ranking-admin-status" class="ticket-sub"></span> <button type="button" class="ghost-btn" id="ranking-admin-refresh">今すぐ数え直す</button> <span id="ranking-admin-progress" class="ticket-sub" aria-live="polite"></span></p>
+      </section>
+
       <!-- ゲスト閲覧(2026-10-14。docs/design/guest.md)。ユーザー管理と同じ意味合いなのでユーザータブに置く(2026-10-14 ユーザー要望。当初は「ゲスト」タブ) -->
       <section class="stats-section" data-admin-tab="users" data-admin-fold hidden>
         <h2 class="stats-section-title">ゲスト閲覧</h2>

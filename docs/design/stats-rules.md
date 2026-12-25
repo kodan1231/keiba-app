@@ -42,7 +42,14 @@
     (= 1晩1回。22:17 の回)users・tickets・CSV 取込のグループと明細を主キーの順に全件、races を取りやめの判定のために全件
     (`json_extract` は行を増やさない)、払戻が未確定の購入のレースだけ races を90件ずつ読み、`_lib/user-ranking.js` の
     `computeUserRanking` で数えて `POST /api/cron/user-ranking` で app_settings の1行(key: user_ranking)に保存する。
-    D1 の読み取りは1晩で購入の件数+CSV 取込の件数+races 約1.5万行(数万〜十万行程度)。FORCE_USER_RANKING=1 で12時間を待たずに数える
+    D1 の読み取りは1晩で購入の件数+CSV 取込の件数+races 約1.5万行(数万〜十万行程度)。FORCE_USER_RANKING=1 で12時間を待たずに数える。
+    実際の数える時刻は GitHub の定時起動の遅れ・飛ばし、昼の手動実行で12時間の数え始めがずれるため、日によって朝や夕方になる(2026-12-25 の確認)
+  - **今すぐ数え直す(2026-12-25〜 ユーザー要望「すぐに再計算する導線」)**: 管理画面「ユーザー」タブの「ランキング」に、前回数えた時刻
+    (`GET /api/stats/ranking` の computed_at)と「今すぐ数え直す」を置く。押すと `POST /api/admin/pace-dispatch` の `job: "ranking"` で
+    夜間の計算を手動実行の入力 `ranking_only=true`(環境変数 `RANKING_ONLY=1`)で動かし、**ランキング(と購入の点検)だけを数えて終わる**
+    (`scripts/pace-nightly.mjs` の「ランキングだけの回」。本体は「3.」と共用の `computeAndSaveUserRanking`。12時間の待ちも使用量の見送りも見ない)。
+    進み具合はボタンの横に出し、終わったら時刻を読み直す(`public/admin.js` の `loadRankingAdmin` `refreshRankingAdmin`)。
+    D1 の読み取りは「3.」と同じ1回数万行(写しはこの回では作らないので races 約1.5万行も読む)。管理画面「今すぐ計算」では今までどおり12時間たっていなければ数えない
   - 画面は `GET /api/stats/ranking`(その1行を主キーで読むだけ。ログインしている人だけ)を、ランキングを初めて開いたときに1回読む
   - **馬券別(2026-12-12 ユーザー要望・仕様確認済み)**: 2つの表の下に「馬券別」。券種(単勝〜三連単)を選ぶと、その券種の**購入比率順位**・**的中率順位**・**回収率順位**の3つの表
     (期間は上の切り替えと共通)。載せるのは上のランキングに載る人(全体で10レース以上)のうち:

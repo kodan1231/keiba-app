@@ -69,6 +69,45 @@ function lastActiveText(u) {
   return t ? formatDateTime(t) : "未ログイン";
 }
 
+// ランキング(2026-12-25 ユーザー要望「すぐに再計算する導線」)。前回数えた時刻(GET /api/stats/ranking。保存済みの1行)と「今すぐ数え直す」
+// (夜間の計算を ranking_only で手動実行。pace-runner.js の runPaceViaGithub。ランキングだけを数えて終わる)
+async function loadRankingAdmin() {
+  const st = document.getElementById("ranking-admin-status");
+  const btn = document.getElementById("ranking-admin-refresh");
+  if (!st || !btn) return null;
+  let computedAt = null;
+  try {
+    const res = await authedFetch("/api/stats/ranking", { cache: "no-store" });
+    const d = res.ok ? await res.json() : null;
+    computedAt = d?.computed_at || null;
+    st.textContent = computedAt ? `前回 ${formatDateTime(computedAt)} に数えました` : "まだ数えていません";
+  } catch {
+    st.textContent = "前回の時刻を読めませんでした";
+  }
+  if (!btn.dataset.bound) {
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", refreshRankingAdmin);
+  }
+  return computedAt;
+}
+async function refreshRankingAdmin() {
+  const btn = document.getElementById("ranking-admin-refresh");
+  const say = (t) => { const el = document.getElementById("ranking-admin-progress"); if (el) el.textContent = t; };
+  if (btn) btn.disabled = true;
+  try {
+    const before = await loadRankingAdmin();
+    const g = await runPaceViaGithub({ job: "ranking" }, (text) => say(text.replace("計算待ち 残り0件・", "")));
+    if (g.via === "error") { say("頼めませんでした: " + g.message); return; }
+    if (g.via === "fallback") { say("GitHub で数えられませんでした: " + g.reason); return; }
+    const after = await loadRankingAdmin();
+    say(after && after !== before ? "数え直しました。" : "数え直せませんでした(" + (g.conclusion || "保存されていません") + ")。" + (g.url ? "記録: " + g.url : ""));
+  } catch (e) {
+    say("数え直せませんでした: " + e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function loadUsers() {
   const table = document.getElementById("users-table");
   if (!table) return;
@@ -572,7 +611,7 @@ const ADMIN_TAB_LOADERS = {
   import: () => [loadUnregisteredRaces(), loadDataAudit(), loadApiTokenStatus()], // 未登録レース一覧は取り込みタブ(2026-10-14)。データ点検(2026-12-12)
   alias: () => [loadJockeyAliases(), loadHorseAliases(), setupHorseIndex(), loadTrainerAliases()],
   graded: () => [loadGradedRaces(), loadPaceWeights(), loadBetAdviceList(), loadPopularityReview()],
-  users: () => [loadUsers(), loadGuestAdmin()], // ゲスト閲覧もユーザータブ(2026-10-14。当初は「ゲスト」タブ)
+  users: () => [loadUsers(), loadRankingAdmin(), loadGuestAdmin()], // ゲスト閲覧もユーザータブ(2026-10-14。当初は「ゲスト」タブ)
 };
 // 以前のタブ名(ブックマーク・前回のタブの復元用)
 const ADMIN_TAB_ALIASES = { guest: "users" };

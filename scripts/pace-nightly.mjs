@@ -239,6 +239,25 @@ async function processItem(it) {
     + `${Object.keys(result.byPace || {}).length ? ` / ペースごと ${Object.keys(result.byPace).join(",")}` : ""}`;
 }
 
+// ---- ランキングだけの回(2026-12-25 ユーザー要望「すぐに再計算する導線」。管理画面「ユーザー」タブの「ランキングを今すぐ数え直す」=
+// 手動実行の ranking_only) ----
+// RANKING_ONLY=1: 上の段はどれもせず、ランキング(と購入の点検)だけを数えて終わる。12時間の待ちも使用量の見送りも見ない。
+// D1 の読み取りは 3. と同じ(users・tickets・CSV 取込の全件+取りやめのレースを探す races 全件。数万行。写しはこの回では作らない)
+if (process.env.RANKING_ONLY === "1") {
+  let failed = null;
+  try {
+    if (!d1) throw new Error("CF_D1_TOKEN が要ります");
+    if (!SECRET || DRY_RUN) throw new Error("KEIBA_CRON_SECRET が要ります(DRY_RUN では保存しない)");
+    const r = await computeAndSaveUserRanking();
+    if (r.auditError) console.error(`データ点検: ${r.auditError}`);
+  } catch (e) {
+    failed = e.message;
+    console.error(`ランキング: 失敗 ${failed}`);
+  }
+  if (d1) console.log(`D1 の読み取り: ${d1.stats().rowsRead}行(${d1.stats().queries}回)`);
+  process.exit(failed ? 1 : 0);
+}
+
 // ---- 点検だけの回(2026-12-16 ユーザー要望。docs/design/data-audit.md「点検だけの回」) ----
 // FORCE_AUDIT=1(管理画面「データ点検」の「点検し直す」= 手動実行の force_audit、毎朝 7:47 の定時起動): データ点検だけを数えて終わる。
 // 以前(12/14〜12/16)は 2a の読み取りに乗せていたため、比率の計算待ち・推奨馬比較・ランキング等も一緒に計算し、数分〜10分以上かかっていた。
@@ -766,54 +785,64 @@ if (SECRET && !DRY_RUN && process.env.SKIP_DISTANCE !== "true" && !distanceSkip)
 let userRankingFailed = null;
 if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング", 300000))) {
   try {
-    const { computeUserRanking, raceInfoOf, loadUserRanking } = await import("../functions/api/_lib/user-ranking.js");
+    const { loadUserRanking } = await import("../functions/api/_lib/user-ranking.js");
     const saved = await loadUserRanking(d1).catch(() => null);
     const ageH = saved?.computed_at ? (Date.now() - Date.parse(saved.computed_at)) / 3600000 : Infinity;
     if (ageH < 12 && process.env.FORCE_USER_RANKING !== "1") {
       console.log(`ランキング: 計算しない(前回 ${saved.computed_at})`);
     } else {
-      const pageAll = readAllById;
-      const users = await pageAll("SELECT id, username FROM users");
-      const tickets = await pageAll("SELECT id, user_id, race_id, race_date, track, race_number, bet_type, amount, payout, refunded, selections FROM tickets");
-      const groups = new Map((await pageAll("SELECT id, user_id, race_id, race_date, track, race_number FROM imported_ticket_groups")).map((g) => [g.id, g]));
-      const imported = [];
-      for (const it of await pageAll("SELECT id, group_id, bet_type, amount, payout, selections FROM imported_ticket_items")) {
-        const g = groups.get(it.group_id);
-        if (g) imported.push({ user_id: g.user_id, race_id: g.race_id, race_date: g.race_date, track: g.track, race_number: g.race_number, bet_type: it.bet_type, amount: it.amount, payout: it.payout, selections: it.selections });
-      }
-      // 取りやめのレース: 写しを用意した回はそこから(D1 を読まない)
-      const cancelledOf = (payouts) => { try { return Number(JSON.parse(payouts || "null")?.race_cancelled) === 1; } catch { return false; } }; // json_extract と同じ(true は 1)
-      const cancelled = nightlyData
-        ? new Set([...nightlyData.races.values()].filter((r) => cancelledOf(r.payouts)).map((r) => Number(r.id)))
-        : new Set((await pageAll("SELECT id, json_extract(payouts, '$.race_cancelled') AS c FROM races", 5000)).filter((r) => Number(r.c) === 1).map((r) => Number(r.id)));
-      // 払戻が未確定の購入のレースだけ、結果(着順か払戻レート)が出ているかを見る(90件ずつ。100バインド上限)
-      const pendingIds = [...new Set(tickets.filter((t) => t.payout == null && t.race_id != null).map((t) => Number(t.race_id)))];
-      const raceRows = [];
-      for (let i = 0; i < pendingIds.length; i += 90) {
-        const ids = pendingIds.slice(i, i + 90);
-        const { results } = await d1.prepare(`SELECT id, race_date, track, race_number, finish_order, payouts FROM races WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
-        raceRows.push(...results);
-      }
-      const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); // 日本時間
-      const ranking = computeUserRanking({ users, tickets, imported, raceInfo: raceInfoOf(raceRows), cancelled, today });
-      await api("/api/cron/user-ranking", { method: "POST", body: JSON.stringify({ ranking }) });
-      const n = (p) => ranking.periods[p].length;
-      // データ点検の「払戻が未確定の購入」(2026-12-12)も同じ読み取りで数える(失敗してもランキングは保存済み)
-      try {
-        const { computeTicketAudit } = await import("../functions/api/_lib/data-audit.js");
-        const ta = computeTicketAudit(tickets, raceRows);
-        await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "tickets", data: ta }) });
-        console.log(`データ点検(購入): 払戻が未確定のまま ${ta.counts.pending_payout?.races || 0}レース`);
-      } catch (e) {
-        auditFailed = `購入の点検 失敗 ${e.message}`;
-        console.error(`データ点検: ${auditFailed}`);
-      }
-      console.log(`ランキング: 購入 ${tickets.length}件・CSV 取込 ${imported.length}件から 通算${n("all")}人・今年${n("year")}人・今月${n("month")}人 を保存`);
+      const r = await computeAndSaveUserRanking();
+      if (r.auditError) auditFailed = r.auditError;
     }
   } catch (e) {
     userRankingFailed = `失敗(次の回にやり直す) ${e.message}`;
     console.error(`ランキング: ${userRankingFailed}`);
   }
+}
+
+// ランキングを数えて保存する本体(2026-12-25 ユーザー要望「すぐに再計算する導線」で 3. から関数に切り出し。ランキングだけの回〈RANKING_ONLY〉と 3. で共用)。
+// 同じ読み取りでデータ点検の「払戻が未確定の購入」も数える。戻り値 { auditError }(購入の点検が失敗したときの文。ランキングは保存済み)
+async function computeAndSaveUserRanking() {
+  const { computeUserRanking, raceInfoOf } = await import("../functions/api/_lib/user-ranking.js");
+  let auditError = null;
+  const pageAll = readAllById;
+  const users = await pageAll("SELECT id, username FROM users");
+  const tickets = await pageAll("SELECT id, user_id, race_id, race_date, track, race_number, bet_type, amount, payout, refunded, selections FROM tickets");
+  const groups = new Map((await pageAll("SELECT id, user_id, race_id, race_date, track, race_number FROM imported_ticket_groups")).map((g) => [g.id, g]));
+  const imported = [];
+  for (const it of await pageAll("SELECT id, group_id, bet_type, amount, payout, selections FROM imported_ticket_items")) {
+    const g = groups.get(it.group_id);
+    if (g) imported.push({ user_id: g.user_id, race_id: g.race_id, race_date: g.race_date, track: g.track, race_number: g.race_number, bet_type: it.bet_type, amount: it.amount, payout: it.payout, selections: it.selections });
+  }
+  // 取りやめのレース: 写しを用意した回はそこから(D1 を読まない)
+  const cancelledOf = (payouts) => { try { return Number(JSON.parse(payouts || "null")?.race_cancelled) === 1; } catch { return false; } }; // json_extract と同じ(true は 1)
+  const cancelled = nightlyData
+    ? new Set([...nightlyData.races.values()].filter((r) => cancelledOf(r.payouts)).map((r) => Number(r.id)))
+    : new Set((await pageAll("SELECT id, json_extract(payouts, '$.race_cancelled') AS c FROM races", 5000)).filter((r) => Number(r.c) === 1).map((r) => Number(r.id)));
+  // 払戻が未確定の購入のレースだけ、結果(着順か払戻レート)が出ているかを見る(90件ずつ。100バインド上限)
+  const pendingIds = [...new Set(tickets.filter((t) => t.payout == null && t.race_id != null).map((t) => Number(t.race_id)))];
+  const raceRows = [];
+  for (let i = 0; i < pendingIds.length; i += 90) {
+    const ids = pendingIds.slice(i, i + 90);
+    const { results } = await d1.prepare(`SELECT id, race_date, track, race_number, finish_order, payouts FROM races WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
+    raceRows.push(...results);
+  }
+  const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); // 日本時間
+  const ranking = computeUserRanking({ users, tickets, imported, raceInfo: raceInfoOf(raceRows), cancelled, today });
+  await api("/api/cron/user-ranking", { method: "POST", body: JSON.stringify({ ranking }) });
+  const n = (p) => ranking.periods[p].length;
+  // データ点検の「払戻が未確定の購入」(2026-12-12)も同じ読み取りで数える(失敗してもランキングは保存済み)
+  try {
+    const { computeTicketAudit } = await import("../functions/api/_lib/data-audit.js");
+    const ta = computeTicketAudit(tickets, raceRows);
+    await api("/api/cron/data-audit", { method: "POST", body: JSON.stringify({ part: "tickets", data: ta }) });
+    console.log(`データ点検(購入): 払戻が未確定のまま ${ta.counts.pending_payout?.races || 0}レース`);
+  } catch (e) {
+    auditError = `購入の点検 失敗 ${e.message}`;
+    console.error(`データ点検: ${auditError}`);
+  }
+  console.log(`ランキング: 購入 ${tickets.length}件・CSV 取込 ${imported.length}件から 通算${n("all")}人・今年${n("year")}人・今月${n("month")}人 を保存`);
+  return { auditError };
 }
 
 // ---- まとめ ----
