@@ -537,7 +537,8 @@ CREATE TABLE IF NOT EXISTS race_signals (
   fp TEXT NOT NULL,
   signals TEXT NOT NULL,
   computed_on TEXT NOT NULL,
-  marks TEXT                      -- 推奨馬の印 JSON [[印, 馬番|null, 馬名], ...](2026-11-10追加。@STEP: race_pick_records)
+  marks TEXT,                     -- 推奨馬の印 JSON [[印, 馬番|null, 馬名], ...](2026-11-10追加。@STEP: race_pick_records)
+  conf TEXT                       -- 自信度 "高"|"中"|"低"(出せなければ "")。馬券購入画面の「推」の組を決める(2026-12-25追加。@STEP: race_signals_conf。それより前の行は NULL)
 );
 CREATE INDEX IF NOT EXISTS idx_race_signals_date ON race_signals(race_date);
 

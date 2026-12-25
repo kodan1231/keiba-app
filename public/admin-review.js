@@ -123,11 +123,13 @@ function setupGuestIpForm() {
 async function loadBetAdviceList() {
   const el = document.getElementById("bet-advice-list");
   if (!el) return;
-  let table = null;
+  let table = null, marks = new Set();
   try {
     const res = await authedFetch("/api/admin/bet-advice");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    table = (await res.json()).table;
+    const data = await res.json();
+    table = data.table;
+    marks = new Set(Array.isArray(data.marks) ? data.marks : []);
   } catch {
     el.innerHTML = `<p class="error-text">読み込めませんでした</p>`;
     return;
@@ -146,20 +148,41 @@ async function loadBetAdviceList() {
     for (const s of mod.ADVICE_SIGS) for (const c of mod.ADVICE_CONFS) {
       const cell = table[area]?.[`${s}|${c}`];
       const wide = mod.adviceWideOf(cell);
+      // 「推」のオンオフ(2026-12-25): オンの組に当たるレースは馬券購入画面のレース一覧に「推」。重賞の表で150件未満の組は中央の組で判定するので押せない
+      const mkey = `${area}|${s}|${c}`;
+      const unusable = isGraded && !(Number(cell?.n) >= mod.ADVICE_MIN_RACES);
+      const markTd = `<td class="bet-advice-mark"><label title="${unusable ? "似た過去のレースが少ないため、この組は中央の組で判定します" : "オンにすると馬券購入画面のレース一覧で、この組に当たるレースに「推」を出します"}"><input type="checkbox" data-advice-mark="${escapeAttr(mkey)}"${marks.has(mkey) ? " checked" : ""}${unusable ? " disabled" : ""}> 推</label></td>`;
       const betText = (b) => `${escapeHtml(mod.adviceBetText(b[0], wide) || b[0])} <span class="ticket-sub">${b[1]}%・約${Math.max(1, Math.round(b[2]))}点</span>`;
-      if (!cell) { rows.push(`<tr><td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>0</td><td colspan="3" class="ticket-sub">レースなし</td></tr>`); continue; }
+      if (!cell) { rows.push(`<tr>${markTd}<td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>0</td><td colspan="3" class="ticket-sub">レースなし</td></tr>`); continue; }
       const all = Object.entries(cell.all || {}).sort((x, y) => y[1][0] - x[1][0])
         .map(([k, [ret, hit, pts, trim]]) => `<tr><td>${escapeHtml(mod.adviceBetText(k, wide) || TEXT[k] || k)}</td><td>${ret}%</td><td>${hit}%</td><td>${pts}</td>${isGraded ? `<td>${trim ?? "—"}${trim != null ? "%" : ""}</td>` : ""}</tr>`).join("");
-      rows.push(`<tr><td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>${cell.n}</td>
+      rows.push(`<tr>${markTd}<td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>${cell.n}</td>
         <td>${cell.bets[0] ? betText(cell.bets[0]) : "—"}</td><td>${cell.bets[1] ? betText(cell.bets[1]) : "—"}</td>
         <td>${cell.skip ? escapeHtml(cell.skip) : ""}${all ? `<details><summary>9種類</summary><table class="stats-table bet-advice-all"><thead><tr><th>買い目</th><th>回収率</th><th>的中率</th><th>点数</th>${isGraded ? `<th title="大きい払戻の上位2件を除いた回収率。重賞の表はこの値の高い順に選ぶ">上位2件を除く</th>` : ""}</tr></thead><tbody>${all}</tbody></table></details>` : ""}</td></tr>`);
     }
     return `<h3 class="pace-w-list-title">${label}</h3><div class="table-wrap"><table class="stats-table bet-advice-table">
-      <thead><tr><th>目印</th><th>自信度</th><th>レース</th><th>買い目1</th><th>買い目2</th><th>案内・内訳</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+      <thead><tr><th title="馬券購入画面のレース一覧に「推」を出す組">表示</th><th>目印</th><th>自信度</th><th>レース</th><th>買い目1</th><th>買い目2</th><th>案内・内訳</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   };
   el.innerHTML = `<p class="ticket-sub">計算 ${escapeHtml(String(table.computed_at || "").slice(0, 16).replace("T", " "))}・${table.races}レース。
     軸は仮想1位。回収率の高い順に2つ。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」、1位が${mod.ADVICE_SKIP_RET}%未満は「見送りか少額」。</p>
+    <p class="ticket-sub">「表示」をオンにした組は、馬券購入画面のレース一覧で当たるレースに「推」を出します(予想登録画面のおすすめの買い目は全部出したまま)。</p>
+    <p class="ticket-sub bet-advice-mark-msg"></p>
     ${areaHtml("jra", "中央")}${table.graded ? areaHtml("graded", `中央の重賞(G1〜G3。${Number(table.graded_races) || 0}レース。中央にも含む。${mod.ADVICE_MIN_RACES}件未満の組は中央の表を使う。相手は仮想2〜6位、選ぶ順は大きい払戻の上位2件を除いた回収率)`) : ""}${areaHtml("nar", "地方")}`;
+  const msg = el.querySelector(".bet-advice-mark-msg");
+  el.querySelectorAll("input[data-advice-mark]").forEach((box) => box.addEventListener("change", async () => {
+    box.disabled = true;
+    try {
+      const res = await authedFetch("/api/admin/bet-advice", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: box.dataset.adviceMark, on: box.checked }) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const n = ((await res.json()).marks || []).length;
+      if (msg) msg.textContent = `保存しました(「推」を出す組 ${n}つ。馬券購入画面は2分ほどで反映)`;
+    } catch (e) {
+      box.checked = !box.checked;
+      if (msg) msg.textContent = `保存できませんでした(${e.message})`;
+    } finally {
+      box.disabled = false;
+    }
+  }));
 }
 
 // ---------- 予想人気の検証(2026-12-07。docs/design/screens.md「予想人気の検証」) ----------

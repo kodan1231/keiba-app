@@ -58,6 +58,8 @@ const SIGNAL_TITLES = {
   荒: "荒: 推奨馬 ◎総合・〇爆走・△安定・★展開 のうち仮想着順の1〜4位にも入っているのが1頭以下の、荒れやすいレース",
 };
 const SIGNAL_CLASSES = { 硬: "hard", 荒: "rough" };
+// おすすめの「推」(2026-12-25): 管理画面でオンにした組に当たるレース → おすすめの買い目の文
+const raceAdvice = new Map();
 
 function normalizeHorseNameForMemoCheck(v) {
   return String(v ?? "").replace(/[\u3000\s]+/g, " ").trim();
@@ -239,13 +241,14 @@ async function showRaceSignals(date) {
       const data = await res.json();
       signalLoadedDates.add(date);
       Object.entries(data.signals || {}).forEach(([id, s]) => raceSignals.set(Number(id), s));
+      Object.entries(data.advice || {}).forEach(([id, t]) => raceAdvice.set(Number(id), t));
       signalPending.push(...(data.pending || []).map(Number));
     } catch (_) {
       return;
     }
   }
   if (dateInput.value !== date) return;
-  raceSignals.forEach((_, id) => updateRaceSignalBadge(id));
+  new Set([...raceSignals.keys(), ...raceAdvice.keys()]).forEach((id) => updateRaceSignalBadge(id));
   runRaceSignalQueue();
 }
 
@@ -282,6 +285,8 @@ async function computeRaceSignal(id) {
     const data = await res.json();
     if (data.signals) raceSignals.set(id, data.signals);
     else raceSignals.delete(id);
+    if (data.advice) raceAdvice.set(id, data.advice);
+    else raceAdvice.delete(id);
     updateRaceSignalBadge(id);
   } catch (_) {
     // 目印が出ないだけ
@@ -289,10 +294,11 @@ async function computeRaceSignal(id) {
 }
 
 function raceSignalHtml(id) {
+  const advice = raceAdvice.get(Number(id));
   return [...(raceSignals.get(Number(id)) || "")]
     .filter((c) => SIGNAL_CLASSES[c])
     .map((c) => `<span class="race-signal-badge race-signal-${SIGNAL_CLASSES[c]}" title="${escapeAttr(SIGNAL_TITLES[c] || "")}">${escapeHtml(c)}</span>`)
-    .join("");
+    .join("") + (advice ? `<span class="race-signal-badge race-signal-advice" title="${escapeAttr(`おすすめの買い目: ${advice}`)}">推</span>` : "");
 }
 
 function updateRaceSignalBadge(id) {

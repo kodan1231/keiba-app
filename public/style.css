@@ -4161,3 +4161,7 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .course-bias-manual { display: inline-block; padding: 0 4px; border-radius: 4px; background: #e8b923; color: #4a3500; font-size: .7rem; font-weight: 700; }
 .course-bias-form { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
 .course-bias-form input[type="number"] { width: 3.6em; }
+/* おすすめの「推」(2026-12-25。馬券購入画面のレース一覧。管理画面でオンにした組) */
+.race-signal-advice { background: #fff; color: #1a5fb4; box-shadow: inset 0 0 0 1.5px #1a5fb4; }
+.bet-advice-mark { white-space: nowrap; }
+.bet-advice-mark input { vertical-align: middle; }

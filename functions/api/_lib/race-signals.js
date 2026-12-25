@@ -16,6 +16,7 @@ import { memoizedKeyed, textFingerprint } from "./memo-cache.js";
 import { confidenceTotals, raceConfidenceOf, loadRaceConfidence } from "./race-confidence.js";
 import { runBatchInChunks } from "./http.js";
 import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, predictPopularity, predictFinish, loadPopularityModel } from "./popularity.js";
+import { storedConfOf } from "./bet-advice-marks.js";
 
 // 呼び出し側が読む races の列(race-factors・race-signal・race-signals で同じ)
 // track_condition(2026-12-07)は仮想着順のゴールタイム用(同じ行。読みは増えない。目印の指紋には入れない)
@@ -316,8 +317,22 @@ export async function popularityAndFinishOfBody(db, race, body, weights) {
 }
 
 // 推奨馬の印(列 marks。2026-11-10 @STEP: race_pick_records)も保存する。列がまだ無ければ(マイグレーション前)以前の形で保存する
-async function saveRaceSignal(db, race, { signals, marks, noModel = false }) {
+// 自信度(列 conf。2026-12-25 @STEP: race_signals_conf。馬券購入画面の「推」の組を決める)も保存する。列がまだ無ければ以前の形
+async function saveRaceSignal(db, race, { signals, marks, confidence, noModel = false }) {
   const args = [Number(race.id), race.race_date, raceSignalFingerprint(race), signals, noModel ? "" : todayJst()];
+  try {
+    await db
+      .prepare(
+        `INSERT INTO race_signals (race_id, race_date, fp, signals, computed_on, marks, conf) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(race_id) DO UPDATE SET race_date = excluded.race_date, fp = excluded.fp, signals = excluded.signals, computed_on = excluded.computed_on,
+           marks = excluded.marks, conf = excluded.conf`
+      )
+      .bind(...args, marks || null, storedConfOf(confidence))
+      .run();
+    return;
+  } catch (e) {
+    if (!/no column|no such column|has no column/i.test(String(e?.message || e))) throw e;
+  }
   try {
     await db
       .prepare(
@@ -376,7 +391,7 @@ export async function backfillPastRaceSignals(db, items) {
   return { written: stmts.length };
 }
 
-// 1レースの目印を計算して保存する。保存は best-effort(失敗しても目印は返す)
+// 1レースの目印を計算して保存する。保存は best-effort(失敗しても目印は返す)→ { signals, conf: 保存した自信度(storedConfOf) }
 export async function computeAndSaveRaceSignal(db, race) {
   const out = await signalsOfBody(db, race, await getRaceFactorsBody(db, race));
   try {
@@ -384,7 +399,7 @@ export async function computeAndSaveRaceSignal(db, race) {
   } catch (e) {
     console.error("race_signals save failed (ignored)", e);
   }
-  return out.signals;
+  return { signals: out.signals, conf: storedConfOf(out.confidence) };
 }
 
 // 比率・点数の設定を保存したとき、影響する今日以降のレースの保存済みの目印に「計算し直しが要る」印を付ける(2026-11-04)。
@@ -436,7 +451,9 @@ export async function syncRaceSignal(db, race, body, computed = null) {
       db.prepare("SELECT * FROM race_signals WHERE race_id = ?").bind(Number(race.id)).first(),
     ]);
     const sameMarks = !saved || !("marks" in saved) || (saved.marks || "") === out.marks;
-    if (saved && saved.signals === out.signals && sameMarks && saved.fp === raceSignalFingerprint(race)) return;
+    // 自信度(conf。2026-12-25)も比べる。列がまだ無ければ比べない
+    const sameConf = !saved || !("conf" in saved) || saved.conf === storedConfOf(out.confidence);
+    if (saved && saved.signals === out.signals && sameMarks && sameConf && saved.fp === raceSignalFingerprint(race)) return;
     await saveRaceSignal(db, race, out);
   } catch (e) {
     console.error("race_signals sync failed (ignored)", e);

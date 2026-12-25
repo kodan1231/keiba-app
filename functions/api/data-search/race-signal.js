@@ -1,7 +1,9 @@
 import { parsePositiveIntId, jsonError, RACE_FACTOR_COLUMNS, canScoreRace, computeAndSaveRaceSignal } from "../_shared.js";
+import { loadAdviceMarkContext, adviceMarkOf } from "../_lib/bet-advice-marks.js";
 
 // 馬券購入画面のレース一覧の目印「複」「ワ」を1レース分計算して保存する(2026-11-01。docs/design/screens.md「レース一覧の目印(複・ワ)」)。
-// GET /api/data-search/race-signal?race_id=N → { race_id, signals: "" | "複" | "ワ" | "複ワ" }
+// GET /api/data-search/race-signal?race_id=N → { race_id, signals: "" | "硬" | "荒", advice: おすすめの買い目の文 | null }
+//   advice(2026-12-25): 管理画面でオンにした組に当たれば「推」を出す(_lib/bet-advice-marks.js。読みは設定の2行・重賞一覧。どれも2分使い回し)
 // 画面は race-signals(その日の保存済み)で「計算し直しが要る」と返ったレースだけ、1件ずつこれを呼ぶ。
 // 点数は race-factors と同じ計算・同じ使い回し(_lib/race-signals.js の getRaceFactorsBody)。
 // /api/data-search/ の下なので、使用量が多い日の自動一時停止(データ検索)の対象。
@@ -17,6 +19,8 @@ export async function onRequestGet(context) {
 
   const race = await db.prepare(`SELECT ${RACE_FACTOR_COLUMNS} FROM races WHERE id = ?`).bind(raceId).first();
   if (!race) return jsonError("レースが見つかりません", 404);
-  if (!canScoreRace(race)) return Response.json({ race_id: raceId, signals: "" });
-  return Response.json({ race_id: raceId, signals: await computeAndSaveRaceSignal(db, race) });
+  if (!canScoreRace(race)) return Response.json({ race_id: raceId, signals: "", advice: null });
+  const { signals, conf } = await computeAndSaveRaceSignal(db, race);
+  const ctx = await loadAdviceMarkContext(db).catch(() => null);
+  return Response.json({ race_id: raceId, signals, advice: adviceMarkOf(ctx, race, signals, conf) });
 }

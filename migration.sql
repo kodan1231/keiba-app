@@ -653,3 +653,8 @@ INSERT INTO schema_migrations (name) VALUES ('nightly_snapshot_dirty');
 -- 最終操作日時(2026-12-25)。ログインしている人の API の呼び出しで10分に1回まで更新する。列を足すだけで既存の行は書き換えない
 ALTER TABLE users ADD COLUMN last_active_at TEXT;
 INSERT INTO schema_migrations (name) VALUES ('users_last_active');
+
+-- @STEP: race_signals_conf
+-- 馬券購入画面の「推」(2026-12-25)。目印と一緒に自信度を保存する列。列を足すだけで既存の行は書き換えない(今日以降の行は一覧を開いたときに一度だけ計算し直す)
+ALTER TABLE race_signals ADD COLUMN conf TEXT;
+INSERT INTO schema_migrations (name) VALUES ('race_signals_conf');
