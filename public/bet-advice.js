@@ -62,18 +62,26 @@ const ADVICE = {
   },
 };
 
-// local: 地方のレースか、rough: roughnessOf の戻り値(null なら出さない)、confidence: raceConfidenceOf の戻り値(null なら出さない)
-// → { area: "中央"|"地方", sig: "硬"|"荒"|"", conf: "高"|"低"|"", races, skip: 文字列|null, bets: [{ text, ret, points }] } | null
+// local: 地方のレースか、graded: 中央の重賞(G1〜G3)か(2026-12-25)、rough: roughnessOf の戻り値(null なら出さない)、
+// confidence: raceConfidenceOf の戻り値(null なら出さない)
+// → { area: "中央"|"中央の重賞"|"地方", sig: "硬"|"荒"|"", conf: "高"|"低"|"", races, skip: 文字列|null, bets: [{ text, ret, points }],
+//      graded_note: 文字列|null(重賞だが重賞の表の組が少なく中央の表を使ったとき) } | null
 // table: 夜間の計算が作った表(buildAdviceTable の戻り値。省略・形が違えば上の ADVICE)
-export function betAdviceOf({ local, rough, confidence, table = null }) {
+// 2026-12-25〜(ユーザー要望・仕様確認済み): 中央の重賞は表の graded(重賞だけで数えた同じ9つの組)を使う。その組が ADVICE_MIN_RACES 件未満
+// (または表に graded が無い)なら中央の表
+export function betAdviceOf({ local, graded = false, rough, confidence, table = null }) {
   if (!rough || !confidence) return null;
   const sig = SIGS.includes(rough.level) ? rough.level : "";
   const conf = CONFS.includes(confidence.level) ? confidence.level : "";
   const area = local ? "nar" : "jra";
   const key = `${sig}|${conf}`;
-  const base = { area: local ? "地方" : "中央", sig, conf };
+  const base = { area: local ? "地方" : "中央", sig, conf, graded_note: null };
   if (isAdviceTable(table)) {
-    const c = table[area][key];
+    const g = !local && graded && table.graded && typeof table.graded === "object" ? table.graded[key] : null;
+    const useGraded = Boolean(g && Array.isArray(g.bets) && g.bets.length && Number(g.n) >= ADVICE_MIN_RACES);
+    if (!local && graded && !useGraded) base.graded_note = `重賞だけの似た過去のレースが少ない(${Number(g?.n) || 0}件)ため、中央の表`;
+    if (useGraded) base.area = "中央の重賞";
+    const c = useGraded ? g : table[area][key];
     if (!c || !Array.isArray(c.bets)) return null;
     return {
       ...base,
@@ -140,16 +148,15 @@ export function adviceReturnsOf(race, payouts) {
   return out;
 }
 
-// rows: [{ local, sig: "硬"|"荒"|"", conf: "高"|"低"|"", returns: adviceReturnsOf の戻り値 }]
-// → { v, races, jra: { "硬|高": { n, skip, bets: [[kind, 回収率%, 平均点数]], all: { kind: [回収率%, 的中率%, 平均点数] } } }, nar: {…} }
+// rows: [{ local, graded: 中央の重賞(G1〜G3)か, sig: "硬"|"荒"|"", conf: "高"|"低"|"", returns: adviceReturnsOf の戻り値 }]
+// → { v, races, jra: { "硬|高": { n, skip, bets: [[kind, 回収率%, 平均点数]], all: { kind: [回収率%, 的中率%, 平均点数] } } }, nar: {…},
+//      graded: {…}(2026-12-25〜。中央の重賞だけで数えた同じ形。重賞は jra にも入る), graded_races }
 export function buildAdviceTable(rows) {
-  const acc = { jra: {}, nar: {} };
-  let races = 0;
-  for (const row of rows || []) {
-    if (!row || !SIGS.includes(row.sig) || !CONFS.includes(row.conf)) continue;
-    const c = (acc[row.local ? "nar" : "jra"][`${row.sig}|${row.conf}`] ||= { n: 0, b: {} });
+  const acc = { jra: {}, nar: {}, graded: {} };
+  let races = 0, gradedRaces = 0;
+  const add = (area, row) => {
+    const c = (acc[area][`${row.sig}|${row.conf}`] ||= { n: 0, b: {} });
     c.n++;
-    races++;
     for (const [kind, v] of Object.entries(row.returns || {})) {
       if (!B[kind] || !(v?.pts > 0)) continue;
       const b = (c.b[kind] ||= { r: 0, pts: 0, ret: 0, hit: 0 });
@@ -158,9 +165,15 @@ export function buildAdviceTable(rows) {
       b.ret += Number(v.ret) || 0;
       if (v.ret > 0) b.hit++;
     }
+  };
+  for (const row of rows || []) {
+    if (!row || !SIGS.includes(row.sig) || !CONFS.includes(row.conf)) continue;
+    add(row.local ? "nar" : "jra", row);
+    races++;
+    if (!row.local && row.graded) { add("graded", row); gradedRaces++; }
   }
-  const out = { v: BET_ADVICE_VERSION, races, jra: {}, nar: {} };
-  for (const area of ["jra", "nar"]) {
+  const out = { v: BET_ADVICE_VERSION, races, graded_races: gradedRaces, jra: {}, nar: {}, graded: {} };
+  for (const area of ["jra", "nar", "graded"]) {
     for (const [key, c] of Object.entries(acc[area])) {
       const all = {};
       for (const kind of ADVICE_KINDS) {
@@ -181,7 +194,7 @@ export function buildAdviceTable(rows) {
 export function adviceTableForClient(t) {
   if (!isAdviceTable(t)) return null;
   const strip = (m) => Object.fromEntries(Object.entries(m).map(([k, c]) => [k, { n: c.n, skip: c.skip || null, bets: c.bets }]));
-  return { v: t.v, computed_at: t.computed_at || null, jra: strip(t.jra), nar: strip(t.nar) };
+  return { v: t.v, computed_at: t.computed_at || null, jra: strip(t.jra), nar: strip(t.nar), graded: t.graded && typeof t.graded === "object" ? strip(t.graded) : null };
 }
 
 export const ADVICE_BET_TEXT = B;

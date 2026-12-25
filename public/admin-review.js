@@ -157,7 +157,7 @@ async function loadBetAdviceList() {
   };
   el.innerHTML = `<p class="ticket-sub">計算 ${escapeHtml(String(table.computed_at || "").slice(0, 16).replace("T", " "))}・${table.races}レース。
     軸は仮想1位。回収率の高い順に2つ。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」、1位が${mod.ADVICE_SKIP_RET}%未満は「見送りか少額」。</p>
-    ${areaHtml("jra", "中央")}${areaHtml("nar", "地方")}`;
+    ${areaHtml("jra", "中央")}${table.graded ? areaHtml("graded", `中央の重賞(G1〜G3。${Number(table.graded_races) || 0}レース。中央にも含む。${mod.ADVICE_MIN_RACES}件未満の組は中央の表を使う)`) : ""}${areaHtml("nar", "地方")}`;
 }
 
 // ---------- 予想人気の検証(2026-12-07。docs/design/screens.md「予想人気の検証」) ----------

@@ -1,6 +1,7 @@
 import { parsePositiveIntId, jsonError, getRaceFactorsBody, RACE_FACTOR_COLUMNS, canScoreRace, syncRaceSignal, signalsOfBody, popularityAndFinishOfBody } from "../_shared.js";
 import { betAdviceOf, adviceTableForClient } from "../../../public/bet-advice.js";
-import { loadBetAdviceTable } from "../_lib/bet-advice-table.js";
+import { loadBetAdviceTable, isJraGradedRace } from "../_lib/bet-advice-table.js";
+import { loadGradedRaceMapCached } from "../_lib/race-classification.js";
 import { isLocalRace } from "../_lib/race-factors.js";
 
 // 予想登録画面「展開・時計」タブの総合推奨馬・推奨馬(2026-10-13追加)。
@@ -63,8 +64,10 @@ export async function onRequestGet(context) {
     if (typeof context.waitUntil === "function") context.waitUntil(sync);
     else await sync;
   }
-  const table = await loadBetAdviceTable(db).catch(() => null);
-  const advice = betAdviceOf({ local: isLocalRace(race), rough, confidence, table });
+  const [table, gradedMap] = await Promise.all([loadBetAdviceTable(db).catch(() => null), loadGradedRaceMapCached(db).catch(() => null)]);
+  // graded_race(2026-12-25): 中央の重賞(G1〜G3)か。おすすめの買い目は重賞だけの表で引く(重賞一覧は2分使い回し。読みはほぼ増えない)
+  const gradedRace = isJraGradedRace(race, gradedMap);
+  const advice = betAdviceOf({ local: isLocalRace(race), graded: gradedRace, rough, confidence, table });
   // local(2026-12-22): 地方のレースか(画面がその日の傾向で調整した印・仮想着順でおすすめの買い目を出し直すため)
-  return Response.json({ ...body, confidence, rough, popularity, finish, advice, advice_table: adviceTableForClient(table), local: isLocalRace(race) });
+  return Response.json({ ...body, confidence, rough, popularity, finish, advice, advice_table: adviceTableForClient(table), local: isLocalRace(race), graded_race: gradedRace });
 }

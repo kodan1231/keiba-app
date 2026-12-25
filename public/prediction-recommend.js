@@ -198,6 +198,7 @@ function paceAdviceHtml(a) {
   return `<div class="pace-advice">
       <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(loadAdviceBudget())}"><span class="cart-yen-suffix">00円</span></span><button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
       ${a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
+      ${a.graded_note ? `<p class="ticket-sub">${escapeHtml(a.graded_note)}</p>` : ""}
       ${bets ? `<ul class="pace-advice-bets">${bets}</ul>` : ""}
     </div>`;
 }
@@ -588,7 +589,7 @@ function paceTotalSectionHtml(entries) {
   // 硬・荒とおすすめの買い目(調整した印・仮想着順で出し直す。自信度はサーバーの標準の点のまま)
   const pickIdx = [...marks.keys()].map(x => rows.indexOf(x));
   const rough = betAdviceModule && finishHorses ? betAdviceModule.roughnessOf(pickIdx, finishHorses) : rf.rough || null;
-  const advice = betAdviceModule ? betAdviceModule.betAdviceOf({ local: Boolean(rf.local), rough, confidence: rf.confidence, table: rf.advice_table || null }) : rf.advice || null;
+  const advice = betAdviceModule ? betAdviceModule.betAdviceOf({ local: Boolean(rf.local), graded: Boolean(rf.graded_race), rough, confidence: rf.confidence, table: rf.advice_table || null }) : rf.advice || null;
   // レースシミュレーション(2026-12-22): 仮想着順(調整した並び)と脚質。描画は renderPace の後(setupRaceSim)
   raceSimInput = finishHorses && finishHorses.length === rf.horses.length ? {
     distance: selectedRace.distance, track: selectedRace.track, courseType: selectedRace.course_type, direction: selectedRace.course_direction, paceType: rf.pace_type,

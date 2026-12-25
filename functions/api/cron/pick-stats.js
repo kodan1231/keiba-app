@@ -84,7 +84,8 @@ export async function onRequestPost(context) {
     if (pop != null) await savePopularityModel(context.env.DB, { v: pop.v, w: pop.w, odds: pop.odds, ob: pop.ob || null, enc: pop.enc || null, races: Number(pop.races) || 0, fin: pop.fin ? { w: pop.fin.w, base: pop.fin.base, cls: pop.fin.cls, gap: pop.fin.gap, ta: pop.fin.ta ?? null, gb: pop.fin.gb ?? null, gc: pop.fin.gc ?? null, gm: pop.fin.gm ?? null, races: Number(pop.fin.races) || 0 } : null,
       rt: pop.rt ? { w: Array.isArray(pop.rt.w) ? pop.rt.w : null, races: Number(pop.rt.races) || 0, min: Number(pop.rt.min) || 0 } : null });
     if (review != null) await savePopularityReview(context.env.DB, review);
-    if (advice != null) await saveBetAdviceTable(context.env.DB, { v: advice.v, races: Number(advice.races) || 0, jra: advice.jra, nar: advice.nar });
+    if (advice != null) await saveBetAdviceTable(context.env.DB, { v: advice.v, races: Number(advice.races) || 0, jra: advice.jra, nar: advice.nar,
+      graded: isMap(advice.graded) ? advice.graded : null, graded_races: Number(advice.graded_races) || 0 }); // graded: 中央の重賞だけの表(2026-12-25)
     return Response.json({ ok: true, ...saved, confidence: conf != null, popularity: pop != null, popularity_review: review != null, bet_advice: advice != null });
   } catch (e) {
     console.error("pick stats save failed", e);

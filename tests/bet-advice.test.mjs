@@ -138,3 +138,50 @@ test("allocateAdviceBudget: 上6割・下4割、買い目の中は同じ額、�
   }
   assert.deepEqual(a(0, st6fuku), [0, 0]);
 });
+
+test("buildAdviceTable・betAdviceOf: 中央の重賞は重賞だけの表、組が150件未満なら中央の表(2026-12-25)", async () => {
+  const { buildAdviceTable, betAdviceOf, adviceTableForClient } = await import("../public/bet-advice.js");
+  // 平場 400 件は単勝がよく、重賞 200 件(硬・中)は 3連単 がよい。重賞 30 件(荒・低)は少ない
+  const rows = [
+    ...Array.from({ length: 400 }, () => ({ local: false, graded: false, sig: "硬", conf: "", returns: { tan: { pts: 1, ret: 130 }, st: { pts: 6, ret: 300 } } })),
+    ...Array.from({ length: 200 }, () => ({ local: false, graded: true, sig: "硬", conf: "", returns: { tan: { pts: 1, ret: 50 }, st: { pts: 6, ret: 1200 } } })),
+    ...Array.from({ length: 30 }, () => ({ local: false, graded: true, sig: "荒", conf: "低", returns: { fuku: { pts: 1, ret: 200 } } })),
+    ...Array.from({ length: 200 }, () => ({ local: false, graded: false, sig: "荒", conf: "低", returns: { tan: { pts: 1, ret: 90 } } })),
+  ];
+  const t = buildAdviceTable(rows);
+  assert.equal(t.races, 830);
+  assert.equal(t.graded_races, 230);
+  assert.equal(t.graded["硬|"].n, 200);
+  assert.equal(t.jra["硬|"].n, 600); // 重賞は中央にも入る
+  const rough = { level: "硬" }, conf = { level: "" };
+  const g = betAdviceOf({ local: false, graded: true, rough, confidence: conf, table: t });
+  assert.equal(g.area, "中央の重賞");
+  assert.equal(g.bets[0].kind, "st");
+  assert.equal(g.graded_note, null);
+  const flat = betAdviceOf({ local: false, graded: false, rough, confidence: conf, table: t });
+  assert.equal(flat.area, "中央");
+  assert.equal(flat.races, 600);
+  // 少ない組は中央の表+案内
+  const few = betAdviceOf({ local: false, graded: true, rough: { level: "荒" }, confidence: { level: "低" }, table: t });
+  assert.equal(few.area, "中央");
+  assert.equal(few.races, 230);
+  assert.match(few.graded_note, /30件/);
+  // 地方は graded を見ない。表に graded が無い(前の版)なら中央の表
+  assert.equal(betAdviceOf({ local: true, graded: true, rough, confidence: conf, table: t }), null);
+  const old = { ...t, graded: undefined };
+  assert.equal(betAdviceOf({ local: false, graded: true, rough, confidence: conf, table: old }).area, "中央");
+  // 画面へ渡す形にも graded が入る(all は除く)
+  const c = adviceTableForClient(t);
+  assert.equal(c.graded["硬|"].n, 200);
+  assert.equal(c.graded["硬|"].all, undefined);
+  assert.equal(betAdviceOf({ local: false, graded: true, rough, confidence: conf, table: { ...c, v: t.v } }).area, "中央の重賞");
+});
+
+test("isJraGradedRace: 中央の G1〜G3 だけ(条件に G が無い昔の重賞は重賞一覧で当てる)", async () => {
+  const { isJraGradedRace } = await import("../functions/api/_lib/bet-advice-table.js");
+  assert.equal(isJraGradedRace({ track: "中山", race_name: "有馬記念", class_flags: "3歳以上 オープン (国際)(指定) 定量 G1" }, null), true);
+  assert.equal(isJraGradedRace({ track: "東京", race_name: "アイルランドT", class_flags: "3歳以上 オープン (国際)(特指) 別定 G2" }, null), true);
+  assert.equal(isJraGradedRace({ track: "中山", race_name: "ディセンバーS", class_flags: "3歳以上 オープン (国際)(特指) 別定 L" }, null), false);
+  assert.equal(isJraGradedRace({ track: "中山", race_name: "3歳以上2勝クラス", class_flags: "3歳以上 2勝クラス" }, null), false);
+  assert.equal(isJraGradedRace({ track: "大井", race_name: "東京大賞典", class_flags: "G1" }, null), false);
+});

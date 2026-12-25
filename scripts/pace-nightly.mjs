@@ -418,13 +418,12 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       readAll("SELECT id, horse_key, sire, trainer FROM horses", 5000).catch(() => []),
     ]);
     // Rt(レーティング。2026-12-24。重賞の予想人気の補正の材料)は写しに入れず、中央の重賞(G3 以上)の結果からだけ読んで足す。
-    // 読む行は重賞の数×頭数(年に約130レース×約16頭)。IN のレースIDは90件ずつ
+    // 読む行は重賞の数×頭数(年に約130レース×約16頭)。IN のレースIDは90件ずつ。
+    // 中央の重賞の判定は bet-advice-table.js の isJraGradedRace(おすすめの買い目の重賞の表〈2026-12-25〉と共用。jraGradedIds)
+    const { isJraGradedRace } = await import("../functions/api/_lib/bet-advice-table.js");
+    const jraGradedIds = new Set([...races.values()].filter((r) => isJraGradedRace(r, gradedMap)).map((r) => Number(r.id)));
     {
-      const { raceClassOf, gradedRaceOf } = await import("../functions/api/_lib/race-classification.js");
-      const { openGradeStepOf, JRA_TRACKS } = await import("../public/race-class.js");
-      const gradedIds = [...races.values()]
-        .filter((r) => JRA_TRACKS.includes(String(r.track || "").trim()) && raceClassOf(r) === "open" && openGradeStepOf({ ...r, graded: gradedRaceOf(gradedMap, r) }) >= 2)
-        .map((r) => Number(r.id));
+      const gradedIds = [...jraGradedIds];
       const ratingOf = new Map();
       for (let i = 0; i < gradedIds.length; i += 90) {
         const ids = gradedIds.slice(i, i + 90);
@@ -510,11 +509,11 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
           const rough = ba.roughnessOf(row.pick_idx, fh);
           const r = rough && ba.adviceRaceOf(row.pick_idx, fh, row.horses.map((h) => h.hn));
           if (!r) continue;
-          rows.push({ local: row.local, sig: rough.level, conf, returns: ba.adviceReturnsOf(r, pay) });
+          rows.push({ local: row.local, graded: jraGradedIds.has(Number(row.id)), sig: rough.level, conf, returns: ba.adviceReturnsOf(r, pay) });
         }
         betAdvice = rows.length ? ba.buildAdviceTable(rows) : null;
       }
-      console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
+      console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った(うち中央の重賞 ${betAdvice.graded_races}レース)` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
     } catch (e) {
       console.error(`おすすめの買い目: 表を作れなかった ${e.message}`);
     }

@@ -5,6 +5,15 @@
 import { memoized } from "./memo-cache.js";
 import { readSetting, saveComputedSetting } from "./app-settings.js";
 import { isAdviceTable } from "../../../public/bet-advice.js";
+import { raceClassOf, gradedRaceOf } from "./race-classification.js";
+import { openGradeStepOf, JRA_TRACKS } from "../../../public/race-class.js";
+
+// 中央の重賞(G1〜G3)か(2026-12-25。おすすめの買い目の重賞の表・重賞の Rt の読み込みで共用)。gradedMap: loadGradedRaceMap の戻り値。
+// 条件に G の語が無い昔の重賞も重賞一覧で当てる(openGradeStepOf: 0 = OP・1 = L・2 = G3・3 = G2・4 = G1)
+export function isJraGradedRace(race, gradedMap) {
+  if (!race || !JRA_TRACKS.includes(String(race.track || "").trim()) || raceClassOf(race) !== "open") return false;
+  return openGradeStepOf({ ...race, graded: gradedMap ? gradedRaceOf(gradedMap, race) : null }) >= 2;
+}
 
 export const BET_ADVICE_KEY = "bet_advice";
 
