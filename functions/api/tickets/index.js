@@ -73,11 +73,14 @@ export async function onRequestGet(context) {
   // ?fields=race_ids(2026-10-18): 買ったレースの番号だけ返す(馬券購入画面の「購入済み」の色分け用)。
   // 以前は全項目+レースの JOIN で1か月分(1回約4,600行。2026-10-17 は62回で29万行)を読んでいた。
   // races を JOIN せず、(user_id, race_date) の範囲の購入だけを読む
+  // 2026-12-25〜 hit_race_ids(的中したレース。払戻があり返還でない買い目が1点でもある)も返す(馬券購入画面の「的中」の印)。読む行は同じ
   if (url.searchParams.get("fields") === "race_ids") {
     const { results } = await env.DB.prepare(
-      `SELECT DISTINCT t.race_id FROM tickets t WHERE ${whereParts.join(" AND ")} AND t.race_id IS NOT NULL`
+      `SELECT t.race_id, MAX(CASE WHEN t.payout > 0 AND t.refunded = 0 THEN 1 ELSE 0 END) AS hit
+         FROM tickets t WHERE ${whereParts.join(" AND ")} AND t.race_id IS NOT NULL GROUP BY t.race_id`
     ).bind(...binds).all();
-    return jsonWithEtag({ race_ids: (results || []).map((r) => Number(r.race_id)) }, etag);
+    const rows = results || [];
+    return jsonWithEtag({ race_ids: rows.map((r) => Number(r.race_id)), hit_race_ids: rows.filter((r) => Number(r.hit) === 1).map((r) => Number(r.race_id)) }, etag);
   }
   // 1レース分のときは並び順の race_date に「+」を付け、並びのためにインデックスを選ばせない(2026-10-10)。
   // 付けないと本番 D1 は ORDER BY race_date を満たすため (user_id, race_date) のインデックスでその利用者の全購入を

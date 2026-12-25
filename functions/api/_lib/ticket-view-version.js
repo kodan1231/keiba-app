@@ -27,7 +27,8 @@
 // 11: 2026-11-18 「アーリントンC」→チャーチルダウンズC
 // 12: 2026-11-18 「阪神スプリングJ」→阪神スプリングジャンプ
 // 13: 2026-11-18 「マーメイドS」→府中牝馬S(10月の府中牝馬S の付け替えは10月だけに)
-export const TICKET_VIEW_SHAPE = "14"; // 14: 2026-12-19 race_payouts をやめ race_cancelled・race_settled、race_finish_order は上位3頭
+export const TICKET_VIEW_SHAPE = "15"; // 15: 2026-12-25 ?fields=race_ids に hit_race_ids(的中したレース)
+// export const TICKET_VIEW_SHAPE = "14"; // 14: 2026-12-19 race_payouts をやめ race_cancelled・race_settled、race_finish_order は上位3頭
 
 // 今の ETag を返す。取れなければ null(ETag を使わない)。
 // 2026-10-16〜(@STEP: user_data_versions): 利用者ごとの版数(user_data_versions)と、全員共通の版数(重賞一覧の変更だけで上がる)の

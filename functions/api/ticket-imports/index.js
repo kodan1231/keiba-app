@@ -207,9 +207,10 @@ export async function onRequestGet(context){
     // (グループだけを読み、明細・レースは読まない。functions/api/tickets/index.js と同じ)
     const untilFilter=url.searchParams.get("until");
     if(!raceIdFilter&&sinceFilter&&untilFilter){ groupWhere.push("race_date<=?"); groupBinds.push(untilFilter); }
+    // 2026-12-25〜 hit_race_ids(払戻の合計がある取込のレース。返還だけの取込も入る)も返す(馬券購入画面の「的中」の印)。読む行は同じ
     if(url.searchParams.get("fields")==="race_ids"){
-      const ids=(await db.prepare(`SELECT DISTINCT race_id FROM imported_ticket_groups WHERE ${groupWhere.join(" AND ")} AND race_id IS NOT NULL`).bind(...groupBinds).all()).results||[];
-      return jsonWithEtag({ok:true,race_ids:ids.map(r=>Number(r.race_id))},etag);
+      const ids=(await db.prepare(`SELECT race_id, MAX(CASE WHEN total_payout > 0 THEN 1 ELSE 0 END) AS hit FROM imported_ticket_groups WHERE ${groupWhere.join(" AND ")} AND race_id IS NOT NULL GROUP BY race_id`).bind(...groupBinds).all()).results||[];
+      return jsonWithEtag({ok:true,race_ids:ids.map(r=>Number(r.race_id)),hit_race_ids:ids.filter(r=>Number(r.hit)===1).map(r=>Number(r.race_id))},etag);
     }
     // 1レース分のときは並び順の race_date に「+」を付け、並びのためにインデックスを選ばせない(2026-10-10。
     // 付けないと本番 D1 は (user_id, race_date) のインデックスでその利用者の全グループ〈1回約2,600行〉を読んでいた)

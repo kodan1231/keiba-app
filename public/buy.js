@@ -24,6 +24,7 @@ let races = [];
 // GET /api/tickets・GET /api/ticket-imports はいずれもログインユーザー自身のデータのみを
 // 返すため、他ユーザーの購入は含まれない(docs/design/screens.md「画面仕様」参照)。
 let purchasedRaceIds = new Set();
+let hitRaceIds = new Set(); // 的中したレース(2026-12-25。行に金色の「的中」の印)
 
 // 自分(ログインユーザー)が空でないメモを登録済みの馬名の集合(2026-08-16追加)。
 // レース選択画面で「出走馬に1頭でもメモ登録済みの馬がいれば▼マークを表示する」判定に使う。
@@ -127,6 +128,7 @@ async function loadPurchasedRaceIds(date) {
     const tickets = await ticketsRes.json().catch(() => ({}));
     const imported = await importedRes.json().catch(() => ({}));
     [...(tickets.race_ids || []), ...(imported.race_ids || [])].forEach((id) => purchasedRaceIds.add(Number(id)));
+    [...(tickets.hit_race_ids || []), ...(imported.hit_race_ids || [])].forEach((id) => hitRaceIds.add(Number(id)));
     purchasedLoadedDates.add(date);
   } catch (_) {
     // 取得に失敗してもレース一覧表示自体は継続する(色分けが出ないだけ)。
@@ -407,6 +409,7 @@ function renderGrid() {
             // 「購入済み」はテキストバッジではなく、行の背景色(薄い緑の
             // アクセント)で示す方式。(docs/DESIGN.md参照)。
             const purchased = purchasedRaceIds.has(Number(r.id));
+            const hit = hitRaceIds.has(Number(r.id)); // 的中(2026-12-25)
             const courseText = formatCourseText(r.course_type, r.distance);
             const hasMemo = raceHasMemoHorse(r);
             const infoParts = [];
@@ -423,7 +426,7 @@ function renderGrid() {
               <div class="race-row-wrap">
                 <button class="race-column-row ${r.entries.length ? "has-entries" : "empty-race"} ${purchased ? "purchased" : ""}"
                   data-id="${r.id}" type="button">
-                  <b>${i+1}R</b>
+                  <b>${i+1}R${hit ? `<span class="hit-mark" title="的中したレース">的中</span>` : ""}</b>
                   <span>${escapeHtml(r.race_name || "")}${raceConditionBadgesHtml(r) ? `<span class="race-cond-mini">${raceConditionBadgesHtml(r)}</span>` : ""}</span>
                   <small>${infoParts.join(" ・ ")}${hasMemo ? `<span class="memo-mark" title="メモ登録済みの馬が出走しています">▼</span>` : ""}<span class="race-signal" data-signal-race="${r.id}">${raceSignalHtml(r.id)}</span></small>
                 </button>

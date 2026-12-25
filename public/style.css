@@ -4148,3 +4148,10 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .stats-section.is-folded > .admin-fold-title::before { content: "▸"; }
 .stats-section.is-folded > :not(.admin-fold-title) { display: none !important; }
 .stats-section.is-folded > .admin-fold-title { margin-bottom: 0; }
+
+/* 馬券購入画面: 的中したレースの印(2026-12-25。public/buy.js の hitRaceIds)。レース番号の下に金色で */
+.race-column-row .hit-mark {
+  display: block; width: fit-content; margin-top: 2px; padding: 0 4px; border-radius: 4px;
+  background: #e8b923; color: #4a3500; font-family: sans-serif; font-size: .62rem; font-weight: 700; line-height: 1.5;
+  white-space: nowrap; overflow: visible;
+}
