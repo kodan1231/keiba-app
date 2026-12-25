@@ -596,7 +596,37 @@ function showAdminTab(tab) {
   }
 }
 
+// 大項目の開け閉め(2026-12-25 ユーザー要望。data-admin-fold の付いた節。今は全タブの全部)。見出しを押すと中身を隠す。
+// 開け閉めはブラウザに見出しごとに覚える(localStorage の adminFolded。最初は開く)
+const ADMIN_FOLD_STORAGE_KEY = "adminFolded";
+function setupAdminFolds() {
+  let folded = {};
+  try { folded = JSON.parse(localStorage.getItem(ADMIN_FOLD_STORAGE_KEY) || "{}") || {}; } catch { folded = {}; }
+  document.querySelectorAll("section[data-admin-fold]").forEach((sec) => {
+    const h = sec.querySelector(":scope > .stats-section-title");
+    if (!h) return;
+    const key = h.textContent.trim();
+    h.classList.add("admin-fold-title");
+    h.tabIndex = 0;
+    h.setAttribute("role", "button");
+    const apply = (on) => {
+      sec.classList.toggle("is-folded", on);
+      h.setAttribute("aria-expanded", on ? "false" : "true");
+    };
+    apply(!!folded[key]);
+    const toggle = () => {
+      const on = !sec.classList.contains("is-folded");
+      apply(on);
+      if (on) folded[key] = true; else delete folded[key];
+      try { localStorage.setItem(ADMIN_FOLD_STORAGE_KEY, JSON.stringify(folded)); } catch { /* 覚えられなくても開け閉めはできる */ }
+    };
+    h.addEventListener("click", toggle);
+    h.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  });
+}
+
 function setupAdminTabs() {
+  setupAdminFolds();
   document.querySelectorAll("[data-admin-tab-btn]").forEach((b) => b.addEventListener("click", () => showAdminTab(b.dataset.adminTabBtn)));
   window.addEventListener("hashchange", () => showAdminTab(location.hash.slice(1)));
   let saved = null;

@@ -33,14 +33,14 @@
 
       <!-- D1の使用量(2026-10-08。管理者のみ。docs/design/ops.md「D1の使用量の確認」) -->
       <!-- 今の版(2026-12-16 ユーザー要望。docs/design/ops.md「今の版の確認」) -->
-      <section class="stats-section" data-admin-tab="status" hidden>
+      <section class="stats-section" data-admin-tab="status" data-admin-fold hidden>
         <h2 class="stats-section-title">今の版</h2>
         <p class="ticket-sub">GitHub の main の最新のコミットと、3つのアプリへの反映(Cloudflare の公開)の状況です。この画面を開いた後に反映が終わったときは、再読み込みすると新しい版になります。</p>
         <div id="app-version"><p class="ticket-sub">読み込み中…</p></div>
         <button type="button" id="app-version-refresh-btn" class="ghost-btn">最新にする</button>
       </section>
 
-      <section class="stats-section" data-admin-tab="status" hidden>
+      <section class="stats-section" data-admin-tab="status" data-admin-fold hidden>
         <h2 class="stats-section-title">D1の使用量(今日)</h2>
         <p class="ticket-sub">1日の上限はアカウント全体(このアカウントの全データベースの合計)にかかり、どちらか一方でも超えると日本時間の翌朝9時まで全画面が使えなくなります。数字は数分遅れます。</p>
         <div id="d1-usage"><p class="ticket-sub">読み込み中…</p></div>
@@ -48,7 +48,7 @@
       </section>
 
       <!-- 重い機能の自動一時停止(2026-10-08。docs/design/ops.md「重い機能の自動一時停止」) -->
-      <section class="stats-section" data-admin-tab="status" hidden>
+      <section class="stats-section" data-admin-tab="status" data-admin-fold hidden>
         <h2 class="stats-section-title">重い機能の自動一時停止</h2>
         <p class="ticket-sub">D1の使用量(読み取り・書き込みそれぞれ)がしきい値を超えたら、選んだ機能だけを一時停止します(購入・履歴・予想などの普段の操作は止めません)。止めた画面には「混雑のため一時停止中」とだけ表示されます。日本時間の朝9時に使用量がリセットされると自動で再開します。</p>
         <p id="guard-status" class="ticket-sub">読み込み中…</p>
@@ -85,14 +85,14 @@
       </section>
 
       <!-- 未登録レース一覧は取り込みタブ(2026-10-14 ユーザー要望。当初は状況タブ) -->
-      <section class="stats-section" data-admin-tab="import" hidden>
+      <section class="stats-section" data-admin-tab="import" data-admin-fold hidden>
         <h2 class="stats-section-title">未登録レース一覧</h2>
         <p class="ticket-sub">CSVインポートで参照されたものの、まだレース登録されていない日付・競馬場・レース番号です。「登録する」から、その内容を引き継いでレース登録画面を開けます。</p>
         <div class="table-wrap"><table class="stats-table" id="unregistered-races-table"></table></div>
       </section>
 
       <!-- データ点検(2026-12-12。docs/design/data-audit.md)。夜間の計算が数えた不足を、開催ごとの netkeiba のレース一覧へのリンクで出す -->
-      <section class="stats-section" data-admin-tab="import" hidden>
+      <section class="stats-section" data-admin-tab="import" data-admin-fold hidden>
         <h2 class="stats-section-title">データ点検</h2>
         <p class="ticket-sub">
           過去に取り込んだレースの不足(結果が無い・全着順が無い・騎手や通過順や単勝オッズが空 など)を夜間の計算で数えています(今日より前のレースだけ。海外は除く)。
@@ -104,14 +104,14 @@
         <p id="data-audit-message" class="submit-message" hidden></p>
       </section>
 
-      <section class="stats-section" data-admin-tab="users" hidden>
+      <section class="stats-section" data-admin-tab="users" data-admin-fold hidden>
         <h2 class="stats-section-title">登録ユーザー一覧</h2>
         <p class="ticket-sub">閲覧のみです(編集・削除はできません)。管理者にしたい場合は、Cloudflare Pagesの環境変数 ADMIN_USERNAMES にユーザー名を追加してください。</p>
         <div class="table-wrap"><table class="stats-table" id="users-table"></table></div>
       </section>
 
       <!-- ゲスト閲覧(2026-10-14。docs/design/guest.md)。ユーザー管理と同じ意味合いなのでユーザータブに置く(2026-10-14 ユーザー要望。当初は「ゲスト」タブ) -->
-      <section class="stats-section" data-admin-tab="users" hidden>
+      <section class="stats-section" data-admin-tab="users" data-admin-fold hidden>
         <h2 class="stats-section-title">ゲスト閲覧</h2>
         <p class="ticket-sub">
           下のURLを知っている人は、ログインせずに「次の開催週末の中央のレース」(出馬表・馬柱・展開・時計)と「データ検索」を見られます。
@@ -135,7 +135,7 @@
       <!-- APIトークン(2026-09-13追加)。JRAレース結果ページ上で動くユーザースクリプトが、
            セッションCookieの代わりにこのトークンで認証する。詳細は
            docs/design/results-import.md「ユーザースクリプトによるHTML取込み」参照。 -->
-      <section class="stats-section" data-admin-tab="import" hidden>
+      <section class="stats-section" data-admin-tab="import" data-admin-fold hidden>
         <h2 class="stats-section-title">APIトークン</h2>
         <p class="ticket-sub">
           JRAレース結果ページ上で動くユーザースクリプト(<code>jra-result-importer.user.js</code>。
@@ -150,7 +150,7 @@
       </section>
 
       <!-- netkeibaのページを取り込むブックマークレット(2026-10-08。docs/design/netkeiba-bookmarklet.md) -->
-      <section class="stats-section" data-admin-tab="import" hidden>
+      <section class="stats-section" data-admin-tab="import" data-admin-fold hidden>
         <h2 class="stats-section-title">取込ブックマークレット(netkeiba・JRA)</h2>
         <p class="ticket-sub">
           PCのChromeで、下のリンクをブックマークバーへドラッグして登録してください。次のページを開いてこのブックマークを押すと、
@@ -169,7 +169,7 @@
            同一騎手がPDFインポート・手動入力・netkeibaテキスト貼り付け等の経路で
            異なる表記(異体字・空白有無・文字欠落等)で登録され、集計画面の騎手別収支が
            分裂してしまう問題への対応。詳細はdocs/design/jockey-aliases.md「騎手名エイリアス管理」参照。 -->
-      <section class="stats-section" data-admin-tab="alias" hidden>
+      <section class="stats-section" data-admin-tab="alias" data-admin-fold hidden>
         <h2 class="stats-section-title">騎手名エイリアス管理</h2>
         <p class="ticket-sub">
           同じ騎手が表記ゆれ(異体字・スペースの有無・文字欠落等)で複数の名前として登録されてしまう場合の対応です。
@@ -205,7 +205,7 @@
       <!-- 調教師名エイリアス管理(2026-10-06追加)。netkeiba馬柱テキストの貼り付け取り込みで、
            「橋口」「手塚久」等の調教師の略称を正しい調教師名に変換するため。
            詳細はdocs/design/umabashira-paste.md「略称のエイリアス」参照。 -->
-      <section class="stats-section" data-admin-tab="alias" hidden>
+      <section class="stats-section" data-admin-tab="alias" data-admin-fold hidden>
         <h2 class="stats-section-title">調教師名エイリアス管理</h2>
         <p class="ticket-sub">
           レース管理画面でnetkeibaの馬柱を貼り付けて取り込む際、調教師は「手塚久」のような略称で入ってきます。
@@ -229,7 +229,7 @@
            同じ馬がJRAレース結果PDF(race_results)と出走馬一覧PDF/手動入力(races.entries)で
            表記ゆれ(半角/全角カナ・空白有無・異体字等)を起こし、予想登録画面の
            「過去成績(出走履歴)」で紐付かない問題への対応。詳細はdocs/design/horse-aliases.md参照。 -->
-      <section class="stats-section" data-admin-tab="alias" hidden>
+      <section class="stats-section" data-admin-tab="alias" data-admin-fold hidden>
         <h2 class="stats-section-title">馬名エイリアス管理</h2>
         <p class="ticket-sub">
           同じ馬がJRAレース結果PDF(結果)と出走馬一覧PDF・手動入力(出走表)で表記ゆれ
@@ -278,7 +278,7 @@
            「重賞のみ」フィルタで使う重賞(G1/G2/G3)レース名マスタ。手入力に加え、JRA公式
            「N年 重賞レース一覧」ページ(PDF)からの一括インポートに対応する。
            詳細はdocs/design/graded-races.md参照。 -->
-      <section class="stats-section" data-admin-tab="graded" hidden>
+      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
         <h2 class="stats-section-title">重賞管理</h2>
 
         <div style="margin-bottom:16px">
@@ -329,7 +329,7 @@
       </section>
 
       <!-- 総合推奨馬の比率(2026-10-13追加)。仕様は docs/design/screens.md「総合推奨馬」 -->
-      <section class="stats-section" data-admin-tab="graded" hidden>
+      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
         <h2 class="stats-section-title">総合推奨馬の比率</h2>
         <div class="pace-w-admin" id="pace-weights-default"></div>
         <p id="pace-weights-message" class="submit-message" hidden></p>
@@ -370,13 +370,13 @@
       </section>
 
       <!-- おすすめの買い目の一覧(2026-12-23。管理者だけ。docs/design/screens.md「おすすめの買い目」) -->
-      <section class="stats-section" data-admin-tab="graded" hidden>
+      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
         <h2 class="stats-section-title">おすすめの買い目</h2>
         <div id="bet-advice-list"><p class="ticket-sub">読み込み中…</p></div>
       </section>
 
       <!-- 予想人気の検証(2026-12-07。管理者だけ。docs/design/screens.md「予想人気の検証」) -->
-      <section class="stats-section" data-admin-tab="graded" hidden>
+      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
         <h2 class="stats-section-title">予想人気の検証</h2>
         <div id="popularity-review"><p class="ticket-sub">読み込み中…</p></div>
       </section>

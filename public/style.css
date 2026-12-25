@@ -4141,3 +4141,10 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 
 /* 道悪タブの着別度数(2026-12-24。馬名の下) */
 .ub-wet-sum { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ink-soft); white-space: nowrap; }
+
+/* 管理画面の大項目の開け閉め(2026-12-25。public/admin.js の setupAdminFolds) */
+.admin-fold-title { cursor: pointer; user-select: none; }
+.admin-fold-title::before { content: "▾"; display: inline-block; width: 1.1em; color: var(--ink-soft); }
+.stats-section.is-folded > .admin-fold-title::before { content: "▸"; }
+.stats-section.is-folded > :not(.admin-fold-title) { display: none !important; }
+.stats-section.is-folded > .admin-fold-title { margin-bottom: 0; }
