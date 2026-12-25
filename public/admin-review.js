@@ -140,24 +140,26 @@ async function loadBetAdviceList() {
   const TEXT = mod.ADVICE_BET_TEXT;
   const sigLabel = (s) => (s ? s : "無印");
   const confLabel = (c) => (c ? c : "中");
-  const betText = (b) => `${escapeHtml(TEXT[b[0]] || b[0])} <span class="ticket-sub">${b[1]}%・約${Math.max(1, Math.round(b[2]))}点</span>`;
   const areaHtml = (area, label) => {
+    const isGraded = area === "graded";
     const rows = [];
     for (const s of mod.ADVICE_SIGS) for (const c of mod.ADVICE_CONFS) {
       const cell = table[area]?.[`${s}|${c}`];
+      const wide = mod.adviceWideOf(cell);
+      const betText = (b) => `${escapeHtml(mod.adviceBetText(b[0], wide) || b[0])} <span class="ticket-sub">${b[1]}%・約${Math.max(1, Math.round(b[2]))}点</span>`;
       if (!cell) { rows.push(`<tr><td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>0</td><td colspan="3" class="ticket-sub">レースなし</td></tr>`); continue; }
       const all = Object.entries(cell.all || {}).sort((x, y) => y[1][0] - x[1][0])
-        .map(([k, [ret, hit, pts]]) => `<tr><td>${escapeHtml(TEXT[k] || k)}</td><td>${ret}%</td><td>${hit}%</td><td>${pts}</td></tr>`).join("");
+        .map(([k, [ret, hit, pts, trim]]) => `<tr><td>${escapeHtml(mod.adviceBetText(k, wide) || TEXT[k] || k)}</td><td>${ret}%</td><td>${hit}%</td><td>${pts}</td>${isGraded ? `<td>${trim ?? "—"}${trim != null ? "%" : ""}</td>` : ""}</tr>`).join("");
       rows.push(`<tr><td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>${cell.n}</td>
         <td>${cell.bets[0] ? betText(cell.bets[0]) : "—"}</td><td>${cell.bets[1] ? betText(cell.bets[1]) : "—"}</td>
-        <td>${cell.skip ? escapeHtml(cell.skip) : ""}${all ? `<details><summary>9種類</summary><table class="stats-table bet-advice-all"><thead><tr><th>買い目</th><th>回収率</th><th>的中率</th><th>点数</th></tr></thead><tbody>${all}</tbody></table></details>` : ""}</td></tr>`);
+        <td>${cell.skip ? escapeHtml(cell.skip) : ""}${all ? `<details><summary>9種類</summary><table class="stats-table bet-advice-all"><thead><tr><th>買い目</th><th>回収率</th><th>的中率</th><th>点数</th>${isGraded ? `<th title="大きい払戻の上位2件を除いた回収率。重賞の表はこの値の高い順に選ぶ">上位2件を除く</th>` : ""}</tr></thead><tbody>${all}</tbody></table></details>` : ""}</td></tr>`);
     }
     return `<h3 class="pace-w-list-title">${label}</h3><div class="table-wrap"><table class="stats-table bet-advice-table">
       <thead><tr><th>目印</th><th>自信度</th><th>レース</th><th>買い目1</th><th>買い目2</th><th>案内・内訳</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   };
   el.innerHTML = `<p class="ticket-sub">計算 ${escapeHtml(String(table.computed_at || "").slice(0, 16).replace("T", " "))}・${table.races}レース。
     軸は仮想1位。回収率の高い順に2つ。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」、1位が${mod.ADVICE_SKIP_RET}%未満は「見送りか少額」。</p>
-    ${areaHtml("jra", "中央")}${table.graded ? areaHtml("graded", `中央の重賞(G1〜G3。${Number(table.graded_races) || 0}レース。中央にも含む。${mod.ADVICE_MIN_RACES}件未満の組は中央の表を使う)`) : ""}${areaHtml("nar", "地方")}`;
+    ${areaHtml("jra", "中央")}${table.graded ? areaHtml("graded", `中央の重賞(G1〜G3。${Number(table.graded_races) || 0}レース。中央にも含む。${mod.ADVICE_MIN_RACES}件未満の組は中央の表を使う。相手は仮想2〜6位、選ぶ順は大きい払戻の上位2件を除いた回収率)`) : ""}${areaHtml("nar", "地方")}`;
 }
 
 // ---------- 予想人気の検証(2026-12-07。docs/design/screens.md「予想人気の検証」) ----------

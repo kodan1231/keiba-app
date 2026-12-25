@@ -203,10 +203,12 @@ function paceAdviceHtml(a) {
   const sig = a.sig ? `<span class="race-signal-badge race-signal-${a.sig === "硬" ? "hard" : "rough"}">${escapeHtml(a.sig)}</span>` : `<span class="pace-advice-plain">目印なし</span>`;
   const conf = a.conf || "中";
   // 2026-12-23〜 このレースで実際に買う馬と点数(「買い目を登録」でかごに入る組と同じ)を出し、過去の点数は平均として後ろに回す
-  const bets = a.bets.map((b) => { const plan = adviceBetPlanText(b.kind); return `<li><b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span></li>`; }).join("");
+  const bets = a.bets.map((b) => { const plan = adviceBetPlanText(b.kind, a.wide); return `<li><b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span></li>`; }).join("");
   const canBuy = !GUEST_VIEW && typeof window.addToCart === "function" && adviceBuyItems(a).length > 0;
+  // このレースの最低額(全部の買い目を1点100円。2026-12-25 ユーザー要望)。予算がこれより少なければこの額で登録する
+  const minYen = canBuy ? adviceMinYen(a) : 0;
   return `<div class="pace-advice">
-      <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(loadAdviceBudget())}"><span class="cart-yen-suffix">00円</span></span><button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
+      <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(loadAdviceBudget())}"><span class="cart-yen-suffix">00円</span></span>${minYen ? `<span class="ticket-sub pace-advice-min">最低 ${minYen.toLocaleString()}円</span>` : ""}<button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
       ${a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
       ${a.graded_note ? `<p class="ticket-sub">${escapeHtml(a.graded_note)}</p>` : ""}
       ${bets ? `<ul class="pace-advice-bets">${bets}</ul>` : ""}
@@ -215,10 +217,11 @@ function paceAdviceHtml(a) {
 
 // ---- おすすめの買い目をかごへ入れる(2026-12-23。docs/design/screens.md「おすすめの買い目」) ----
 // 並んでいる買い目を全部、券種ごとに別のまとまりで 1点100円(かごで変える)。軸は仮想1位、相手は仮想2〜4位(と推奨馬)。取消の馬は除く
-let paceAdviceBuy = null; // 最後に描いた { axis, finish24, picks }
+// 2026-12-25〜 重賞の表を使ったときは相手を仮想2〜6位(おすすめの買い目の wide)
+let paceAdviceBuy = null; // 最後に描いた { axis, finish24, finish26, picks }
 function adviceBuyItems(a) {
   if (!a || !Array.isArray(a.bets) || !paceAdviceBuy || !betAdviceModule?.adviceBetCombos) return [];
-  return a.bets.map((b) => (b.kind ? betAdviceModule.adviceBetCombos(b.kind, paceAdviceBuy) : null)).filter(Boolean);
+  return a.bets.map((b) => (b.kind ? betAdviceModule.adviceBetCombos(b.kind, paceAdviceBuy, a.wide) : null)).filter(Boolean);
 }
 let paceAdviceShown = null; // 最後に描いたおすすめの買い目
 // 予算(百の位以上。2026-12-23)。空なら1点100円。
@@ -237,15 +240,20 @@ function saveAdviceBudget(v) {
   paceAdviceBudgetLoaded = true;
   try { if (paceAdviceBudget) localStorage.setItem(adviceBudgetKey(), paceAdviceBudget); else localStorage.removeItem(adviceBudgetKey()); } catch { /* 保存できなくても使える */ }
 }
+// このレースで全部の買い目を1点100円ずつ買う額(取消を除く)。0 = 買えない
+function adviceMinYen(a) {
+  if (!betAdviceModule?.adviceMinBudget) return 0;
+  return betAdviceModule.adviceMinBudget(adviceBuyItems(a).map((it) => ({ points: adviceUsableCombos(it).combos.length })));
+}
 // 取消を除いた、このレースで買える組(「買い目を登録」と画面の表示で共用)
 function adviceUsableCombos(it) {
   const byNum = new Map((selectedRace?.entries || []).filter((e) => e && !e.scratched && e.horse_number).map((e) => [Number(e.horse_number), e]));
   return { byNum, combos: it.combos.filter((c) => c.every((n) => byNum.has(n))) };
 }
 // 例「軸 3 → 相手 1,4,7・6点」「3番・1点」。作れなければ ""
-function adviceBetPlanText(kind) {
+function adviceBetPlanText(kind, wide) {
   if (!kind || !paceAdviceBuy || !betAdviceModule?.adviceBetCombos) return "";
-  const it = betAdviceModule.adviceBetCombos(kind, paceAdviceBuy);
+  const it = betAdviceModule.adviceBetCombos(kind, paceAdviceBuy, wide);
   if (!it) return "";
   const n = adviceUsableCombos(it).combos.length;
   if (!n) return "";
@@ -261,9 +269,13 @@ function registerAdviceBets(btn) {
   const budgetIn = btn.parentElement?.querySelector(".pace-advice-budget-input");
   const budgetText = String(budgetIn?.value ?? "").trim();
   saveAdviceBudget(budgetText);
-  const budget = budgetText === "" ? 0 : Number(budgetText) * 100;
+  let budget = budgetText === "" ? 0 : Number(budgetText) * 100;
   if (budgetText !== "" && !(Number.isInteger(Number(budgetText)) && budget >= 100)) { if (msg) msg.textContent = "予算は100円単位で入れてください"; return; }
   const plans = items.map((it) => ({ it, ...adviceUsableCombos(it) }));
+  // 予算が最低額(全部の買い目を1点100円)に足りなければ最低額で登録する(2026-12-25 ユーザー要望。必ず全部の買い目が入る)
+  const minYen = betAdviceModule.adviceMinBudget ? betAdviceModule.adviceMinBudget(plans.map((p) => ({ points: p.combos.length }))) : 0;
+  const raised = budget > 0 && minYen > budget;
+  if (raised) budget = minYen;
   const units = budget ? betAdviceModule.allocateAdviceBudget(budget, plans.map((p) => ({ points: p.combos.length, single: p.it.combos.length === 1 && p.it.method === "normal" }))) : plans.map(() => 100);
   let points = 0, yen = 0;
   for (const [pi, { it, byNum, combos: usable }] of plans.entries()) {
@@ -277,7 +289,7 @@ function registerAdviceBets(btn) {
     points += combos.length;
   }
   const skipped = budget ? plans.filter((p, i) => p.combos.length && !units[i]).length : 0;
-  if (msg) msg.textContent = points ? `${points}点・合計${yen.toLocaleString()}円をかごへ入れました${skipped ? `(予算が足りず${skipped}つの買い目は入れていません)` : ""}` : budget ? "予算が足りず登録できません" : "登録できる買い目がありません";
+  if (msg) msg.textContent = points ? `${points}点・合計${yen.toLocaleString()}円をかごへ入れました${raised ? `(予算が最低額に足りないため、最低額 ${minYen.toLocaleString()}円で入れました)` : ""}${skipped ? `(予算が足りず${skipped}つの買い目は入れていません)` : ""}` : budget ? "予算が足りず登録できません" : "登録できる買い目がありません";
 }
 
 let raceFactors = null; // { raceId, status: "loading"|"done"|"error"|"paused", data }
@@ -609,11 +621,13 @@ function paceTotalSectionHtml(entries) {
   const popOf = new Map(Array.isArray(rf.popularity) ? rf.horses.map((h, i) => [h, rf.popularity[i]]) : []);
   const popCol = popOf.size > 0;
   // 予想を反映(2026-12-22〜): 仮想着順の1〜4位と推奨馬の4頭
-  const byRank = finishHorses ? rows.map((x, i) => ({ x, r: finishHorses[i]?.rank })).filter(o => o.r >= 1 && o.r <= 4).sort((a, b) => a.r - b.r) : [];
+  const byRank6 = finishHorses ? rows.map((x, i) => ({ x, r: finishHorses[i]?.rank })).filter(o => o.r >= 1 && o.r <= 6).sort((a, b) => a.r - b.r) : [];
+  const byRank = byRank6.filter(o => o.r <= 4);
   paceAdviceShown = advice;
   paceAdviceBuy = byRank.length && byRank[0].r === 1 ? {
     axis: byRank[0].x.e.horse_number,
     finish24: byRank.slice(1).map(o => o.x.e.horse_number),
+    finish26: byRank6.slice(1).map(o => o.x.e.horse_number), // 仮想2〜6位(重賞の表の相手。2026-12-25)
     picks: [...marks.keys()].map(x => x.e.horse_number),
   } : null;
   paceRecommendForApply = {

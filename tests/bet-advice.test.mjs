@@ -185,3 +185,64 @@ test("isJraGradedRace: 中央の G1〜G3 だけ(条件に G が無い昔の重�
   assert.equal(isJraGradedRace({ track: "中山", race_name: "3歳以上2勝クラス", class_flags: "3歳以上 2勝クラス" }, null), false);
   assert.equal(isJraGradedRace({ track: "大井", race_name: "東京大賞典", class_flags: "G1" }, null), false);
 });
+
+test("重賞の表: 相手は仮想2〜6位、選ぶ順は大きい払戻の上位2件を除いた回収率(2026-12-25)", async () => {
+  const ba = await import("../public/bet-advice.js");
+  // 3連単は1回だけ大当たり(回収率は高いが上位2件を除くと0)、複勝はこつこつ当たる
+  const rows = [];
+  for (let i = 0; i < 200; i++) {
+    const big = i === 0 ? 1000000 : 0;
+    const ret = { tan: { pts: 1, ret: i % 4 === 0 ? 300 : 0 }, fuku: { pts: 1, ret: i % 2 === 0 ? 170 : 0 }, st: { pts: 20, ret: big } };
+    rows.push({ local: false, graded: true, sig: "", conf: "", returns: ret, returns_wide: ret });
+  }
+  const t = ba.buildAdviceTable(rows);
+  const g = t.graded["|"];
+  assert.equal(g.wide, 5);
+  assert.equal(g.trim, 2);
+  assert.deepEqual(g.bets.map((b) => b[0]), ["fuku", "tan"]); // 中央の表(上位を除かない)なら3連単が1位
+  assert.equal(t.jra["|"].bets[0][0], "st");
+  assert.equal(g.all.st[3], 0);
+  // betAdviceOf は wide 5 と「仮想2〜6位」の文を返す。中央の表なら3
+  const a = ba.betAdviceOf({ local: false, graded: true, rough: { level: "" }, confidence: { level: "" }, table: { ...t, graded: { "|": { ...g, bets: [["st", 120, 20]] } } } });
+  assert.equal(a.wide, 5);
+  assert.equal(a.bets[0].text, "3連単 仮想1位1着→仮想2〜6位");
+  assert.equal(ba.betAdviceOf({ local: false, rough: { level: "" }, confidence: { level: "" }, table: t }).wide, 3);
+  // 画面へ渡す表にも wide が残る
+  assert.equal(ba.adviceTableForClient(t).graded["|"].wide, 5);
+  assert.equal(ba.adviceTableForClient(t).jra["|"].wide, undefined);
+});
+
+test("adviceBetCombos・adviceRaceOf: wide 5 は仮想2〜6位を相手にする(2026-12-25)", async () => {
+  const ba = await import("../public/bet-advice.js");
+  const fh = [1, 2, 3, 4, 5, 6, 7].map((rank) => ({ rank }));
+  const r = ba.adviceRaceOf([0, 1, 2, 3], fh, [11, 12, 13, 14, 15, 16, 17]);
+  assert.deepEqual(r.finish24, [12, 13, 14]);
+  assert.deepEqual(r.finish26, [12, 13, 14, 15, 16]);
+  assert.equal(ba.adviceBetCombos("umaren", r).combos.length, 3);
+  const w = ba.adviceBetCombos("umaren", r, 5);
+  assert.equal(w.combos.length, 5);
+  assert.deepEqual(w.structure.partners, [12, 13, 14, 15, 16]);
+  assert.equal(ba.adviceBetCombos("st", r, 5).combos.length, 20);
+  // finish26 が無ければ今までどおり
+  assert.equal(ba.adviceBetCombos("umaren", { axis: 11, finish24: [12, 13, 14] }, 5).combos.length, 3);
+});
+
+test("allocateAdviceBudget: 最低額(全部の買い目の1点100円)以上なら必ず全部買える。予算を増やして買えなくならない(2026-12-25)", async () => {
+  const ba = await import("../public/bet-advice.js");
+  assert.equal(ba.adviceMinBudget([{ points: 3 }, { points: 6 }]), 900);
+  // 以前は 1,000円で上が1点200円になり、下の6点が買えなかった
+  assert.deepEqual(ba.allocateAdviceBudget(1000, [{ points: 3 }, { points: 6 }]), [100, 100]);
+  assert.deepEqual(ba.allocateAdviceBudget(900, [{ points: 3 }, { points: 6 }]), [100, 100]);
+  // 点数・予算の組を総当たりして、最低額以上ならいつも全部買え、予算を超えない
+  for (const p1 of [1, 3, 5, 6, 10, 20, 30]) for (const p2 of [1, 3, 5, 6, 10, 20, 42]) for (const single of [false, true]) {
+    const bets = [{ points: p1, single: single && p1 === 1 }, { points: p2 }];
+    const min = ba.adviceMinBudget(bets);
+    for (let b = min; b <= min + 3000; b += 100) {
+      const u = ba.allocateAdviceBudget(b, bets);
+      assert.ok(u.every((x) => x >= 100), `${p1}/${p2} ${b}円`);
+      assert.ok(u[0] * p1 + u[1] * p2 <= b, `${p1}/${p2} ${b}円 超過`);
+    }
+  }
+  // 足りなければ上から買えるものだけ
+  assert.deepEqual(ba.allocateAdviceBudget(500, [{ points: 3 }, { points: 6 }]), [100, 0]);
+});

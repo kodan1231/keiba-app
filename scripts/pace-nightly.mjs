@@ -551,7 +551,9 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
           const rough = ba.roughnessOf(row.pick_idx, fh);
           const r = rough && ba.adviceRaceOf(row.pick_idx, fh, row.horses.map((h) => h.hn));
           if (!r) continue;
-          rows.push({ local: row.local, graded: jraGradedIds.has(Number(row.id)), sig: rough.level, conf, returns: ba.adviceReturnsOf(r, pay) });
+          // 重賞は相手を仮想2〜6位にした払戻も数える(2026-12-25。重賞の表で使う)
+          const graded = !row.local && jraGradedIds.has(Number(row.id));
+          rows.push({ local: row.local, graded, sig: rough.level, conf, returns: ba.adviceReturnsOf(r, pay), returns_wide: graded ? ba.adviceReturnsOf(r, pay, ba.ADVICE_GRADED_WIDE) : null });
         }
         betAdvice = rows.length ? ba.buildAdviceTable(rows) : null;
       }
