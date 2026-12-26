@@ -4173,3 +4173,9 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .buy-view-panel[hidden]{display:none}
 .buy-view-panel .region-filter{margin-left:0}
 .buy-view-label{margin:0;font-size:11px;color:var(--ink-soft,#55524a)}
+
+/* 集計画面 総合成績の期間(2026-12-26) */
+.overall-period { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0 10px; }
+.overall-period .horse-index-rows { margin: 0; }
+.overall-period-range { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.overall-period-range input[type="date"] { padding: 3px 6px; font-size: 13px; }

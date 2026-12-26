@@ -853,6 +853,60 @@ function setupCategoryFilter(elId, tabKey, onChange) {
 
 let allTickets = [];
 
+// ---------- 総合成績の期間(2026-12-26 ユーザー要望。docs/design/stats-rules.md「総合成績の期間」) ----------
+// レースの日付(race_date "YYYY-MM-DD")で絞る。ボタンは開始日・終了日の欄を埋めるだけで、絞り込みは欄の値で行う。
+// 欄を手で変えたらボタンの選択は外す。日付の無い購入は、どちらかの欄が入っていれば含めない。
+const overallPeriod = { from: "", to: "" };
+function ymdLocal(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function periodRangeOf(preset, now = new Date()) {
+  const y = now.getFullYear(), m = now.getMonth();
+  if (preset === "year") return { from: `${y}-01-01`, to: `${y}-12-31` };
+  if (preset === "month") return { from: ymdLocal(new Date(y, m, 1)), to: ymdLocal(new Date(y, m + 1, 0)) };
+  if (preset === "lastmonth") return { from: ymdLocal(new Date(y, m - 1, 1)), to: ymdLocal(new Date(y, m, 0)) };
+  return { from: "", to: "" };
+}
+function filterByPeriod(items, { from, to }) {
+  if (!from && !to) return items;
+  return items.filter((t) => {
+    const d = String(t.race_date || "").slice(0, 10);
+    if (!d) return false;
+    return (!from || d >= from) && (!to || d <= to);
+  });
+}
+function overallTickets() {
+  return filterByPeriod(filterByCategory(allTickets, categoryFilterState.overall), overallPeriod);
+}
+function renderOverallPanel() {
+  const items = overallTickets();
+  renderOverall(items);
+  renderRatioBreakdowns(items);
+  renderBetTypeTable(items);
+}
+function setupOverallPeriod() {
+  const presets = document.getElementById("overall-period-presets");
+  const fromEl = document.getElementById("overall-period-from");
+  const toEl = document.getElementById("overall-period-to");
+  if (!presets || !fromEl || !toEl) return;
+  const setActive = (value) => presets.querySelectorAll(".horse-row-btn").forEach((b) => b.classList.toggle("active", b.dataset.value === value));
+  presets.querySelectorAll(".horse-row-btn").forEach((btn) => btn.addEventListener("click", () => {
+    const r = periodRangeOf(btn.dataset.value);
+    fromEl.value = r.from; toEl.value = r.to;
+    overallPeriod.from = r.from; overallPeriod.to = r.to;
+    setActive(btn.dataset.value);
+    renderOverallPanel();
+  }));
+  const onInput = () => {
+    overallPeriod.from = fromEl.value || ""; overallPeriod.to = toEl.value || "";
+    setActive(!overallPeriod.from && !overallPeriod.to ? "all" : "");
+    renderOverallPanel();
+  };
+  fromEl.addEventListener("change", onInput);
+  toEl.addEventListener("change", onInput);
+}
+setupOverallPeriod();
+
 async function loadAndRender() {
   // ?compact=1(2026-11-18): グループごとにまとめた形で受け取り、utils.js の expandTicketImports で明細ごとへ戻す
   const [ticketRes, importedRes] = await Promise.all([authedFetch("/api/tickets"), authedFetch("/api/ticket-imports?compact=1")]);
@@ -862,9 +916,7 @@ async function loadAndRender() {
   const imported = expandTicketImports(importedPayload);
   allTickets = [...(Array.isArray(items) ? items : []), ...imported];
 
-  renderOverall(filterByCategory(allTickets, categoryFilterState.overall));
-  renderRatioBreakdowns(filterByCategory(allTickets, categoryFilterState.overall));
-  renderBetTypeTable(filterByCategory(allTickets, categoryFilterState.overall));
+  renderOverallPanel();
   renderRaceTable(filterByCategory(allTickets, categoryFilterState.race));
   renderRegionTables();
 }
@@ -893,11 +945,7 @@ function renderRegionTables() {
 }
 setupStatsRegionFilters();
 
-setupCategoryFilter("overall-category-filter", "overall", () => {
-  renderOverall(filterByCategory(allTickets, categoryFilterState.overall));
-  renderRatioBreakdowns(filterByCategory(allTickets, categoryFilterState.overall));
-  renderBetTypeTable(filterByCategory(allTickets, categoryFilterState.overall));
-});
+setupCategoryFilter("overall-category-filter", "overall", renderOverallPanel);
 setupCategoryFilter("race-category-filter", "race", () => {
   renderRaceTable(filterByCategory(allTickets, categoryFilterState.race));
 });

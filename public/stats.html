@@ -43,6 +43,16 @@
         <button type="button" class="horse-row-btn" data-value="jra">JRA</button>
         <button type="button" class="horse-row-btn" data-value="local">地方</button>
       </div>
+      <!-- 期間(2026-12-26 ユーザー要望。レースの日付で絞る。上の切り替えと重ねる。stats.js の setupOverallPeriod) -->
+      <div class="overall-period" id="overall-period">
+        <div class="horse-index-rows" id="overall-period-presets">
+          <button type="button" class="horse-row-btn active" data-value="all">通算</button>
+          <button type="button" class="horse-row-btn" data-value="year">今年</button>
+          <button type="button" class="horse-row-btn" data-value="month">今月</button>
+          <button type="button" class="horse-row-btn" data-value="lastmonth">先月</button>
+        </div>
+        <label class="overall-period-range"><input type="date" id="overall-period-from" aria-label="開始日" /> 〜 <input type="date" id="overall-period-to" aria-label="終了日" /></label>
+      </div>
       <div class="overall-grid" id="overall-summary"></div>
 
       <!-- 馬券種別の成績(2026-12-11 ユーザー要望。上の切り替えに従う。stats.js の renderBetTypeTable) -->
