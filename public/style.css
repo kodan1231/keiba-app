@@ -4179,3 +4179,6 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .overall-period .horse-index-rows { margin: 0; }
 .overall-period-range { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .overall-period-range input[type="date"] { padding: 3px 6px; font-size: 13px; }
+/* 全体の label{flex-direction:column} と input の幅を打ち消し、日付の欄を横に並べる(2クラスで詳細度を上げる) */
+.overall-period .overall-period-range { flex-direction: row; flex-wrap: nowrap; white-space: nowrap; gap: 4px; color: var(--ink-soft); }
+.overall-period .overall-period-range input[type="date"] { width: 9.2em; min-width: 0; height: 32px; padding: 2px 6px; font-size: 14px; }
