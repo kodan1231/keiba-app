@@ -28,6 +28,7 @@ import {
   memoizedKeyed,
   textFingerprint,
 } from "../../_shared.js";
+import { isOverseasTrack } from "../../../../public/race-class.js";
 
 // 予想登録画面の馬柱表示(近5走)で、馬名と前走の間に出す「同条件の持ちタイム・上がり」の取得API
 // (2026-10-03追加)。GET /api/races/:id/horse-best
@@ -200,7 +201,8 @@ async function buildBest(env, race) {
     }
 
     const sec = timeTextToSeconds(row.time_text);
-    if (sec != null && race.track) {
+    // 海外の走(2026-12-28)は補正タイム順位に使わない(総合推奨馬の補正タイムと同じ。docs/design/overseas-runs.md)
+    if (sec != null && race.track && !isOverseasTrack(row.track)) {
       const cond = normalizeTrackConditionText(row.track_condition);
       const sameTrack = row.track === race.track;
       let c;

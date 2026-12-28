@@ -119,6 +119,14 @@
         <div id="course-bias-admin"></div>
       </section>
 
+      <!-- 競馬場タブ: 海外の成績(2026-12-28。public/admin-overseas.js・functions/api/admin/overseas-runs.js・docs/design/overseas-runs.md) -->
+      <section class="stats-section" data-admin-tab="track" data-admin-fold hidden>
+        <h2 class="stats-section-title">海外の成績</h2>
+        <p class="ticket-sub">海外のレースは取り込めないので、ここで馬ごとに1走ずつ入れます。入れた走は国内のレースと同じく、総合推奨馬の要素(展開・前走からの間隔など)、予想人気・仮想着順の式(前走のクラス・昇級降級・着順・人気)、予想登録画面の馬柱に使います。
+          <b>補正タイムには使いません</b>(海外の競馬場には基準タイムが無く、コースや計時も違うため)。格は G1〜G3・L・OP を中央と同じ段で扱います。</p>
+        <div id="overseas-admin"></div>
+      </section>
+
       <!-- ランキング(2026-12-25。集計画面のランキングを今すぐ数え直す) -->
       <section class="stats-section" data-admin-tab="users" data-admin-fold hidden>
         <h2 class="stats-section-title">ランキング</h2>
@@ -412,6 +420,7 @@
 <script src="admin-pace.js"></script>
 <script src="admin-review.js"></script>
 <script src="admin-course-bias.js"></script>
+<script src="admin-overseas.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>

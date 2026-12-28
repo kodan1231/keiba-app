@@ -658,3 +658,10 @@ INSERT INTO schema_migrations (name) VALUES ('users_last_active');
 -- 馬券購入画面の「推」(2026-12-25)。目印と一緒に自信度を保存する列。列を足すだけで既存の行は書き換えない(今日以降の行は一覧を開いたときに一度だけ計算し直す)
 ALTER TABLE race_signals ADD COLUMN conf TEXT;
 INSERT INTO schema_migrations (name) VALUES ('race_signals_conf');
+
+-- @STEP: races_field_size
+-- 海外の成績(2026-12-28。docs/design/overseas-runs.md)。海外のレースの頭数の列と、その行だけの部分インデックス。
+-- 列を足すだけで既存の行は書き換えない。部分インデックスは field_size のある行(今は0件)だけ
+ALTER TABLE races ADD COLUMN field_size INTEGER;
+CREATE INDEX IF NOT EXISTS idx_races_overseas ON races(race_date) WHERE field_size IS NOT NULL;
+INSERT INTO schema_migrations (name) VALUES ('races_field_size');

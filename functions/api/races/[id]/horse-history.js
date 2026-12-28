@@ -175,7 +175,7 @@ async function buildHistory(env, raceId, race, sameTrack = null, wet = false) {
                 rr.time_text, rr.margin, rr.final_furlong_time, rr.corner_positions, rr.sex_age, rr.race_id,
                 rr.horse_number, rr.rating,
                 r.race_date, r.track, r.race_number, r.race_name, r.course_type, r.distance,
-                r.track_condition, r.weather, r.class_flags,
+                r.track_condition, r.weather, r.class_flags, r.field_size AS race_field_size,
                 ROW_NUMBER() OVER (
                   PARTITION BY rr.horse_key
                   ORDER BY r.race_date DESC, r.race_number DESC
@@ -267,7 +267,8 @@ async function buildHistory(env, raceId, race, sameTrack = null, wet = false) {
       distance: row.distance ?? null,
       status: row.status || "finished",
       finish_position: row.finish_position ?? null,
-      field_size: fieldSizeByRaceId.get(row.race_id) ?? null,
+      // 海外のレース(2026-12-28)は日本の馬の結果しか無いので、管理画面「海外の成績」で入れた頭数(races.field_size)を使う
+      field_size: Number(row.race_field_size) > 0 ? Number(row.race_field_size) : fieldSizeByRaceId.get(row.race_id) ?? null,
       win_popularity: row.win_popularity ?? null,
       jockey: row.jockey || null,
       weight_carried: row.weight_carried ?? null,

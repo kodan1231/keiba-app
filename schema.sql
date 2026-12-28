@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS races (
                                    -- 値が入る(2026-08-30〜。同ドキュメント参照)
   finish_order TEXT,              -- JSON配列 [horse_number, ...] 着順順(1着から)。未確定はNULL
   payouts TEXT,                   -- JSON { 馬券式: [{combo:[馬番...], rate:100円あたり払戻}, ...] }
+  field_size INTEGER,             -- 頭数(海外のレースだけ。2026-12-28。管理画面「海外の成績」で入れる。日本の馬の結果しか無いため。docs/design/overseas-runs.md。@STEP: races_field_size)
   prize_1st REAL,                 -- 1着の本賞金(万円。2026-12-15。netkeiba の取り込みで入る。docs/design/race-class.md)
   post_time TEXT,                 -- 発走時刻 "HH:MM"(2026-09-13追加。JRAレース結果ページ由来。
                                    -- 出走馬一覧PDF・結果PDFには無いため従来は保持していなかった。
@@ -96,6 +97,8 @@ CREATE TABLE IF NOT EXISTS races (
 );
 
 CREATE INDEX IF NOT EXISTS idx_races_date ON races(race_date);
+-- 海外の成績の一覧(2026-12-28)。field_size のある行(海外のレース。年に数十件)だけの部分インデックス。管理画面の一覧で races を全件見ない
+CREATE INDEX IF NOT EXISTS idx_races_overseas ON races(race_date) WHERE field_size IS NOT NULL;
 
 -- レース結果の詳細記録: 馬単位の確定結果を1頭1行で記録する(全ユーザー共有)。
 -- races.finish_order/payouts(払戻判定用・上位3着のみ)とは独立した「記録・将来の

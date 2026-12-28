@@ -24,6 +24,12 @@ const isOpenLevel = (info) => info && info.level != null && (info.sys === "jra" 
 
 export const JRA_TRACKS = ["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"];
 
+// 海外の競馬場か(2026-12-28。競馬場名に括弧〈「メイダン（UAE）」等〉。docs/design/overseas-runs.md)。
+// 補正タイムの材料から外す(_lib/race-factors.js・horse-best.js)。格は中央と同じ読み方(G1〜G3・L・OP)
+export function isOverseasTrack(track) {
+  return /[（(]/.test(String(track ?? ""));
+}
+
 const romanToNum = (s) => (/^\d$/.test(s) ? Number(s) : String(s).length);
 
 function jraClassInfo(s) {
@@ -101,7 +107,13 @@ function raceClassInfoBase(race) {
     const info = jraClassInfo(flags) || jraClassInfo(name.replace(/\s/g, ""));
     return info ? { sys: "jra", ...info, fine: null } : null;
   }
-  if (!track || /[（(]/.test(String(race.track || ""))) return null; // 海外(競馬場名に括弧)は扱わない
+  // 海外(競馬場名に括弧。2026-12-28〜): 管理画面「海外の成績」で入れた条件の G1〜G3・L(リステッド)・OP(オープン)を中央と同じ段で読む。
+  // 中央と同じ系統(sys "jra")なので、中央の重賞との昇級・降級も中央どうしと同じに比べる。以前(〜2026-12-27)は海外を扱わず null
+  if (isOverseasTrack(race.track)) {
+    const info = jraClassInfo(flags) || jraClassInfo(name.replace(/\s/g, ""));
+    return info ? { sys: "jra", ...info, fine: null } : null;
+  }
+  if (!track) return null;
   // 条件の文字が先、無い・年齢だけのときはレース名も見る
   const a = narClassInfo(flags);
   if (a && a.level != null) return { sys: "nar", ...a };

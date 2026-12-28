@@ -42,7 +42,8 @@ test("地方: 条件が空ならレース名から", () => {
   assert.deepEqual(info("川崎", null, "かわさきジャズ2026開催記念(B1B2)"), ["B1", 20, 29]);
   assert.deepEqual(info("門別", null, "第21回道営スプリント〔H1(重賞)"), ["H1", 43, null]);
   assert.equal(info("大井", null, "桧坂賞競走"), null);
-  assert.equal(info("パリロンシャン（フランス）", "G1"), null);
+  // 海外(2026-12-28〜): 管理画面「海外の成績」で入れた格を中央と同じ段で読む(以前は null)
+  assert.deepEqual(info("パリロンシャン（フランス）", "G1"), ["G1", 9, null]);
 });
 
 test("昇級・降級: 同じ競馬場は数字まで、またぐときは A・B・C の段だけ。中央と地方はまたがない", () => {

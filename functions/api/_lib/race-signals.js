@@ -59,7 +59,7 @@ export async function getRaceFactorsBody(db, race) {
 // 4: 2026-12-07 予想人気の材料(馬ごとの prev〈近3走の人気・着順・頭数〉と騎手の parts〈格・腕〉)を応答に入れた
 // 5: 2026-12-07 同日 予想人気の材料を増やした(prev の代わりに hist〈近走・時計差・クラス・間隔・替わり・乗り替わり〉と ped〈調教師・父〉)
 // 6: 2026-12-07 同日 馬ごとの脚質 style(「逃げ」「先行」「差し」「追込」| null)を入れた(予想登録画面の「その日の傾向で調整」)
-const FACTOR_BODY_VERSION = 10; // 7: 各馬に pos_ratio(2026-12-22)。8: 予想人気の材料のクラスで牝馬限定のオープン以上を下げる(2026-12-23)。
+const FACTOR_BODY_VERSION = 11; // 11: 海外の走を補正タイムから外し、海外の格を読む(2026-12-28。docs/design/overseas-runs.md)。7: 各馬に pos_ratio(2026-12-22)。8: 予想人気の材料のクラスで牝馬限定のオープン以上を下げる(2026-12-23)。
 // 9: 予想人気の材料のクラスにオープンの中の格の段(OP〜G1。2026-12-24)。10: コースの傾向の点を total_adjust に足す(2026-12-25。_lib/course-bias.js)
 
 async function factorInputs(db, race) {

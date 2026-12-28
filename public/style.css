@@ -4182,3 +4182,16 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 /* 全体の label{flex-direction:column} と input の幅を打ち消し、日付の欄を横に並べる(2クラスで詳細度を上げる) */
 .overall-period .overall-period-range { flex-direction: row; flex-wrap: nowrap; white-space: nowrap; gap: 4px; color: var(--ink-soft); }
 .overall-period .overall-period-range input[type="date"] { width: 9.2em; min-width: 0; height: 32px; padding: 2px 6px; font-size: 14px; }
+
+/* 管理画面「競馬場」タブ: 海外の成績(2026-12-28。public/admin-overseas.js) */
+.overseas-search { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: flex-end; margin: 4px 0 8px; }
+.overseas-search label { flex-direction: row; align-items: center; gap: 6px; }
+.overseas-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; margin: 6px 0; }
+.overseas-form .overseas-field-horse_name, .overseas-form .overseas-field-track, .overseas-form .overseas-field-race_name { grid-column: span 2; }
+.overseas-form input, .overseas-form select { padding: 6px 8px; }
+.overseas-req { color: #b3261e; margin-left: 2px; }
+.overseas-actions { display: flex; gap: 8px; margin: 8px 0; }
+@media (max-width: 520px) {
+  .overseas-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overseas-form .overseas-field-horse_name, .overseas-form .overseas-field-track, .overseas-form .overseas-field-race_name { grid-column: span 2; }
+}

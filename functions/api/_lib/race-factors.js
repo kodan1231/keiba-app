@@ -53,6 +53,7 @@ import { pairDistanceRatioOf, pairBiasOf } from "./distance-ratios.js";
 import { JRA_TRACKS } from "./guest.js";
 import { PACE_FACTOR_KEYS } from "../../../public/recommend-marks.js";
 import { courseBiasBonusOf } from "./course-bias.js";
+import { isOverseasTrack } from "../../../public/race-class.js";
 
 // 2026-10-14: sexage(性齢)・weight(馬体重)・course(同コース)を追加。2026-10-15: week(週目)を追加
 // 2026-11-24〜 一覧は画面と共用の public/recommend-marks.js に1か所
@@ -681,7 +682,8 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
         if (Number(x.finish_position) <= BOARD_POSITION) boardIn++;
         else boardOut++;
       }
-      const tier = tierOf(x, race);
+      // 海外の走(2026-12-28。管理画面「海外の成績」)は補正タイム・上がりに使わない(競馬場の基準タイムが無く、コース・計時も違う。ユーザー確認済み)
+      const tier = isOverseasTrack(x.track) ? 0 : tierOf(x, race);
       if (!tier) continue;
       const sec = timeTextToSeconds(x.time_text);
       if (sec != null) {

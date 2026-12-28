@@ -45,7 +45,7 @@ import { raceClassOf, loadGradedRaceMapCached, gradedRaceOf } from "./race-class
 import { isFillyOnlyRace, openGradeStepOf } from "../../../public/race-class.js";
 import { timeTextToSeconds, runningStyleOf } from "./graded-race-search.js";
 
-const LINEUP_CACHE_VERSION = 9;
+const LINEUP_CACHE_VERSION = 10; // 10: 海外のレースの頭数 field_size(2026-12-28)
 const LINEUP_STRIDE = 8; // lineup の1頭あたりの数(v7〜。v6 は7、v5 は6、v4 は5)
 
 // 脚質 → 脚質の組(1=逃げ・先行、2=差し・追込、0=不明)。総合推奨馬の「週目」で使う(2026-10-15)
@@ -135,7 +135,7 @@ export function getRaceLineups(db) {
 //   dict: 騎手名の辞書(同じ範囲のレースで共有する配列)、size: 出走した頭数(flat が無ければ0)
 class LineupRace {
   constructor(x, dict) {
-    const [id, race_date, track, course_type, distance, tan, umaren, flat, win_time, track_condition, race_class, filly, og] = x;
+    const [id, race_date, track, course_type, distance, tan, umaren, flat, win_time, track_condition, race_class, filly, og, fs] = x;
     this.id = id;
     this.race_date = race_date;
     this.track = track;
@@ -151,6 +151,8 @@ class LineupRace {
     this.flat = Array.isArray(flat) ? flat : null;
     this.dict = dict;
     this.size = this.flat ? this.flat.length / LINEUP_STRIDE : 0;
+    // 海外のレース(2026-12-28)は日本の馬しか結果が無いので、入れた頭数を出走した頭数にする(脚質・位置取り・予想人気の頭数)
+    if (this.flat && Number(fs) > this.size) this.size = Number(fs);
     this._lineup = undefined;
   }
 
@@ -208,7 +210,7 @@ async function buildLineupChunks(db, indices) {
   // 単勝・馬連の値(同着は平均。rate > 0 のものだけ)もSQL側で計算する(JSの解析を減らすため)。
   const [{ results: raceRows }, { results: rrRows }] = await Promise.all([
     db.prepare(
-      `SELECT id, race_date, track, course_type, distance, finish_order, track_condition, class_flags, race_name,
+      `SELECT id, race_date, track, course_type, distance, finish_order, track_condition, class_flags, race_name, field_size,
               CASE WHEN json_valid(payouts) AND json_type(payouts, '$.tan') = 'array' THEN
                 (SELECT AVG(CAST(json_extract(value, '$.rate') AS REAL)) FROM json_each(payouts, '$.tan')
                   WHERE CAST(json_extract(value, '$.rate') AS REAL) > 0) END AS tan,
@@ -273,7 +275,9 @@ async function buildLineupChunks(db, indices) {
 
     const rr = rrByRace.get(race.id);
     let flat = null;
-    if (rr && race.entry_count > 0 && rr.n >= race.entry_count) {
+    // 海外のレース(2026-12-28。管理画面「海外の成績」。races.field_size に頭数)は日本の馬の結果しか無いので、全頭そろっていなくても結果の行で作る
+    const overseas = Number(race.field_size) > 0;
+    if (rr && (overseas || (race.entry_count > 0 && rr.n >= race.entry_count))) {
       flat = [];
       const packed = String(rr.packed || "");
       // 脚質の組は「最初のコーナーの通過順 ÷ 出走した頭数」なので、先に出走した馬を集めてから詰める(2026-10-15)
@@ -302,7 +306,7 @@ async function buildLineupChunks(db, indices) {
         start = end + 1;
       }
       for (const [hn, jockey, pos, sexAge, bodyWeight, corners, popularity] of ridden) {
-        pushHorse(flat, hn, jockey, pos, sexAge, bodyWeight, runningStyleOf(corners, ridden.length), popularity);
+        pushHorse(flat, hn, jockey, pos, sexAge, bodyWeight, runningStyleOf(corners, overseas ? Math.max(Number(race.field_size), ridden.length) : ridden.length), popularity);
       }
     } else if (entriesById.has(race.id)) {
       const finishOrder = parseJson(race.finish_order, null);
@@ -319,7 +323,8 @@ async function buildLineupChunks(db, indices) {
     chunk.r.push([race.id, race.race_date ?? null, race.track || null, race.course_type || null,
       numOrNull(race.distance), numOrNull(race.tan), numOrNull(race.umaren), flat,
       winnerTimeOf(rr), normalizeTrackConditionText(race.track_condition), raceClass, isFillyOnlyRace(race) ? 1 : 0,
-      raceClass === "open" ? openGradeStepOf({ ...race, graded: gradedRaceOf(gradedMap, race) }) : null]);
+      raceClass === "open" ? openGradeStepOf({ ...race, graded: gradedRaceOf(gradedMap, race) }) : null,
+      Number(race.field_size) > 0 ? Number(race.field_size) : null]); // 13: 頭数(海外のレースだけ。2026-12-28)
   }
   return out;
 }
