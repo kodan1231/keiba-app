@@ -65,8 +65,9 @@ test("中央: 条件に G の語が無ければ重賞一覧の格(graded)を使�
   // 条件に G の語があればそちらが先
   assert.equal(raceClassInfo({ ...jc, class_flags: "3歳以上 オープン G2", graded: { grade: "G1" } }).label, "G2");
   assert.equal(raceClassInfo({ track: "中山", race_name: "中山大障害", class_flags: "障害3歳以上 オープン", graded: { grade: "G1", is_jump: true } }).label, "J・G1");
-  // 地方は使わない
-  assert.equal(raceClassInfo({ track: "大井", race_name: "東京大賞典", class_flags: "", graded: { grade: "G1" } })?.label ?? null, null);
+  // 地方は重賞一覧の格を使わない(2026-12-28〜 東京大賞典等の大きな交流重賞はレース名から補う)
+  assert.equal(raceClassInfo({ track: "大井", race_name: "テスト記念", class_flags: "", graded: { grade: "G1" } })?.label ?? null, null);
+  assert.equal(raceClassInfo({ track: "大井", race_name: "東京大賞典", class_flags: "", graded: null }).label, "G1");
   // 前走のジャパンカップ(G1)から有馬記念(G1)は昇級・降級なし
   assert.equal(classChange({ track: "中山", race_name: "有馬記念", class_flags: "3歳以上 オープン", graded: { grade: "G1" } }, jc), null);
 });
@@ -117,4 +118,19 @@ test("オープンの中の格の段(openGradeStepOf。2026-12-24): OP 0・L 1�
   assert.equal(openGradeStepOf({ track: "京都", class_flags: "3歳以上 オープン", race_name: "" }), 0);
   assert.equal(openGradeStepOf({ track: "大井", class_flags: "", race_name: "東京大賞典(Jpn1)" }) >= 0, true);
   assert.equal(openGradeStepOf(null), 0);
+});
+
+test("海外の「国内G1より上」は段 11・オープンの中の段 6、地方の大きな交流重賞はレース名から格を補う(2026-12-28)", async () => {
+  const { raceClassInfo, openGradeStepOf, narGradeByName } = await import("../public/race-class.js");
+  const top = { track: "メイダン（UAE）", class_flags: "G1 国内G1より上", race_name: "ドバイワールドカップ" };
+  assert.deepEqual([raceClassInfo(top).label, raceClassInfo(top).level, openGradeStepOf(top)], ["G1", 11, 6]);
+  assert.equal(openGradeStepOf({ track: "メイダン（UAE）", class_flags: "G1", race_name: "ドバイシーマクラシック" }), 4);
+  assert.equal(openGradeStepOf({ track: "東京", class_flags: "G1", race_name: "ジャパンカップ" }), 4);
+  const tokyo = { track: "大井", class_flags: "3歳以上 3上", race_name: "第71回東京大賞典競走" };
+  assert.deepEqual([raceClassInfo(tokyo).label, raceClassInfo(tokyo).level, openGradeStepOf(tokyo)], ["G1", 53, 4]);
+  assert.equal(narGradeByName("東京ダービートライアル"), null);
+  assert.equal(narGradeByName("黎明賞"), null);
+  assert.equal(narGradeByName("JBCクラシック").label, "Jpn1");
+  const { raceClassOf } = await import("../functions/api/_lib/race-classification.js");
+  assert.equal(raceClassOf(tokyo), "open");
 });

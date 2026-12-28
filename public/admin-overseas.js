@@ -1,7 +1,7 @@
 // 管理画面「競馬場」タブ: 海外の成績(2026-12-28 ユーザー要望・仕様確認済み。docs/design/overseas-runs.md。
 // サーバーは functions/api/admin/overseas-runs.js、本体は functions/api/_lib/overseas-runs.js)。
 // 馬ごとに海外の1走を手で入れる。入れた走は国内のレースと同じく総合推奨馬・予想人気・仮想着順・馬柱の材料になる(補正タイムには使わない)。
-const overseasState = { runs: [], tracks: [], grades: ["G1", "G2", "G3", "L", "OP"], horse: "", editing: null };
+const overseasState = { runs: [], tracks: [], grades: ["G1+", "G1", "G2", "G3", "L", "OP"], horse: "", editing: null };
 
 async function loadOverseasAdmin() {
   const box = document.getElementById("overseas-admin");
@@ -60,7 +60,7 @@ function renderOverseasForm() {
   const input = ([name, label, type, req, attrs]) => {
     const star = req ? '<span class="overseas-req">*</span>' : "";
     let control;
-    if (type === "select-grade") control = `<select data-ov="${name}">${overseasState.grades.map((g) => `<option value="${g}">${g}</option>`).join("")}</select>`;
+    if (type === "select-grade") control = `<select data-ov="${name}">${overseasState.grades.map((g) => `<option value="${g}">${g === "G1+" ? "G1+(国内G1より上)" : g}</option>`).join("")}</select>`;
     else if (type === "select-ct") control = `<select data-ov="${name}"><option value="芝">芝</option><option value="ダート">ダート</option></select>`;
     else if (type === "select-cond") control = `<select data-ov="${name}"><option value="">-</option><option>良</option><option>稍重</option><option>重</option><option>不良</option></select>`;
     else control = `<input type="${type}" data-ov="${name}" ${attrs}>`;

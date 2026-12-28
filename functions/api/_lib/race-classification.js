@@ -13,6 +13,7 @@
 //     「すべて」にのみ表示される(「重賞のみ」「条件戦のみ」には出てこない)。
 
 import { runBatchInChunks } from "./http.js";
+import { narGradeByName } from "../../../public/race-class.js";
 import { memoized, MEMO_GRADED_RACES } from "./memo-cache.js";
 import { loadTableSnapshot } from "./table-snapshot.js";
 
@@ -318,5 +319,6 @@ function raceClassOfText(text) {
   return null;
 }
 export function raceClassOf(race) {
-  return raceClassOfText(race?.class_flags) || raceClassOfText(race?.race_name);
+  // 地方の大きな交流重賞(東京大賞典等)は条件・レース名に格の語が無くてもオープン(2026-12-28。public/race-class.js の narGradeByName)
+  return raceClassOfText(race?.class_flags) || raceClassOfText(race?.race_name) || (narGradeByName(race?.race_name) ? "open" : null);
 }

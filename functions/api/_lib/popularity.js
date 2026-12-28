@@ -25,7 +25,8 @@ import { trainerAliasKeyOf } from "./trainer-alias.js";
 export const POPULARITY_KEY = "popularity_model";
 // 3(2026-12-24): クラスにオープンの中の格の段(OP〜G1)を足し、仮想着順で「前走で人気より着順が良かった」をプラスにしない。
 // 上げると式を作り直すまで予想人気・仮想着順が出なくなる(今すぐ計算で作り直す)。2026-12-23 の牝馬限定の変更では上げなかった
-export const POPULARITY_VERSION = 3;
+// 4(2026-12-28): 近3走でいちばん高い格を足す(海外の「国内G1より上」は 10)
+export const POPULARITY_VERSION = 4;
 const PL_DEPTH = 3; // 何番人気まで並びを学ぶか(1〜6で試し、ほぼ同じ。3にした)
 const PREV_RUNS = 3;
 const MIN_RACES = 1000;
@@ -36,7 +37,7 @@ const ENC_SHRINK = 20; // 調教師・父の平均を全体の平均へ寄せる
 const ENC_MAX_KEYS = 3000; // 保存する調教師・父の数の上限(多い順。1行の大きさを抑える)
 
 // 新馬未勝利 0・1勝 1・2勝 2・3勝 3・オープンは OP 4・L 5・G3 6・G2 7・G1 8(2026-12-24 ユーザー要望「G1・G2・G3・L・OP にしっかり差を」。
-// og = オープンの中の格の段 0〜4。public/race-class.js の openGradeStepOf)、分からなければ -1。
+// og = オープンの中の格の段 0〜4〈海外の「国内G1より上」は 6 → 段 10〉。public/race-class.js の openGradeStepOf)、分からなければ -1。
 // 牝馬限定のオープン以上は FILLY_LEVEL_DOWN(0.5)下げる(2026-12-23 ユーザー要望。前走 牝馬限定の重賞 → 今回 混合の重賞は少し「昇級」。
 // docs/design/race-class.md「牝馬限定の重賞」)
 const clsLevel = (c, filly = false, og = 0) => {
@@ -139,6 +140,8 @@ export function popularityFeatures(h, enc = null) {
   const debut = !p1;
   const trV = h.tr && enc?.tr?.[h.tr] != null ? enc.tr[h.tr] : null;
   const srV = h.sr && enc?.sr?.[h.sr] != null ? enc.sr[h.sr] : null;
+  const clsList = (hist.prev || []).map((x) => (x ? x[4] : -1)).filter((v) => v >= 0);
+  const bestCls = clsList.length ? Math.max(...clsList) : null;
   return [
     // 版1
     z(h.ax), z(h.pa),
@@ -160,6 +163,8 @@ export function popularityFeatures(h, enc = null) {
     hist.sj === 0 ? 1 : 0, hist.sj === 0 ? jkClass : 0,
     // 調教師・父(新馬は別に効かせる)
     trV ?? 0, trV == null ? 1 : 0, srV ?? 0, srV == null ? 1 : 0, debut ? srV ?? 0 : 0, debut ? trV ?? 0 : 0,
+    // 版4: 近3走でいちばん高い格(OP 4 を 0 とし2段で1。今回の格が分からないレースでも前走の格の高さが効く)
+    bestCls != null ? (bestCls - 4) / 2 : 0, bestCls == null ? 1 : 0,
   ];
 }
 
@@ -583,6 +588,7 @@ const FEATURE_GROUPS = [
   ["change", "距離・芝ダ・競馬場の替わり", 3],
   ["rider", "乗り替わり", 2],
   ["pedigree", "調教師・父", 6],
+  ["best_class", "近走でいちばん高い格", 2],
 ];
 
 // その組のその馬の値の説明
@@ -606,6 +612,12 @@ function reviewFactText(key, h) {
       return c.length ? c.join("・") : "替わり無し";
     }
     case "rider": return hist.sj === 0 ? "乗り替わり" : hist.sj === 1 ? "継続騎乗" : "前走無し";
+    case "best_class": {
+      const c = (hist.prev || []).map((x) => (x ? x[4] : -1)).filter((v) => v >= 0);
+      if (!c.length) return "近走の格不明";
+      const b = Math.max(...c);
+      return `近走の最高 ${b >= 10 ? "国内G1より上" : b >= 8 ? "G1" : b >= 7 ? "G2" : b >= 6 ? "G3" : b >= 5 ? "L" : b >= 4 ? "OP" : "条件戦"}`;
+    }
     case "pedigree": return [h.tr ? "調教師の記録あり" : "", h.sr ? "父の記録あり" : ""].filter(Boolean).join("・") || "調教師・父の記録無し";
     default: return "";
   }

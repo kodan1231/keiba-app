@@ -30,6 +30,21 @@ export function isOverseasTrack(track) {
   return /[（(]/.test(String(track ?? ""));
 }
 
+// 地方の大きな交流重賞の格をレース名から補う(2026-12-28 ユーザー要望。地方の取り込みは条件に格が入らないことが多く、東京大賞典も空欄だった)。
+// 2026年時点の G1・Jpn1 だけ(Jpn2・Jpn3 は年ごとの入れ替わりが多いので持たない)。「トライアル」の付くレースは当てない
+const NAR_GRADE_BY_NAME = [
+  ["東京大賞典", "G1"],
+  ["帝王賞", "Jpn1"], ["JBCクラシック", "Jpn1"], ["JBCスプリント", "Jpn1"], ["JBCレディスクラシック", "Jpn1"], ["JBC2歳優駿", "Jpn1"],
+  ["ジャパンダートクラシック", "Jpn1"], ["ジャパンダートダービー", "Jpn1"], ["かしわ記念", "Jpn1"], ["川崎記念", "Jpn1"], ["南部杯", "Jpn1"],
+  ["全日本2歳優駿", "Jpn1"], ["羽田盃", "Jpn1"], ["東京ダービー", "Jpn1"], ["さきたま杯", "Jpn1"],
+];
+export function narGradeByName(name) {
+  const s = String(name ?? "").normalize("NFKC").replace(/\s/g, "").replace(/^第\d+回/, "");
+  if (!s || /トライアル/.test(s)) return null;
+  const hit = NAR_GRADE_BY_NAME.find(([k]) => s.includes(k));
+  return hit ? { label: hit[1], level: 53 } : null;
+}
+
 const romanToNum = (s) => (/^\d$/.test(s) ? Number(s) : String(s).length);
 
 function jraClassInfo(s) {
@@ -110,10 +125,16 @@ function raceClassInfoBase(race) {
   // 海外(競馬場名に括弧。2026-12-28〜): 管理画面「海外の成績」で入れた条件の G1〜G3・L(リステッド)・OP(オープン)を中央と同じ段で読む。
   // 中央と同じ系統(sys "jra")なので、中央の重賞との昇級・降級も中央どうしと同じに比べる。以前(〜2026-12-27)は海外を扱わず null
   if (isOverseasTrack(race.track)) {
+    // 「国内G1より上」(2026-12-28 ユーザー要望。管理画面で1レースずつ選ぶ。アメリカ・サウジ・UAE のダートの大きな G1 等)は段 11。
+    // オープンの中の格の段は 6(国内の G1 の2段上)
+    if (/国内G1より上/.test(flags)) return { sys: "jra", label: "G1", level: 11, fine: null, top: true };
     const info = jraClassInfo(flags) || jraClassInfo(name.replace(/\s/g, ""));
     return info ? { sys: "jra", ...info, fine: null } : null;
   }
   if (!track) return null;
+  // 大きな交流重賞はレース名から格を補う(条件に Jpn・G の語があればそちらを使う)
+  const byName = narGradeByName(name);
+  if (byName && !narGradeInfo(flags)) return { sys: "nar", fine: null, ...byName };
   // 条件の文字が先、無い・年齢だけのときはレース名も見る
   const a = narClassInfo(flags);
   if (a && a.level != null) return { sys: "nar", ...a };
@@ -134,7 +155,8 @@ const JRA_OPEN_LEVEL = 5;
 export function openGradeStepOf(race) {
   const info = raceClassInfo(race);
   if (!info || info.level == null) return 0;
-  if (info.sys === "jra") return Math.max(0, Math.min(4, info.level - JRA_OPEN_LEVEL));
+  // 海外の「国内G1より上」(段 11)は 6。そのほかは G1 の 4 まで
+  if (info.sys === "jra") return Math.max(0, Math.min(info.top ? 6 : 4, info.level - JRA_OPEN_LEVEL));
   if (info.level >= 51) return Math.min(4, info.level - 49); // Jpn1・G1 53 → 4、2 → 3、3 → 2
   return info.level >= 40 ? 1 : 0;
 }

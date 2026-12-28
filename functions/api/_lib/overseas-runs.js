@@ -9,7 +9,8 @@ import { parseJsonSafe } from "./http.js";
 import { isOverseasTrack } from "../../../public/race-class.js";
 
 // 格 → races.class_flags に入れる文字(public/race-class.js の jraClassInfo・_lib/race-classification.js の raceClassOf が読める語)
-export const OVERSEAS_GRADES = { G1: "G1", G2: "G2", G3: "G3", L: "リステッド", OP: "オープン" };
+// "G1+" = 国内の G1 より上(2026-12-28 ユーザー要望。予想人気・仮想着順の格の段で国内の G1 の2段上。public/race-class.js)
+export const OVERSEAS_GRADES = { "G1+": "G1 国内G1より上", G1: "G1", G2: "G2", G3: "G3", L: "リステッド", OP: "オープン" };
 export const OVERSEAS_TRACK_SUGGESTIONS = [
   "メイダン（UAE）", "キングアブドゥルアジーズ（サウジアラビア）", "シャティン（香港）", "パリロンシャン（フランス）", "シャンティイ（フランス）",
   "ドーヴィル（フランス）", "アスコット（イギリス）", "エプソム（イギリス）", "ニューマーケット（イギリス）", "グッドウッド（イギリス）",
@@ -53,7 +54,7 @@ export function normalizeOverseasRun(d) {
   const race_name = text(d?.race_name, 60);
   if (!race_name) return { error: "レース名を入れてください" };
   const grade = String(d?.grade ?? "").trim();
-  if (!OVERSEAS_GRADES[grade]) return { error: "格は G1・G2・G3・L・OP から選んでください" };
+  if (!OVERSEAS_GRADES[grade]) return { error: "格は G1+・G1・G2・G3・L・OP から選んでください" };
   const course_type = d?.course_type === "芝" || d?.course_type === "ダート" ? d.course_type : null;
   if (!course_type) return { error: "芝・ダートを選んでください" };
   const distance = intIn(d?.distance, 800, 5000);

@@ -45,7 +45,7 @@ import { raceClassOf, loadGradedRaceMapCached, gradedRaceOf } from "./race-class
 import { isFillyOnlyRace, openGradeStepOf } from "../../../public/race-class.js";
 import { timeTextToSeconds, runningStyleOf } from "./graded-race-search.js";
 
-const LINEUP_CACHE_VERSION = 10; // 10: 海外のレースの頭数 field_size(2026-12-28)
+const LINEUP_CACHE_VERSION = 11; // 11: 地方の大きな交流重賞の格をレース名から補い、海外の「国内G1より上」を段 6 に(2026-12-28)。 // 10: 海外のレースの頭数 field_size(2026-12-28)
 const LINEUP_STRIDE = 8; // lineup の1頭あたりの数(v7〜。v6 は7、v5 は6、v4 は5)
 
 // 脚質 → 脚質の組(1=逃げ・先行、2=差し・追込、0=不明)。総合推奨馬の「週目」で使う(2026-10-15)
