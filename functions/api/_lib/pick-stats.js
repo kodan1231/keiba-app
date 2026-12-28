@@ -138,6 +138,7 @@ export function computePickStats({ races, results, records = new Map(), horseInf
       win_popularity: x.win_popularity ?? null,
       rating: x.rating ?? null, // Rt(2026-12-24。重賞の予想人気の補正。夜間の計算が中央の重賞の分だけ足す)
       race_date: r.race_date, race_number: r.race_number, track: r.track, course_type: r.course_type, distance: r.distance, track_condition: r.track_condition,
+      win_time_text: r.win_time_text ?? null, // 海外のレースの勝ちタイム(2026-12-28。夜間の計算が海外のレースの分だけ足す)
     });
     // 出走馬: 完走・中止(取消・除外は除く。_lib/pace-score.js の scoreRaces と同じ)
     if (x.status !== "finished" && x.status !== "stopped") continue;

@@ -456,6 +456,15 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       for (const x of results) { const v = ratingOf.get(`${x.race_id}|${x.horse_key}`); if (v > 0) { x.rating = v; n++; } }
       console.log(`Rt: 中央の重賞 ${gradedIds.length}レースから ${n}頭分`);
     }
+    // 海外のレースの勝ちタイム(2026-12-28。races.win_time_text。予想人気の材料の時計差)は写しに入れず、海外のレースだけ読んで足す
+    // (部分インデックス idx_races_overseas。数十行)。列が無い(マイグレーション前)なら足さない
+    try {
+      const { results: ov } = await d1.prepare("SELECT id, win_time_text FROM races WHERE race_date >= '1990-01-01' AND field_size IS NOT NULL AND win_time_text IS NOT NULL").all();
+      for (const x of ov || []) { const r = races.get(Number(x.id)); if (r) r.win_time_text = x.win_time_text; }
+      console.log(`海外のレースの勝ちタイム: ${(ov || []).length}レース`);
+    } catch (e) {
+      console.error(`海外のレースの勝ちタイム: 読めなかった ${e.message}`);
+    }
     // コースの傾向(2026-12-25。_lib/course-bias.js): 同じ結果の表から直近2年を数えて保存し、採点にも使う(手動の上書きは管理画面の1行を読む)。
     // 作れなければ保存済みのもの(無ければ傾向なし)で採点する。読みは手動の1行だけ
     let courseBiasFor = null;

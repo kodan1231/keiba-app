@@ -73,12 +73,15 @@ export function normalizeOverseasRun(d) {
   for (const [k, v] of Object.entries(opt)) if (v === undefined) return { error: `${{ track_condition: "馬場", win_popularity: "人気", horse_number: "馬番", weight_carried: "斤量", final_furlong_time: "上り3F" }[k]}が正しくありません` };
   const time_text = text(d?.time_text, 10);
   if (time_text && !/^(\d+:)?\d{1,2}\.\d$/.test(time_text)) return { error: "タイムは 2:23.0 のように入れてください" };
+  // 勝ちタイム(2026-12-28。任意。レースの1行に持つ。勝ち馬が外国の馬でも、予想人気の材料の時計差が出せる)
+  const win_time_text = text(d?.win_time_text, 10);
+  if (win_time_text && !/^(\d+:)?\d{1,2}\.\d$/.test(win_time_text)) return { error: "勝ちタイムは 2:23.0 のように入れてください" };
   const corner_positions = text(d?.corner_positions, 20);
   if (corner_positions && !/^\d{1,2}(-\d{1,2}){0,3}$/.test(corner_positions)) return { error: "通過順は 3-3-2-1 のように入れてください" };
   return {
     value: {
       horse_name, race_date, track, race_name, grade, course_type, distance, field_size, finish_position, ...opt,
-      jockey: text(d?.jockey, 30), sex_age: text(d?.sex_age, 6), time_text, margin: text(d?.margin, 12), corner_positions,
+      jockey: text(d?.jockey, 30), sex_age: text(d?.sex_age, 6), time_text, margin: text(d?.margin, 12), corner_positions, win_time_text,
     },
   };
 }
@@ -107,14 +110,14 @@ export async function saveOverseasRun(db, input, { resultId = null } = {}) {
   if (race) {
     raceId = Number(race.id);
     await db.prepare(
-      "UPDATE races SET course_type = ?, distance = ?, class_flags = ?, track_condition = COALESCE(?, track_condition), field_size = ? WHERE id = ?"
-    ).bind(v.course_type, v.distance, flags, v.track_condition, v.field_size, raceId).run();
+      "UPDATE races SET course_type = ?, distance = ?, class_flags = ?, track_condition = COALESCE(?, track_condition), field_size = ?, win_time_text = COALESCE(?, win_time_text) WHERE id = ?"
+    ).bind(v.course_type, v.distance, flags, v.track_condition, v.field_size, v.win_time_text, raceId).run();
   } else {
     const nextNo = Math.max(0, ...(sameDay || []).map((r) => Number(r.race_number) || 0)) + 1;
     const row = await db.prepare(
-      `INSERT INTO races (race_date, track, race_number, race_name, race_base_name, course_type, distance, class_flags, track_condition, entries, field_size)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?) RETURNING id`
-    ).bind(v.race_date, v.track, nextNo, v.race_name, raceBaseNameOf(v.race_name), v.course_type, v.distance, flags, v.track_condition, v.field_size).first();
+      `INSERT INTO races (race_date, track, race_number, race_name, race_base_name, course_type, distance, class_flags, track_condition, entries, field_size, win_time_text)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?) RETURNING id`
+    ).bind(v.race_date, v.track, nextNo, v.race_name, raceBaseNameOf(v.race_name), v.course_type, v.distance, flags, v.track_condition, v.field_size, v.win_time_text).first();
     raceId = Number(row.id);
     race = { id: raceId, entries: "[]" };
   }
@@ -181,7 +184,7 @@ export async function listOverseasRuns(db, { horse = null } = {}) {
   const { results } = await db.prepare(
     `SELECT rr.id, rr.race_id, rr.horse_name, rr.horse_key, rr.horse_number, rr.finish_position, rr.win_popularity, rr.jockey, rr.weight_carried,
             rr.time_text, rr.margin, rr.final_furlong_time, rr.corner_positions, rr.sex_age,
-            r.race_date, r.track, r.race_name, r.course_type, r.distance, r.class_flags, r.track_condition, r.field_size
+            r.race_date, r.track, r.race_name, r.course_type, r.distance, r.class_flags, r.track_condition, r.field_size, r.win_time_text
        FROM races r JOIN race_results rr ON rr.race_id = r.id
       WHERE r.field_size IS NOT NULL
       ORDER BY r.race_date DESC, r.id DESC, rr.finish_position`

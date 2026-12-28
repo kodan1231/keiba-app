@@ -665,3 +665,9 @@ INSERT INTO schema_migrations (name) VALUES ('race_signals_conf');
 ALTER TABLE races ADD COLUMN field_size INTEGER;
 CREATE INDEX IF NOT EXISTS idx_races_overseas ON races(race_date) WHERE field_size IS NOT NULL;
 INSERT INTO schema_migrations (name) VALUES ('races_field_size');
+
+-- @STEP: races_win_time
+-- 海外のレースの勝ちタイム(2026-12-28。docs/design/overseas-runs.md)。勝ち馬が外国の馬で結果の行が無く、予想人気の材料の
+-- 「前走の勝ち馬との時計差」が出せなかったため。列を足すだけで既存の行は書き換えない
+ALTER TABLE races ADD COLUMN win_time_text TEXT;
+INSERT INTO schema_migrations (name) VALUES ('races_win_time');

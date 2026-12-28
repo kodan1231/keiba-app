@@ -217,3 +217,23 @@ test("重賞の Rt の補正(2026-12-24): 学べる重賞が100に届けば学�
   assert.equal(h.rt, 118); // 4走前の121は入らない
   assert.equal(h.cls, 8);
 });
+
+test("海外のレースの勝ちタイム(2026-12-28): 勝ち馬が結果に無くても races.win_time_text で時計差を出す。格の高い前走の着順の材料", async () => {
+  const { popularityFeatures } = await import("../functions/api/_lib/popularity.js");
+  const ctx = {
+    fieldSizeByRace: new Map([[7, 7]]),
+    flatById: new Map([[7, { win: null, cls: "open", og: 6 }]]),
+    keyOf: (n) => n,
+  };
+  const run = { race_id: 7, race_date: "2026-10-31", race_number: 1, status: "finished", finish_position: 5, win_popularity: 1, time_text: "2:00.9", win_time_text: "2:00.1", distance: 2000, course_type: "ダート", track: "キーンランド（アメリカ）", jockey: "A" };
+  const race = { race_date: "2026-12-29", distance: 2000, course_type: "ダート", track: "大井", race_name: "東京大賞典", class_flags: "" };
+  const h = popularityHistoryOf([run], race, "A", ctx);
+  assert.deepEqual(h.prev, [[1, 5, 7, 0.8, 10]]);
+  assert.equal(popularityHistoryOf([{ ...run, win_time_text: null }], race, "A", ctx).prev[0][3], -1);
+  // 今回 G1(段 8)、前走 段 10 で 7頭の5着 → 5/7 × (2 ÷ 2)
+  const f = popularityFeatures({ ax: 50, pa: 50, f: [], jk: null, hist: { ...h, cls: 8 } });
+  assert.ok(Math.abs(f[f.length - 1] - 5 / 7) < 1e-9);
+  // 前走が今回より上の格でなければ 0
+  const f2 = popularityFeatures({ ax: 50, pa: 50, f: [], jk: null, hist: { ...h, cls: 10 } });
+  assert.equal(f2[f2.length - 1], 0);
+});

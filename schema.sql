@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS races (
                                    -- 値が入る(2026-08-30〜。同ドキュメント参照)
   finish_order TEXT,              -- JSON配列 [horse_number, ...] 着順順(1着から)。未確定はNULL
   payouts TEXT,                   -- JSON { 馬券式: [{combo:[馬番...], rate:100円あたり払戻}, ...] }
+  win_time_text TEXT,             -- 勝ちタイム(海外のレースだけ。2026-12-28。勝ち馬が外国の馬で結果が無いため。予想人気の材料の時計差。@STEP: races_win_time)
   field_size INTEGER,             -- 頭数(海外のレースだけ。2026-12-28。管理画面「海外の成績」で入れる。日本の馬の結果しか無いため。docs/design/overseas-runs.md。@STEP: races_field_size)
   prize_1st REAL,                 -- 1着の本賞金(万円。2026-12-15。netkeiba の取り込みで入る。docs/design/race-class.md)
   post_time TEXT,                 -- 発走時刻 "HH:MM"(2026-09-13追加。JRAレース結果ページ由来。

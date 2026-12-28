@@ -60,7 +60,7 @@ export async function getRaceFactorsBody(db, race) {
 // 4: 2026-12-07 予想人気の材料(馬ごとの prev〈近3走の人気・着順・頭数〉と騎手の parts〈格・腕〉)を応答に入れた
 // 5: 2026-12-07 同日 予想人気の材料を増やした(prev の代わりに hist〈近走・時計差・クラス・間隔・替わり・乗り替わり〉と ped〈調教師・父〉)
 // 6: 2026-12-07 同日 馬ごとの脚質 style(「逃げ」「先行」「差し」「追込」| null)を入れた(予想登録画面の「その日の傾向で調整」)
-const FACTOR_BODY_VERSION = 13; // 13: 地方の重賞の格を管理画面の一覧と段で当てる(2026-12-28。_lib/nar-grades.js)。 // 12: 予想人気の式の版4(近走でいちばん高い格)・地方の大きな交流重賞の格(2026-12-28)。 // 11: 海外の走を補正タイムから外し、海外の格を読む(2026-12-28。docs/design/overseas-runs.md)。7: 各馬に pos_ratio(2026-12-22)。8: 予想人気の材料のクラスで牝馬限定のオープン以上を下げる(2026-12-23)。
+const FACTOR_BODY_VERSION = 14; // 14: 海外のレースの勝ちタイムで予想人気の材料の時計差を出す(2026-12-28)。 // 13: 地方の重賞の格を管理画面の一覧と段で当てる(2026-12-28。_lib/nar-grades.js)。 // 12: 予想人気の式の版4(近走でいちばん高い格)・地方の大きな交流重賞の格(2026-12-28)。 // 11: 海外の走を補正タイムから外し、海外の格を読む(2026-12-28。docs/design/overseas-runs.md)。7: 各馬に pos_ratio(2026-12-22)。8: 予想人気の材料のクラスで牝馬限定のオープン以上を下げる(2026-12-23)。
 // 9: 予想人気の材料のクラスにオープンの中の格の段(OP〜G1。2026-12-24)。10: コースの傾向の点を total_adjust に足す(2026-12-25。_lib/course-bias.js)
 
 async function factorInputs(db, race) {
@@ -142,7 +142,8 @@ async function computeRaceFactorsBody(db, race, entries, inputs) {
     const { results } = await db
       .prepare(
         `SELECT rr.horse_key, rr.race_id, rr.status, rr.finish_position, rr.corner_positions, rr.time_text, rr.final_furlong_time,
-                rr.body_weight, rr.jockey, rr.weight_carried, rr.win_popularity, rr.rating, r.race_date, r.race_number, r.track, r.course_type, r.distance, r.track_condition
+                rr.body_weight, rr.jockey, rr.weight_carried, rr.win_popularity, rr.rating, r.race_date, r.race_number, r.track, r.course_type, r.distance, r.track_condition,
+                r.win_time_text
            FROM race_results rr JOIN races r ON r.id = rr.race_id
           WHERE rr.horse_key IN (${keys.map(() => "?").join(",")}) AND r.race_date < ?`
       )

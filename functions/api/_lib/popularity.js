@@ -25,8 +25,9 @@ import { trainerAliasKeyOf } from "./trainer-alias.js";
 export const POPULARITY_KEY = "popularity_model";
 // 3(2026-12-24): クラスにオープンの中の格の段(OP〜G1)を足し、仮想着順で「前走で人気より着順が良かった」をプラスにしない。
 // 上げると式を作り直すまで予想人気・仮想着順が出なくなる(今すぐ計算で作り直す)。2026-12-23 の牝馬限定の変更では上げなかった
-// 4(2026-12-28): 近3走でいちばん高い格を足す(海外の「国内G1より上」は 10)
-export const POPULARITY_VERSION = 4;
+// 4(2026-12-28): 近3走でいちばん高い格を足す(海外の「国内G1より上」は 10)。
+// 5(2026-12-28 同日): 「前走の着順 ÷ 頭数 × 前走の格が今回より何段上か(2段で1)」を足す(格の高いレースでの負けを軽く見る。重みは学ぶ)
+export const POPULARITY_VERSION = 5;
 const PL_DEPTH = 3; // 何番人気まで並びを学ぶか(1〜6で試し、ほぼ同じ。3にした)
 const PREV_RUNS = 3;
 const MIN_RACES = 1000;
@@ -75,7 +76,9 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
   const prev = list.map((x) => {
     const info = ctx.flatById.get(Number(x.race_id));
     const t = timeTextToSeconds(x.time_text);
-    const diff = t > 0 && info?.win > 0 ? Math.round(Math.min(Math.max(t - info.win, 0), 5) * 10) / 10 : -1;
+    // 勝ちタイム: 結果の勝ち馬の時計、無ければ海外のレースの勝ちタイム(races.win_time_text。2026-12-28。勝ち馬が外国の馬で結果が無いため)
+    const win = info?.win > 0 ? info.win : timeTextToSeconds(x.win_time_text);
+    const diff = t > 0 && win > 0 ? Math.round(Math.min(Math.max(t - win, 0), 5) * 10) / 10 : -1;
     return [Number(x.win_popularity) || 0, Number(x.finish_position) || 0, Number(ctx.fieldSizeByRace.get(Number(x.race_id))) || 0, diff, clsLevel(info?.cls, Boolean(info?.fo), info?.og)];
   });
   const last = list[0];
@@ -168,6 +171,8 @@ export function popularityFeatures(h, enc = null) {
     trV ?? 0, trV == null ? 1 : 0, srV ?? 0, srV == null ? 1 : 0, debut ? srV ?? 0 : 0, debut ? trV ?? 0 : 0,
     // 版4: 近3走でいちばん高い格(OP 4 を 0 とし2段で1。今回の格が分からないレースでも前走の格の高さが効く)
     bestCls != null ? (bestCls - 4) / 2 : 0, bestCls == null ? 1 : 0,
+    // 版5: 格の高い前走での着順(前走の着順 ÷ 頭数 × 前走の格が今回より何段上か ÷ 2。今回の格・前走の格が分からなければ 0)
+    clsKnown && p1[1] > 0 && p1[2] > 0 ? (Math.min(p1[1], p1[2]) / p1[2]) * (Math.max(-clsUp, 0) / 2) : 0,
   ];
 }
 
@@ -592,6 +597,7 @@ const FEATURE_GROUPS = [
   ["rider", "乗り替わり", 2],
   ["pedigree", "調教師・父", 6],
   ["best_class", "近走でいちばん高い格", 2],
+  ["class_finish", "格の高い前走での着順", 1],
 ];
 
 // その組のその馬の値の説明
@@ -620,6 +626,10 @@ function reviewFactText(key, h) {
       if (!c.length) return "近走の格不明";
       const b = Math.max(...c);
       return `近走の最高 ${b >= 10 ? "国内G1より上" : b >= 8 ? "G1" : b >= 7 ? "G2" : b >= 6 ? "G3" : b >= 5 ? "L" : b >= 4 ? "OP" : "条件戦"}`;
+    }
+    case "class_finish": {
+      if (!(hist.cls >= 0 && p1 && p1[4] >= 0) || !(p1[4] > hist.cls)) return "前走は今回より上の格ではない";
+      return `前走 ${p1[4] - hist.cls}段上の格で${p1[1] > 0 ? `${p1[1]}着` : "中止"}`;
     }
     case "pedigree": return [h.tr ? "調教師の記録あり" : "", h.sr ? "父の記録あり" : ""].filter(Boolean).join("・") || "調教師・父の記録無し";
     default: return "";

@@ -49,6 +49,7 @@ const OV_FIELDS = [
   ["weight_carried", "斤量", "number", false, 'min="40" max="75" step="0.5"'],
   ["sex_age", "性齢", "text", false, 'placeholder="牡4"'],
   ["time_text", "タイム", "text", false, 'placeholder="2:01.5"'],
+  ["win_time_text", "勝ちタイム", "text", false, 'placeholder="負けた走だけ"'],
   ["margin", "着差", "text", false, 'placeholder="クビ"'],
   ["final_furlong_time", "上り3F", "number", false, 'min="20" max="60" step="0.1"'],
   ["corner_positions", "通過順", "text", false, 'placeholder="3-3-2-1"'],
