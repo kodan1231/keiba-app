@@ -164,14 +164,11 @@ function applyHistoryFilter() {
 // 金額編集時の払戻再計算(下記 raceForPayout)にしか使わないため、対象が範囲外
 // (古い購入履歴)の場合は GET /api/races/:id でその場で個別取得する。
 // 2026-10-18: 1か月分の一覧(1回約900行)は開くたびに読まず、金額を編集したときにそのレースだけを取る(raceForPayout)。
+// 2026-12-29〜 月ごとに取る(utils.js の fetchTicketHistory。変わっていない月はブラウザに保存した分)
 async function loadTickets() {
-  const [ticketsRes, importedRes] = await Promise.all([
-    authedFetch("/api/tickets"),
-    authedFetch("/api/ticket-imports?compact=1"), // 2026-11-18 グループごとにまとめた形(importedItemsOf で戻す)
-  ]);
-  if (!ticketsRes.ok) return;
-  const items = await ticketsRes.json();
-  allItems = [...(Array.isArray(items) ? items : []), ...importedItemsOf(importedRes.ok ? await importedRes.json() : null)];
+  const h = await fetchTicketHistory();
+  if (!h) return;
+  allItems = [...h.tickets, ...h.imported];
   renderHistoryCalendar();
   applyHistoryFilter();
 }

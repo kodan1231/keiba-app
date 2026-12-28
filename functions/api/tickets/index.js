@@ -1,4 +1,5 @@
 import { loadGradedRaceMapCached, classifyRace, ticketViewEtag, notModifiedResponse, jsonWithEtag, getRaceIndexRows, RACE_INDEX_FIELDS, RACE_INDEX_TOP3 } from "../_shared.js";
+import { isTicketMonth, monthCondition, currentMonthKey, monthResponse } from "../_lib/ticket-view-version.js";
 
 // レース側の項目(2026-12-19〜。全件のときはレース一覧のキャッシュから、1レース分・期間指定のときは races の JOIN から同じ形で作る):
 //   race_course_type / race_distance / race_base_name / race_category(下の説明のとおり)
@@ -55,12 +56,24 @@ export async function onRequestGet(context) {
   // 従来通り全件を返す(購入履歴画面・集計画面は無変更で動く)。
   // 前回から購入履歴に関わるデータが何も変わっていなければ、重い問い合わせをせず 304 を返す
   // (2026-10-07。_lib/ticket-view-version.js 参照)。
-  const etag = await ticketViewEtag(env.DB, userId);
+  // ?month=YYYY-MM(2026-12-29): 1か月分(購入履歴画面・集計画面。_lib/ticket-view-version.js「月ごとの取得」)。
+  // 鍵はデータより先に読む(後に読むと、間に入った変更の分だけ古い中身が新しい鍵で長く保存されうる)
+  const month = url.searchParams.get("month");
+  let monthKey = null;
+  if (month !== null) {
+    if (!isTicketMonth(month) || raceId || since) return Response.json({ error: "month の指定が正しくありません" }, { status: 400 });
+    monthKey = await currentMonthKey(env.DB, userId, month);
+    const nm = notModifiedResponse(request, monthKey ? `W/"${monthKey}"` : null);
+    if (nm) return nm;
+  }
+  const etag = month !== null ? null : await ticketViewEtag(env.DB, userId);
   const notModified = notModifiedResponse(request, etag);
   if (notModified) return notModified;
 
   const whereParts = ["t.user_id = ?"];
   const binds = [userId];
+  // 月の条件は (user_id, race_date) のインデックスの範囲で引く(その月の購入だけ読む)
+  if (month !== null) { const c = monthCondition("t.race_date", month); whereParts.push(c.sql); binds.push(...c.binds); }
   // race_id は数値にして渡す(2026-10-08。URLの文字列のまま渡すと D1 で (user_id, race_id) のインデックスが使われず、
   // その利用者の全購入〈1回約2,700行〉を読んでいた)
   if (raceId && !/^\d+$/.test(raceId)) return Response.json([]);
@@ -90,7 +103,7 @@ export async function onRequestGet(context) {
   // race: { course_type, distance, race_name, class_flags, race_base_name, top3, cancelled, settled } か null(レースが無い)
   let pairs;
   if (!raceId && !since) {
-    // 全件(購入履歴画面・集計画面): races を JOIN せず、レース一覧のキャッシュ(約100行。同じ実行環境で使い回し)から付ける
+    // 全件・1か月分(購入履歴画面・集計画面): races を JOIN せず、レース一覧のキャッシュ(約100行。同じ実行環境で使い回し)から付ける
     const [{ results }, indexRows] = await Promise.all([
       env.DB.prepare(`SELECT t.* FROM tickets t WHERE ${whereParts.join(" AND ")} ${orderBy}`).bind(...binds).all(),
       getRaceIndexRows(env.DB),
@@ -144,5 +157,6 @@ export async function onRequestGet(context) {
     };
   });
 
+  if (month !== null) return monthResponse(request, items, monthKey);
   return jsonWithEtag(items, etag);
 }

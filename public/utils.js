@@ -15,6 +15,43 @@ function expandTicketImports(payload) {
   return out;
 }
 
+// 購入履歴の全期間(購入履歴画面・集計画面。2026-12-29)。先に GET /api/tickets/months で月の一覧と月ごとの鍵を取り、
+// 月ごとに購入・取込を取ってつなげる。鍵が変わっていない月はブラウザに保存した分を使い、サーバーへ問い合わせもしない
+// (functions/api/_lib/ticket-view-version.js「月ごとの取得」。docs/design/data-model.md「購入履歴の月ごとの取得」)。
+// 月の一覧が取れない(マイグレーション前など)ときは以前の全件の取得に戻る。
+// 返り値 { tickets, imported }(imported は expandTicketImports で明細ごとに戻した形)。購入が取れなければ null。
+// 取込が取れなかった月は以前の全件の取得と同じく取込なしで続ける
+const TICKET_MONTH_PARALLEL = 4;
+async function fetchTicketHistory() {
+  let months = null;
+  try {
+    const r = await authedFetch("/api/tickets/months");
+    if (r.ok) months = (await r.json()).months;
+  } catch { months = null; }
+  if (!Array.isArray(months)) {
+    const [t, i] = await Promise.all([authedFetch("/api/tickets"), authedFetch("/api/ticket-imports?compact=1")]);
+    if (!t.ok) return null;
+    const items = await t.json();
+    return { tickets: Array.isArray(items) ? items : [], imported: expandTicketImports(i.ok ? await i.json().catch(() => null) : null) };
+  }
+  const parts = new Array(months.length);
+  let next = 0, failed = false;
+  const worker = async () => {
+    while (!failed && next < months.length) {
+      const idx = next++;
+      const m = months[idx];
+      const q = `month=${encodeURIComponent(m.ym)}&k=${encodeURIComponent(m.k)}`;
+      const [t, i] = await Promise.all([authedFetch(`/api/tickets?${q}`), authedFetch(`/api/ticket-imports?compact=1&${q}`)]);
+      const items = t.ok ? await t.json().catch(() => null) : null;
+      if (!Array.isArray(items)) { failed = true; return; }
+      parts[idx] = [items, expandTicketImports(i.ok ? await i.json().catch(() => null) : null)];
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(TICKET_MONTH_PARALLEL, months.length) }, worker));
+  if (failed) return null;
+  return { tickets: parts.flatMap((p) => p[0]), imported: parts.flatMap((p) => p[1]) };
+}
+
 /**
  * HTML特殊文字をエスケープ
  * @param {string} str - エスケープ対象文字列

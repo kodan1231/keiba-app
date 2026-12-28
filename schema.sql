@@ -270,7 +270,8 @@ CREATE TABLE IF NOT EXISTS imported_tickets (
 
 CREATE INDEX IF NOT EXISTS idx_imported_tickets_race_date ON imported_tickets(race_date);
 CREATE INDEX IF NOT EXISTS idx_imported_tickets_receipt_number ON imported_tickets(receipt_number);
-CREATE INDEX IF NOT EXISTS idx_imported_tickets_user_id ON imported_tickets(user_id);
+-- idx_imported_tickets_user_id(user_id だけ)は 2026-12-29 に (user_id, race_date) へ置き換え(@STEP: user_month_versions。購入履歴の月ごとの取得でその月の行だけ読む)
+CREATE INDEX IF NOT EXISTS idx_imported_tickets_user_date ON imported_tickets(user_id, race_date);
 
 -- 受付番号は開催日ごとに採番がリセットされることがあるため、日付を含めずに
 -- 受付番号+通番だけで一意性を判定すると、別日の正当なデータが重複扱いされてしまう。
@@ -679,69 +680,90 @@ CREATE TABLE IF NOT EXISTS user_data_versions (
   version INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_imported_groups_race ON imported_ticket_groups(race_id);
-CREATE TRIGGER IF NOT EXISTS trg_uv_tickets_ins AFTER INSERT ON tickets BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT NEW.user_id, 1 WHERE NEW.user_id IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+-- 2026-12-29〜(@STEP: user_month_versions): 上の利用者ごとの版数のトリガー(trg_uv_*)をやめ、「利用者×月」の版数(user_month_versions)を上げる。
+-- 購入履歴画面・集計画面は月ごとに取り、版数の変わった月だけ読み直す(functions/api/_lib/ticket-view-version.js「月ごとの取得」。
+-- docs/design/data-model.md「購入履歴の月ごとの取得」)。以前は1レースの結果が入るたびにその利用者の全購入を読み直していた。
+-- 月は購入・取込のレースの日付(race_date)の頭7文字。日付が無い・1900より前(空など)は 'none'。上げる場面・書き込みの行数は以前の trg_uv_* と同じ。
+-- user_data_versions の表は残す(もう上がらない。古い版の ETag は月の版数の合計に変わる)
+CREATE TABLE IF NOT EXISTS user_month_versions (
+  user_id INTEGER NOT NULL,
+  ym TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, ym)
+);
+CREATE TRIGGER IF NOT EXISTS trg_umv_tickets_ins AFTER INSERT ON tickets BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT NEW.user_id, CASE WHEN NEW.race_date >= '1900' THEN substr(NEW.race_date, 1, 7) ELSE 'none' END, 1 WHERE NEW.user_id IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_tickets_upd AFTER UPDATE ON tickets BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT u, 1 FROM (SELECT NEW.user_id AS u UNION SELECT OLD.user_id) WHERE u IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_tickets_upd AFTER UPDATE ON tickets BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT u, m, 1 FROM (SELECT NEW.user_id AS u, CASE WHEN NEW.race_date >= '1900' THEN substr(NEW.race_date, 1, 7) ELSE 'none' END AS m UNION SELECT OLD.user_id, CASE WHEN OLD.race_date >= '1900' THEN substr(OLD.race_date, 1, 7) ELSE 'none' END) WHERE u IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_tickets_del AFTER DELETE ON tickets BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT OLD.user_id, 1 WHERE OLD.user_id IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_tickets_del AFTER DELETE ON tickets BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT OLD.user_id, CASE WHEN OLD.race_date >= '1900' THEN substr(OLD.race_date, 1, 7) ELSE 'none' END, 1 WHERE OLD.user_id IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_igroups_ins AFTER INSERT ON imported_ticket_groups BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT NEW.user_id, 1 WHERE NEW.user_id IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_igroups_ins AFTER INSERT ON imported_ticket_groups BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT NEW.user_id, CASE WHEN NEW.race_date >= '1900' THEN substr(NEW.race_date, 1, 7) ELSE 'none' END, 1 WHERE NEW.user_id IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_igroups_upd AFTER UPDATE ON imported_ticket_groups BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT u, 1 FROM (SELECT NEW.user_id AS u UNION SELECT OLD.user_id) WHERE u IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_igroups_upd AFTER UPDATE ON imported_ticket_groups BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT u, m, 1 FROM (SELECT NEW.user_id AS u, CASE WHEN NEW.race_date >= '1900' THEN substr(NEW.race_date, 1, 7) ELSE 'none' END AS m UNION SELECT OLD.user_id, CASE WHEN OLD.race_date >= '1900' THEN substr(OLD.race_date, 1, 7) ELSE 'none' END) WHERE u IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_igroups_del AFTER DELETE ON imported_ticket_groups BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT OLD.user_id, 1 WHERE OLD.user_id IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_igroups_del AFTER DELETE ON imported_ticket_groups BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT OLD.user_id, CASE WHEN OLD.race_date >= '1900' THEN substr(OLD.race_date, 1, 7) ELSE 'none' END, 1 WHERE OLD.user_id IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_iitems_ins AFTER INSERT ON imported_ticket_items BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT user_id, 1 FROM imported_ticket_groups WHERE id = NEW.group_id AND user_id IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_iitems_ins AFTER INSERT ON imported_ticket_items BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT DISTINCT user_id, CASE WHEN race_date >= '1900' THEN substr(race_date, 1, 7) ELSE 'none' END, 1 FROM imported_ticket_groups WHERE id = NEW.group_id AND user_id IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_iitems_upd AFTER UPDATE ON imported_ticket_items BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT DISTINCT user_id, 1 FROM imported_ticket_groups WHERE id IN (NEW.group_id, OLD.group_id) AND user_id IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_iitems_upd AFTER UPDATE ON imported_ticket_items BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT DISTINCT user_id, CASE WHEN race_date >= '1900' THEN substr(race_date, 1, 7) ELSE 'none' END, 1 FROM imported_ticket_groups WHERE id IN (NEW.group_id, OLD.group_id) AND user_id IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_iitems_del AFTER DELETE ON imported_ticket_items BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT user_id, 1 FROM imported_ticket_groups WHERE id = OLD.group_id AND user_id IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_iitems_del AFTER DELETE ON imported_ticket_items BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT DISTINCT user_id, CASE WHEN race_date >= '1900' THEN substr(race_date, 1, 7) ELSE 'none' END, 1 FROM imported_ticket_groups WHERE id = OLD.group_id AND user_id IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_itickets_ins AFTER INSERT ON imported_tickets BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT NEW.user_id, 1 WHERE NEW.user_id IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_itickets_ins AFTER INSERT ON imported_tickets BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT NEW.user_id, CASE WHEN NEW.race_date >= '1900' THEN substr(NEW.race_date, 1, 7) ELSE 'none' END, 1 WHERE NEW.user_id IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_itickets_upd AFTER UPDATE ON imported_tickets BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT u, 1 FROM (SELECT NEW.user_id AS u UNION SELECT OLD.user_id) WHERE u IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_itickets_upd AFTER UPDATE ON imported_tickets BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT u, m, 1 FROM (SELECT NEW.user_id AS u, CASE WHEN NEW.race_date >= '1900' THEN substr(NEW.race_date, 1, 7) ELSE 'none' END AS m UNION SELECT OLD.user_id, CASE WHEN OLD.race_date >= '1900' THEN substr(OLD.race_date, 1, 7) ELSE 'none' END) WHERE u IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_itickets_del AFTER DELETE ON imported_tickets BEGIN
-  INSERT INTO user_data_versions (user_id, version) SELECT OLD.user_id, 1 WHERE OLD.user_id IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_itickets_del AFTER DELETE ON imported_tickets BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT OLD.user_id, CASE WHEN OLD.race_date >= '1900' THEN substr(OLD.race_date, 1, 7) ELSE 'none' END, 1 WHERE OLD.user_id IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_races_upd AFTER UPDATE OF finish_order, payouts, course_type, distance, race_name, class_flags, race_base_name ON races
+CREATE TRIGGER IF NOT EXISTS trg_umv_races_upd AFTER UPDATE OF finish_order, payouts, course_type, distance, race_name, class_flags, race_base_name ON races
 WHEN OLD.finish_order IS NOT NEW.finish_order OR OLD.payouts IS NOT NEW.payouts OR OLD.course_type IS NOT NEW.course_type
   OR OLD.distance IS NOT NEW.distance OR OLD.race_name IS NOT NEW.race_name OR OLD.class_flags IS NOT NEW.class_flags
   OR OLD.race_base_name IS NOT NEW.race_base_name
 BEGIN
-  INSERT INTO user_data_versions (user_id, version)
-    SELECT u, 1 FROM (SELECT user_id AS u FROM tickets WHERE race_id = NEW.id UNION SELECT user_id FROM imported_ticket_groups WHERE race_id = NEW.id)
-     WHERE u IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT u, m, 1 FROM (SELECT user_id AS u, CASE WHEN race_date >= '1900' THEN substr(race_date, 1, 7) ELSE 'none' END AS m FROM tickets WHERE race_id = NEW.id UNION SELECT user_id, CASE WHEN race_date >= '1900' THEN substr(race_date, 1, 7) ELSE 'none' END FROM imported_ticket_groups WHERE race_id = NEW.id) WHERE u IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
-CREATE TRIGGER IF NOT EXISTS trg_uv_races_del AFTER DELETE ON races BEGIN
-  INSERT INTO user_data_versions (user_id, version)
-    SELECT u, 1 FROM (SELECT user_id AS u FROM tickets WHERE race_id = OLD.id UNION SELECT user_id FROM imported_ticket_groups WHERE race_id = OLD.id)
-     WHERE u IS NOT NULL
-    ON CONFLICT(user_id) DO UPDATE SET version = version + 1;
+CREATE TRIGGER IF NOT EXISTS trg_umv_races_del AFTER DELETE ON races BEGIN
+  INSERT INTO user_month_versions (user_id, ym, version)
+    SELECT u, m, 1 FROM (SELECT user_id AS u, CASE WHEN race_date >= '1900' THEN substr(race_date, 1, 7) ELSE 'none' END AS m FROM tickets WHERE race_id = OLD.id UNION SELECT user_id, CASE WHEN race_date >= '1900' THEN substr(race_date, 1, 7) ELSE 'none' END FROM imported_ticket_groups WHERE race_id = OLD.id) WHERE u IS NOT NULL
+    ON CONFLICT(user_id, ym) DO UPDATE SET version = version + 1;
 END;
 
 -- ============================================================

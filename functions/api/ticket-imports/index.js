@@ -1,4 +1,5 @@
 import { getRaceIndex, backfillHorseNamesForRace, loadGradedRaceMapCached, classifyRace, runBatchInChunks, ticketViewEtag, notModifiedResponse, jsonWithEtag } from "../_shared.js";
+import { isTicketMonth, monthCondition, currentMonthKey, monthResponse } from "../_lib/ticket-view-version.js";
 import { decodeCsv, parseCsv, clean, findColumn, toInt, parseAmount, normalizeTrack, normalizeDate, betType, splitCombinations, selectionsFromNums, inferFinish, refundedItemsOf, buildHitRateMap, mergeFinishOrder, mergePayouts } from "../_lib/ticket-csv.js";
 
 
@@ -192,13 +193,25 @@ export async function onRequestGet(context){
     // 範囲限定」参照)。未指定時は従来通り全件(購入履歴画面・集計画面はこちら)。
     // 前回から購入履歴に関わるデータが何も変わっていなければ、重い問い合わせをせず 304 を返す
     // (2026-10-07。_lib/ticket-view-version.js 参照)。
-    const etag=await ticketViewEtag(db,userId);
-    const notModified=notModifiedResponse(context.request,etag);
-    if(notModified) return notModified;
     const url=new URL(context.request.url);
     const raceIdFilter=url.searchParams.get("race_id");
     const sinceFilter=url.searchParams.get("since");
+    // ?month=YYYY-MM(2026-12-29): 1か月分(購入履歴画面・集計画面。_lib/ticket-view-version.js「月ごとの取得」)。
+    // 全件と同じく compact=1・レガシー行も返す。鍵はデータより先に読む
+    const month=url.searchParams.get("month");
+    let monthKey=null;
+    if(month!==null){
+      if(!isTicketMonth(month)||raceIdFilter||sinceFilter) return Response.json({ok:false,error:"month の指定が正しくありません"},{status:400});
+      monthKey=await currentMonthKey(db,userId,month);
+      const nm=notModifiedResponse(context.request,monthKey?`W/"${monthKey}"`:null);
+      if(nm) return nm;
+    }
+    const etag=month!==null?null:await ticketViewEtag(db,userId);
+    const notModified=notModifiedResponse(context.request,etag);
+    if(notModified) return notModified;
     const groupWhere=["user_id=?"]; const groupBinds=[userId];
+    // 月の条件は (user_id, race_date) のインデックスの範囲で引く
+    if(month!==null){ const c=monthCondition("race_date",month); groupWhere.push(c.sql); groupBinds.push(...c.binds); }
     // race_id は数値にして渡す(2026-10-08。文字列のままだと (user_id, race_id) のインデックスが使われなかった)
     if(raceIdFilter&&!/^\d+$/.test(raceIdFilter)) return Response.json({ok:true,items:[]});
     if(raceIdFilter){ groupWhere.push("race_id=?"); groupBinds.push(Number(raceIdFilter)); }
@@ -289,8 +302,12 @@ export async function onRequestGet(context){
     // race_id一致では絶対にヒットしない。since指定時も呼び出し側(buy.js)は
     // race_idしか使わないため同様に無意味。いずれもこのクエリ自体を省略する
     // (2026-09-29追加。範囲限定の一環)。
-    const legacy=(raceIdFilter||sinceFilter)?[]:(await db.prepare(`SELECT * FROM imported_tickets WHERE user_id=? ORDER BY race_date DESC,id DESC`).bind(userId).all()).results||[];
+    // 1か月分のときは (user_id, race_date) のインデックス(@STEP: user_month_versions で作る)でその月の行だけ読む
+    const legacyMonth=month!==null?monthCondition("race_date",month):null;
+    const legacy=(raceIdFilter||sinceFilter)?[]:(await db.prepare(`SELECT * FROM imported_tickets WHERE user_id=?${legacyMonth?` AND ${legacyMonth.sql}`:""} ORDER BY race_date DESC,id DESC`).bind(userId,...(legacyMonth?legacyMonth.binds:[])).all()).results||[];
     for(const r of legacy){ if(represented.has(Number(r.id))) continue; const type=betType(r.bet_type); const nums=splitCombinations(r.combination,type); const refund=Number(r.refund_amount||r.refund_unit||0); for(const numsOne of (nums.length?nums:[[]])) out.push({id:`legacy-import-${r.id}-${numsOne.join('-')}`,imported:true,legacy_import:true,group_id:`legacy-import-${r.id}`,race_id:null,race_date:r.race_date,track:r.venue,race_number:Number(r.race_number)||null,race_name:null,race_base_name:null,race_course_type:null,race_distance:null,race_category:"other",bet_type:type,method:'import',selections:selectionsFromNums(numsOne),amount:nums.length?Math.floor(Number(r.purchase_amount||0)/nums.length):Number(r.purchase_amount||0),payout:refund||0,is_hit:/的中/.test(r.hit_refund||'')||refund>0,source:r.source,total_group_amount:Number(r.purchase_amount||0)}); }
-    return jsonWithEtag(compact?{ok:true,compact:1,groups:compactGroups,items:out}:{ok:true,items:out},etag);
+    const body=compact?{ok:true,compact:1,groups:compactGroups,items:out}:{ok:true,items:out};
+    if(month!==null) return monthResponse(context.request,body,monthKey);
+    return jsonWithEtag(body,etag);
   }catch(error){return Response.json({ok:false,error:error?.message||String(error)},{status:500});}
 }

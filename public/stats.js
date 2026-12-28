@@ -909,12 +909,10 @@ setupOverallPeriod();
 
 async function loadAndRender() {
   // ?compact=1(2026-11-18): グループごとにまとめた形で受け取り、utils.js の expandTicketImports で明細ごとへ戻す
-  const [ticketRes, importedRes] = await Promise.all([authedFetch("/api/tickets"), authedFetch("/api/ticket-imports?compact=1")]);
-  if (!ticketRes.ok) return;
-  const items = await ticketRes.json();
-  const importedPayload = importedRes.ok ? await importedRes.json() : {items: []};
-  const imported = expandTicketImports(importedPayload);
-  allTickets = [...(Array.isArray(items) ? items : []), ...imported];
+  // 2026-12-29〜 月ごとに取る(utils.js の fetchTicketHistory。変わっていない月はブラウザに保存した分)
+  const h = await fetchTicketHistory();
+  if (!h) return;
+  allTickets = [...h.tickets, ...h.imported];
 
   renderOverallPanel();
   renderRaceTable(filterByCategory(allTickets, categoryFilterState.race));
