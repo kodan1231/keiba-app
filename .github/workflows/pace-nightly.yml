@@ -108,8 +108,9 @@ jobs:
           BACKFILL_FROM: ${{ inputs.backfill_from || '' }}
           FORCE_PICK_STATS: ${{ inputs.force_pick_stats == 'true' && '1' || '0' }}
       # 写しを作った回だけ保存する(計算が途中で失敗しても、写しは用意した時点で書いてある)
-      - name: races・race_results の写しを保存する
-        if: always() && hashFiles('.nightly-snapshot/data.json.gz') != ''
+      # 2026-12-29〜 購入・CSV 取込の暗号にした写し(.nightly-snapshot/tickets.bin。scripts/lib/ticket-snapshot.mjs)も同じフォルダ
+      - name: races・race_results と購入の写しを保存する
+        if: always() && (hashFiles('.nightly-snapshot/data.json.gz') != '' || hashFiles('.nightly-snapshot/tickets.bin') != '')
         uses: actions/cache/save@v4
         with:
           path: .nightly-snapshot

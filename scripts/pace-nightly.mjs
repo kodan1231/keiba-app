@@ -30,6 +30,7 @@
 import { collectAndChoose } from "../public/pace-search.js";
 import { createD1Rest } from "./lib/d1-rest.mjs";
 import { loadNightlyData, readSnapshotFile } from "./lib/d1-snapshot.mjs";
+import { loadTicketData } from "./lib/ticket-snapshot.mjs";
 
 const BASE = String(process.env.KEIBA_BASE_URL || "").replace(/\/+$/, "");
 const SECRET = process.env.KEIBA_CRON_SECRET || "";
@@ -101,6 +102,8 @@ async function readByIds(sql, ids, onChunk = null) {
 // 1回の実行で1回だけ用意し、点検・2a・比率の採点で使い回す。用意したらすぐ写しを保存する(後の段が失敗しても次の回が使える)。
 // DRY_RUN は控えの印を付け替えない(秘密情報が無い)ので全件を読み、写しは保存しない
 const SNAPSHOT_FILE = process.env.NIGHTLY_SNAPSHOT_FILE || ".nightly-snapshot/data.json.gz";
+// 購入・CSV 取込の暗号にした写し(2026-12-29。scripts/lib/ticket-snapshot.mjs。同じキャッシュのフォルダに置く)
+const TICKET_SNAPSHOT_FILE = process.env.TICKET_SNAPSHOT_FILE || ".nightly-snapshot/tickets.bin";
 let nightlyData = null;
 const snapshotUsable = () => !!readSnapshotFile(SNAPSHOT_FILE).snap;
 async function getNightlyData(readTable = (table, cols, page) => readAllById(`SELECT ${cols} FROM ${table}`, page)) {
@@ -870,10 +873,22 @@ async function computeAndSaveUserRanking() {
   let auditError = null;
   const pageAll = readAllById;
   const users = await pageAll("SELECT id, username FROM users");
-  const tickets = await pageAll("SELECT id, user_id, race_id, race_date, track, race_number, bet_type, amount, payout, refunded, selections FROM tickets");
-  const groups = new Map((await pageAll("SELECT id, user_id, race_id, race_date, track, race_number FROM imported_ticket_groups")).map((g) => [g.id, g]));
+  // 購入・CSV 取込(2026-12-29〜 暗号にした写し〈scripts/lib/ticket-snapshot.mjs〉から。「利用者×月」の版数が変わった月だけ D1 から読む。
+  // 以前は毎回全件〈1晩 約6万行〉。写しが使えないときは全件を読む)
+  const td = await loadTicketData({
+    file: TICKET_SNAPSHOT_FILE,
+    secret: SECRET,
+    readVersions: async () => (await d1.prepare("SELECT user_id, ym, version FROM user_month_versions").all()).results || [],
+    readAll: (sql) => pageAll(sql),
+    query: async (sql, binds) => (await d1.prepare(sql).bind(...binds).all()).results || [],
+  });
+  let ticketSaved = "保存しない";
+  if (td.save) { try { ticketSaved = `保存 ${(td.save() / 1024 / 1024).toFixed(1)}MB`; } catch (e) { ticketSaved = `保存に失敗 ${e.message}`; } }
+  console.log(`購入の写し: ${td.mode === "delta" ? `変わった月 ${td.changed} だけ読んだ` : `全件を読んだ(${td.reason})`}・購入 ${td.tickets.length}・取込の明細 ${td.items.length}・${ticketSaved}`);
+  const tickets = td.tickets;
+  const groups = new Map(td.groups.map((g) => [g.id, g]));
   const imported = [];
-  for (const it of await pageAll("SELECT id, group_id, bet_type, amount, payout, selections FROM imported_ticket_items")) {
+  for (const it of td.items) {
     const g = groups.get(it.group_id);
     if (g) imported.push({ user_id: g.user_id, race_id: g.race_id, race_date: g.race_date, track: g.track, race_number: g.race_number, bet_type: it.bet_type, amount: it.amount, payout: it.payout, selections: it.selections });
   }
