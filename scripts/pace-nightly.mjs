@@ -476,8 +476,27 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
         courseBiasFor = (race) => cb.courseBiasOf(bias, manual, race);
       } catch { courseBiasFor = null; }
     }
+    // 地方の重賞の格の段(2026-12-28。_lib/nar-grades.js): 同じ結果の表から推し量って保存し、採点(予想人気の材料のクラス)にも使う。
+    // 一覧と手動の段は管理画面の app_settings 2行を読む。作れなければ保存済みのもの(無ければ既定の段)
+    let nar = null;
+    try {
+      const ng = await import("../functions/api/_lib/nar-grades.js");
+      const { raceClassOf, gradedRaceOf } = await import("../functions/api/_lib/race-classification.js");
+      const loaded = await ng.loadNarGrades(d1, { fresh: true });
+      let auto = loaded.auto;
+      try {
+        auto = ng.computeNarGradeLevels(races, results, loaded.rows, { gradedMap, gradedRaceOf, raceClassOf });
+        await api("/api/cron/nar-grade-levels", { method: "POST", body: JSON.stringify({ levels: auto }) });
+      } catch (e) {
+        console.error(`地方の重賞の格: 推し量れなかった(保存済みのものを使う) ${e.message}`);
+      }
+      nar = ng.narGradesContext(loaded.saved, auto, loaded.manual);
+      console.log(`地方の重賞の格: ${Object.entries(nar.levels).map(([k, v]) => `${k} ${v}(自動 ${auto?.auto?.[k]?.level ?? "—"}・${auto?.auto?.[k]?.n ?? 0}頭)`).join(" / ")}`);
+    } catch (e) {
+      console.error(`地方の重賞の格: 読めなかった(格なしで採点する) ${e.message}`);
+    }
     const stats = computePickStats({
-      races, results, records, horseInfo: new Map(horseRows.map((h) => [h.horse_key, h])), ctx: createFactorContext(lineups, raceTimes, aliasMap), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
+      races, results, records, horseInfo: new Map(horseRows.map((h) => [h.horse_key, h])), ctx: createFactorContext(lineups, raceTimes, aliasMap, nar), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
       gradedPastOf: ps.gradedPastResolver([...races.values()], masters), courseBiasFor,
     });
     // 自信度の式(2026-12-01)も同じ採点から作り、一緒に送る(_lib/race-confidence.js)。作れなければ送らない(前の式のまま)

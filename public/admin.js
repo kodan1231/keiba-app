@@ -610,7 +610,7 @@ const ADMIN_TAB_LOADERS = {
   status: () => [loadAppVersion(), loadD1Usage(false), loadServiceGuard()],
   import: () => [loadUnregisteredRaces(), loadDataAudit(), loadApiTokenStatus()], // 未登録レース一覧は取り込みタブ(2026-10-14)。データ点検(2026-12-12)
   alias: () => [loadJockeyAliases(), loadHorseAliases(), setupHorseIndex(), loadTrainerAliases()],
-  graded: () => [loadGradedRaces(), loadPaceWeights(), loadBetAdviceList(), loadPopularityReview()],
+  graded: () => [loadGradedRaces(), loadNarGradesAdmin(), loadPaceWeights(), loadBetAdviceList(), loadPopularityReview()], // 地方の重賞(2026-12-28。admin-nar-grades.js)
   track: () => [loadCourseBiasAdmin(), loadOverseasAdmin()], // 競馬場タブ: コースの傾向(2026-12-25。admin-course-bias.js)・海外の成績(2026-12-28。admin-overseas.js)
   users: () => [loadUsers(), loadRankingAdmin(), loadGuestAdmin()], // ゲスト閲覧もユーザータブ(2026-10-14。当初は「ゲスト」タブ)
 };

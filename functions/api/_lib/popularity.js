@@ -82,6 +82,7 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
   const jkNow = jockey ? ctx.keyOf(jockey) : "";
   // 近3走で一番高い Rt(レーティング。2026-12-24。JRA の重賞の結果にだけ載る。重賞の予想人気の補正 rtAdjustOf の材料)
   const rts = list.map((x) => Number(x.rating)).filter((v) => v > 0);
+  const narStep = ctx.narStepOf ? ctx.narStepOf(race) : null;
   return {
     prev,
     days: last ? daysBetween(String(last.race_date), date) : -1,
@@ -90,7 +91,9 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
     tc: last && String(last.track || "").trim() !== String(race.track || "").trim() ? 1 : 0,
     sj: !last ? -1 : jkNow && last.jockey && ctx.keyOf(last.jockey) === jkNow ? 1 : 0,
     // 今回の格の段: 結果のあるレースは集計用キャッシュの値(重賞一覧で当てた格)、無ければ条件・レース名の文字と race.graded から
-    cls: clsLevel(raceClassOf(race), isFillyOnlyRace(race), ctx.flatById.get(Number(race.id))?.og ?? (raceClassOf(race) === "open" ? openGradeStepOf(race) : 0)),
+    // 地方の重賞(2026-12-28)は管理画面の一覧と段(ctx.narStepOf。_lib/nar-grades.js)が先
+    cls: narStep != null ? clsLevel("open", isFillyOnlyRace(race), narStep)
+      : clsLevel(raceClassOf(race), isFillyOnlyRace(race), ctx.flatById.get(Number(race.id))?.og ?? (raceClassOf(race) === "open" ? openGradeStepOf(race) : 0)),
     rt: rts.length ? Math.max(...rts) : null,
   };
 }

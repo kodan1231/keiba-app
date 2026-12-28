@@ -42,10 +42,11 @@ import { parseJsonSafe } from "./http.js";
 import { loadRangeChunks, rangeCondition, rangeIndexOf } from "./range-chunk-cache.js";
 import { memoized } from "./memo-cache.js";
 import { raceClassOf, loadGradedRaceMapCached, gradedRaceOf } from "./race-classification.js";
-import { isFillyOnlyRace, openGradeStepOf } from "../../../public/race-class.js";
+import { isFillyOnlyRace, openGradeStepOf, JRA_TRACKS, isOverseasTrack } from "../../../public/race-class.js";
+const isNarTrackName = (t) => Boolean(String(t ?? "").trim()) && !JRA_TRACKS.includes(String(t).trim()) && !isOverseasTrack(t);
 import { timeTextToSeconds, runningStyleOf } from "./graded-race-search.js";
 
-const LINEUP_CACHE_VERSION = 11; // 11: 地方の大きな交流重賞の格をレース名から補い、海外の「国内G1より上」を段 6 に(2026-12-28)。 // 10: 海外のレースの頭数 field_size(2026-12-28)
+const LINEUP_CACHE_VERSION = 12; // 12: 地方のレースだけ15・16個目にレース名・条件(地方の重賞の格を使うときに一覧で当てる。2026-12-28)。 // 11: 地方の大きな交流重賞の格をレース名から補い、海外の「国内G1より上」を段 6 に(2026-12-28)。 // 10: 海外のレースの頭数 field_size(2026-12-28)
 const LINEUP_STRIDE = 8; // lineup の1頭あたりの数(v7〜。v6 は7、v5 は6、v4 は5)
 
 // 脚質 → 脚質の組(1=逃げ・先行、2=差し・追込、0=不明)。総合推奨馬の「週目」で使う(2026-10-15)
@@ -135,7 +136,7 @@ export function getRaceLineups(db) {
 //   dict: 騎手名の辞書(同じ範囲のレースで共有する配列)、size: 出走した頭数(flat が無ければ0)
 class LineupRace {
   constructor(x, dict) {
-    const [id, race_date, track, course_type, distance, tan, umaren, flat, win_time, track_condition, race_class, filly, og, fs] = x;
+    const [id, race_date, track, course_type, distance, tan, umaren, flat, win_time, track_condition, race_class, filly, og, fs, nm, cf] = x;
     this.id = id;
     this.race_date = race_date;
     this.track = track;
@@ -148,6 +149,8 @@ class LineupRace {
     this.race_class = race_class ?? null;
     this.filly = filly ? 1 : 0;
     this.og = og ?? null; // オープンの中の格の段(OP 0〜G1 4。オープン以外は null。2026-12-24)
+    this.race_name = nm ?? null; // 地方のレースだけ(2026-12-28)
+    this.class_flags = cf ?? null;
     this.flat = Array.isArray(flat) ? flat : null;
     this.dict = dict;
     this.size = this.flat ? this.flat.length / LINEUP_STRIDE : 0;
@@ -324,7 +327,10 @@ async function buildLineupChunks(db, indices) {
       numOrNull(race.distance), numOrNull(race.tan), numOrNull(race.umaren), flat,
       winnerTimeOf(rr), normalizeTrackConditionText(race.track_condition), raceClass, isFillyOnlyRace(race) ? 1 : 0,
       raceClass === "open" ? openGradeStepOf({ ...race, graded: gradedRaceOf(gradedMap, race) }) : null,
-      Number(race.field_size) > 0 ? Number(race.field_size) : null]); // 13: 頭数(海外のレースだけ。2026-12-28)
+      Number(race.field_size) > 0 ? Number(race.field_size) : null, // 13: 頭数(海外のレースだけ。2026-12-28)
+      // 14・15: 地方のレースのレース名・条件(2026-12-28。地方の重賞の格は管理画面の一覧で使うときに当てる〈_lib/nar-grades.js〉。
+      // 一覧を直してもキャッシュを作り直さずに効くように、格ではなく名前で持つ)。中央・海外は null
+      isNarTrackName(race.track) ? race.race_name || null : null, isNarTrackName(race.track) ? race.class_flags || null : null]);
   }
   return out;
 }

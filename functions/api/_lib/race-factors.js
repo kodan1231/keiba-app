@@ -54,6 +54,7 @@ import { JRA_TRACKS } from "./guest.js";
 import { PACE_FACTOR_KEYS } from "../../../public/recommend-marks.js";
 import { courseBiasBonusOf } from "./course-bias.js";
 import { isOverseasTrack } from "../../../public/race-class.js";
+import { narOpenStepOf } from "./nar-grades.js";
 
 // 2026-10-14: sexage(性齢)・weight(馬体重)・course(同コース)を追加。2026-10-15: week(週目)を追加
 // 2026-11-24〜 一覧は画面と共用の public/recommend-marks.js に1か所
@@ -374,9 +375,12 @@ export function makeCourseOf(raceTimes) {
 
 // lineups: getRaceLineups()、raceTimes: getRaceTimes()、aliasMap: 騎手名エイリアス(loadJockeyAliasMap 等)。
 // 3つとも同じもの(使い回し中の同じ配列・Map)なら、前回の下ごしらえを使う(CPU時間対策)
-export function createFactorContext(lineups, raceTimes, aliasMap) {
+// nar(2026-12-28): 地方の重賞の格(_lib/nar-grades.js の narGradesContext・loadNarGrades の戻り値 { rows, levels })| null。
+// 地方の重賞のレースはオープン・格の段を一覧と段で当てる(予想人気・仮想着順のクラス)
+export function createFactorContext(lineups, raceTimes, aliasMap, nar = null) {
   const hit = contextCache.get(lineups);
-  if (hit && hit.raceTimes === raceTimes && hit.aliasMap === aliasMap) return hit.ctx;
+  if (hit && hit.raceTimes === raceTimes && hit.aliasMap === aliasMap && hit.nar === nar) return hit.ctx;
+  const narStepOf = (race) => narOpenStepOf(race, nar);
   const jockeyKeyOf = (name) => jockeyAliasKeyOf(applyJockeyAliasMap(aliasMap, name));
 
   // 2026-10-14 CPU時間対策: lineup を展開せず、集計用キャッシュの平らな配列(flat。LINEUP_STRIDE ずつ)のまま数える。
@@ -440,7 +444,8 @@ export function createFactorContext(lineups, raceTimes, aliasMap) {
     // win・cond(2026-11-07): 勝ちタイム(秒)と馬場。補正タイムの物差し用
     const win = Number(r.win_time) > 0 ? Number(r.win_time) : null;
     // cls(2026-12-07): クラス(raceClassOf。予想人気の昇級・降級の材料。_lib/popularity.js)。og(2026-12-24): オープンの中の格の段(OP 0〜G1 4)
-    flatById.set(Number(r.id), { race_date: String(r.race_date), flat: r.flat, track: r.track, course_type: r.course_type, distance: Number(r.distance), win, cond: r.track_condition, cls: r.race_class ?? null, fo: r.filly ? 1 : 0, og: r.og ?? null });
+    const ns = nar && r.race_name ? narStepOf(r) : null; // 地方の重賞(2026-12-28)
+    flatById.set(Number(r.id), { race_date: String(r.race_date), flat: r.flat, track: r.track, course_type: r.course_type, distance: Number(r.distance), win, cond: r.track_condition, cls: ns != null ? "open" : r.race_class ?? null, fo: r.filly ? 1 : 0, og: ns != null ? ns : r.og ?? null });
     const g = `${r.track}|${r.course_type}`;
     if (!byTrackCt.has(g)) byTrackCt.set(g, []);
     byTrackCt.get(g).push({ race_date: String(r.race_date), distance: Number(r.distance), flat: r.flat, jk: keysOfDict(r.dict), week: weekBandOf(r.track, String(r.race_date)), win, cond: r.track_condition, jra: JRA_TRACKS.includes(String(r.track || "").trim()) });
@@ -542,8 +547,8 @@ export function createFactorContext(lineups, raceTimes, aliasMap) {
   // 芝ダ障・距離ごとの勝ちタイム(補正値と平均)
   const courseOf = makeCourseOf(raceTimes);
 
-  const ctx = { fieldSizeByRace, byTrackCt, flatById, allOf, keyOf, courseOf, weekBandOf, jockeyHomeOf, expectedShowOf };
-  contextCache.set(lineups, { raceTimes, aliasMap, ctx });
+  const ctx = { fieldSizeByRace, byTrackCt, flatById, allOf, keyOf, courseOf, weekBandOf, jockeyHomeOf, expectedShowOf, narStepOf };
+  contextCache.set(lineups, { raceTimes, aliasMap, nar, ctx });
   return ctx;
 }
 

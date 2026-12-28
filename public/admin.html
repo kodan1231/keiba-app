@@ -353,6 +353,13 @@
       </section>
 
       <!-- 総合推奨馬の比率(2026-10-13追加)。仕様は docs/design/screens.md「総合推奨馬」 -->
+      <!-- 重賞・予想タブ: 地方の重賞の格(2026-12-28。public/admin-nar-grades.js・functions/api/admin/nar-grades.js・docs/design/race-class.md「地方の重賞の格」) -->
+      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
+        <h2 class="stats-section-title">地方の重賞</h2>
+        <p class="ticket-sub">地方の重賞の格(G1・Jpn1〜3・地区の重賞)を、予想人気・仮想着順の式でどのくらいの格として見るかを決めます。馬柱の昇級・降級の印は変えません。</p>
+        <div id="nar-grades-admin"></div>
+      </section>
+
       <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
         <h2 class="stats-section-title">総合推奨馬の比率</h2>
         <div class="pace-w-admin" id="pace-weights-default"></div>
@@ -421,6 +428,7 @@
 <script src="admin-review.js"></script>
 <script src="admin-course-bias.js"></script>
 <script src="admin-overseas.js"></script>
+<script src="admin-nar-grades.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>
