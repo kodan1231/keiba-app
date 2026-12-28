@@ -32,14 +32,27 @@ export async function memoized(name, loader, ttlMs = MEMO_TTL_MS) {
 const keyedMemo = new Map(); // name -> { at, value }
 const KEYED_MEMO_MAX = 60;
 
+// 2026-12-29〜 計算中の分も共有する(同じ名前を同時に頼まれたら、後から来た分は先の計算の終わりを待つ)。
+// 以前は計算が終わるまで使い回しに入らず、同じレースを同時に開くと同じ実行環境の中でも計算が重なっていた。失敗したら共有をやめる
+const keyedInflight = new Map();
 export async function memoizedKeyed(name, loader, ttlMs) {
   const hit = keyedMemo.get(name);
   if (hit && Date.now() - hit.at < ttlMs) return hit.value;
-  const value = await loader();
-  keyedMemo.delete(name);
-  keyedMemo.set(name, { at: Date.now(), value });
-  while (keyedMemo.size > KEYED_MEMO_MAX) keyedMemo.delete(keyedMemo.keys().next().value);
-  return value;
+  const running = keyedInflight.get(name);
+  if (running) return running;
+  const p = (async () => {
+    try {
+      const value = await loader();
+      keyedMemo.delete(name);
+      keyedMemo.set(name, { at: Date.now(), value });
+      while (keyedMemo.size > KEYED_MEMO_MAX) keyedMemo.delete(keyedMemo.keys().next().value);
+      return value;
+    } finally {
+      keyedInflight.delete(name);
+    }
+  })();
+  keyedInflight.set(name, p);
+  return p;
 }
 
 // 文字列の短い指紋(使い回しの名前に、出走馬表などの中身を入れるため。暗号用ではない)

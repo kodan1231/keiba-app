@@ -1001,3 +1001,9 @@ CREATE TABLE IF NOT EXISTS race_factors_cache (
   body TEXT NOT NULL,
   computed_at TEXT NOT NULL
 );
+-- 重い計算を1か所だけでする印(2026-12-29。@STEP: compute_leases。_lib/compute-lease.js)。name は「factors:<レースid>」など、until は期限(ミリ秒)。
+-- 計算が終われば行を消す(残るのは計算中・失敗して期限切れ待ちの数行だけ)
+CREATE TABLE IF NOT EXISTS compute_leases (
+  name TEXT PRIMARY KEY,
+  until INTEGER NOT NULL
+);

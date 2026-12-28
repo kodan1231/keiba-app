@@ -13,6 +13,7 @@ import { getPaceScoreSettings } from "./pace-settings.js";
 import { getPaceWeights, gradedPastOf, indexedHorse, pickRecommended } from "./pace-score.js";
 import { loadGradedRaceMapCached, gradedRaceOf } from "./race-classification.js";
 import { memoizedKeyed, textFingerprint } from "./memo-cache.js";
+import { tryComputeLease, releaseComputeLease, waitForComputed } from "./compute-lease.js";
 import { confidenceTotals, raceConfidenceOf, loadRaceConfidence } from "./race-confidence.js";
 import { runBatchInChunks } from "./http.js";
 import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, predictPopularity, predictFinish, loadPopularityModel } from "./popularity.js";
@@ -95,15 +96,38 @@ export function raceFactorsFingerprint(race, inputsKey) {
   return textFingerprint(`${race.race_date}|${race.track}|${race.course_type}|${race.distance}|${race.race_name}|${race.class_flags}|${race.entries}|${inputsKey}`);
 }
 
-async function loadOrComputeRaceFactorsBody(db, race, entries) {
-  const inputs = await factorInputs(db, race);
-  const fp = raceFactorsFingerprint(race, inputs.key);
+// 同じレースを別の実行環境で同時に計算しないよう、計算の前に印(_lib/compute-lease.js。名前 factors:<レースid>・30秒)を取る(2026-12-29)。
+// 取れなければ、ほかが保存するのを最大4秒(0.5秒ごとに保存の行を1行読む)待って使う。待ちきれない・印の表が無いときは自分で計算する。
+// 以前は点数の版を上げた直後などに同じレースを何人かが同時に開くと、それぞれが計算していた(1回約800行)
+const FACTOR_LEASE_MS = 30 * 1000;
+async function readSavedFactors(db, raceId, fp) {
   try {
-    const row = await db.prepare("SELECT fp, body FROM race_factors_cache WHERE race_id = ?").bind(Number(race.id)).first();
+    const row = await db.prepare("SELECT fp, body FROM race_factors_cache WHERE race_id = ?").bind(raceId).first();
     if (row && row.fp === fp) return JSON.parse(row.body);
   } catch {
     // 表が無い等。計算する
   }
+  return null;
+}
+async function loadOrComputeRaceFactorsBody(db, race, entries) {
+  const inputs = await factorInputs(db, race);
+  const fp = raceFactorsFingerprint(race, inputs.key);
+  const raceId = Number(race.id);
+  const saved = await readSavedFactors(db, raceId, fp);
+  if (saved) return saved;
+  const leaseName = `factors:${raceId}`;
+  const lease = await tryComputeLease(db, leaseName, FACTOR_LEASE_MS);
+  if (lease === "busy") {
+    const waited = await waitForComputed(() => readSavedFactors(db, raceId, fp));
+    if (waited) return waited;
+  }
+  try {
+    return await computeAndSaveRaceFactors(db, race, entries, inputs, fp);
+  } finally {
+    if (lease === "ok") await releaseComputeLease(db, leaseName);
+  }
+}
+async function computeAndSaveRaceFactors(db, race, entries, inputs, fp) {
   const body = await computeRaceFactorsBody(db, race, entries, inputs);
   try {
     await db

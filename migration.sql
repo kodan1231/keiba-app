@@ -781,3 +781,11 @@ INSERT OR IGNORE INTO user_month_versions (user_id, ym, version)
 INSERT OR IGNORE INTO user_month_versions (user_id, ym, version)
   SELECT user_id, CASE WHEN race_date >= '1900' THEN substr(race_date, 1, 7) ELSE 'none' END, 1 FROM imported_tickets WHERE user_id IS NOT NULL GROUP BY 1, 2;
 INSERT INTO schema_migrations (name) VALUES ('user_month_versions');
+
+-- @STEP: compute_leases
+-- 重い計算を1か所だけでする印(2026-12-29。_lib/compute-lease.js)。同じレースの点数を別の実行環境で同時に計算しないため。表を作るだけ
+CREATE TABLE IF NOT EXISTS compute_leases (
+  name TEXT PRIMARY KEY,
+  until INTEGER NOT NULL
+);
+INSERT INTO schema_migrations (name) VALUES ('compute_leases');
