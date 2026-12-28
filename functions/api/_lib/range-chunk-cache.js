@@ -213,7 +213,38 @@ export function loadRangeChunks(db, table, build, opts = {}) {
   return promise.then((out) => out.slice());
 }
 
-async function loadRangeChunksFresh(db, table, build, { version = PAYLOAD_VERSION, patch = null, minRebuildMs = 0, incremental = false } = {}) {
+// ---- 大きな作り直し(2026-12-28 障害の対策。docs/design/ops.md「範囲キャッシュの作り直し」) ----
+// 2026-12-28 に集計用キャッシュの版を上げた後、全範囲(123行)を1回の問い合わせで作り直そうとして途中で失敗し(処理時間・D1 の時間切れ)、
+// 何も保存されないまま次の読み込みでまたやり直すことを1時間に36回繰り返し(同時に来たリクエストもそれぞれ始めた)、
+// D1 の1日の読み取り上限(500万行)を超えた。そのため:
+// - 作り直しは REBUILD_GROUP 範囲ずつ読み、読んだ分をすぐ保存する(途中で止まっても保存した範囲から続く。合計は1回分の作り直しを超えない)
+// - 足りない範囲が多い作り直しは、DB の印(app_settings の rebuild_lease:<表>。期限 REBUILD_LEASE_MS)を取れた1か所だけが行う。
+//   取れなかったリクエスト(ほかが作り直し中・保存できない夜間の計算と手元の診断)は、staleOk の表なら古い版の中身をそのまま使う
+//   (集計用キャッシュは組の後ろに項目を足すだけなので古い版でも読める)。staleOk でない表・古い中身の無い範囲は今までどおり作る
+const REBUILD_GROUP = 20; // 1回に読む範囲(200レースずつ。20範囲で4,000レース)
+const REBUILD_LEASE_MS = 90 * 1000;
+const LEASE_MIN_RANGES = MAX_RANGES_PER_QUERY; // これより多く足りないときだけ印を取る
+const STALE_REBUILD_MAX = REBUILD_GROUP * 2; // staleOk の表で1回のリクエストが作り直す範囲の上限(残りは古い版を使い、次のリクエストが続ける)
+async function acquireRebuildLease(db, table) {
+  const now = Date.now();
+  try {
+    const res = await db
+      .prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE CAST(app_settings.value AS INTEGER) < ?`
+      )
+      .bind(`rebuild_lease:${table}`, String(now + REBUILD_LEASE_MS), new Date(now).toISOString(), now)
+      .run();
+    return Boolean(res?.meta?.changes);
+  } catch {
+    return false; // 書けない(読み取り専用の鍵・上限)
+  }
+}
+async function releaseRebuildLease(db, table) {
+  try { await db.prepare("UPDATE app_settings SET value = '0' WHERE key = ?").bind(`rebuild_lease:${table}`).run(); } catch { /* 期限で切れる */ }
+}
+
+async function loadRangeChunksFresh(db, table, build, { version = PAYLOAD_VERSION, patch = null, minRebuildMs = 0, incremental = false, staleOk = false } = {}) {
   const dirtyIds = await claimDirty(db, table);
   const [cacheRes, maxRes] = await Promise.all([
     readChunkRows(db, table, version),
@@ -223,13 +254,15 @@ async function loadRangeChunksFresh(db, table, build, { version = PAYLOAD_VERSIO
 
   const have = new Map();
   const tokens = new Map(); // chunk_index -> updated_at(読んだときの版)
-  let legacy = false;
+  const stale = new Map(); // 版の違う行(staleOk の表で、作り直せないときに代わりに使う)
   for (const r of cacheRes?.results || []) {
     const p = r.parsed;
-    if (!p || p.v !== version) { legacy = true; continue; }
-    if (r.chunk_index <= maxIndex) { have.set(r.chunk_index, p); tokens.set(r.chunk_index, r.updated_at); }
+    if (r.chunk_index > maxIndex) continue;
+    // 版の違う行は足りない範囲として作り直す(2026-12-28〜 範囲ごと。以前は1行でも違えば表を丸ごと消して全範囲を1回で作り直した)
+    if (!p || p.v !== version) { if (p) stale.set(r.chunk_index, p); continue; }
+    have.set(r.chunk_index, p);
+    tokens.set(r.chunk_index, r.updated_at);
   }
-  if (legacy) { have.clear(); tokens.clear(); }
 
   // 変わったレースを範囲ごとに分ける(行が無い範囲のレースは、下の作り直しで一緒に新しくなる)
   const dirtyByChunk = new Map(); // chunk_index -> [race_id]
@@ -262,41 +295,62 @@ async function loadRangeChunksFresh(db, table, build, { version = PAYLOAD_VERSIO
   const missing = [];
   for (let i = 0; i <= maxIndex; i++) if (!have.has(i) || rebuildChunks.has(i)) missing.push(i);
 
-  if (missing.length) {
-    const full = legacy || missing.length > MAX_RANGES_PER_QUERY;
-    const built = await build(db, full ? null : missing);
-    const token = newToken();
-    const stmts = [];
-    const builtEntries = [];
-    if (legacy || !cacheRes) stmts.push(db.prepare(`DELETE FROM ${table}`));
-    // 末尾のレースが消えて範囲が減った場合の残りも消す
-    stmts.push(db.prepare(`DELETE FROM ${table} WHERE chunk_index > ?`).bind(maxIndex));
-    const clearedIds = [];
-    const savedEntries = [];
-    for (const i of missing) {
-      const p = { v: version, ...(built.get(i) || {}) };
-      have.set(i, p);
-      builtEntries.push([i, p]);
-      const text = JSON.stringify(p);
-      if (text.length * 3 > CHUNK_MAX_BYTES) {
-        console.error(`${table}: chunk ${i} too large, not saved`);
-        continue;
+  // 足りない範囲が多いときは、印を取れた1か所だけが作り直す。取れなければ(staleOk の表で)古い版の中身を使う
+  let toBuild = missing;
+  let leased = false;
+  if (missing.length > LEASE_MIN_RANGES) {
+    leased = await acquireRebuildLease(db, table);
+    if (staleOk) {
+      // 印が取れなければ古い中身の無い範囲だけ、取れても STALE_REBUILD_MAX 範囲まで作り、残りは古い版を使う
+      const noStale = missing.filter((i) => !stale.has(i));
+      const withStale = missing.filter((i) => stale.has(i));
+      const take = leased ? withStale.slice(0, Math.max(0, STALE_REBUILD_MAX - noStale.length)) : [];
+      toBuild = [...noStale, ...take].sort((a, b) => a - b);
+      const rest = withStale.slice(take.length);
+      for (const i of rest) have.set(i, stale.get(i));
+      if (rest.length) console.warn(`${table}: using ${rest.length} stale ranges (${leased ? "rebuilding in steps" : "rebuild by another worker or read-only"})`);
+    }
+  }
+  try {
+    // 末尾のレースが消えて範囲が減った場合の残りを消す(作り直しのたびに。失敗しても次回また消す)
+    if (toBuild.length) {
+      try { await db.prepare(`DELETE FROM ${table} WHERE chunk_index > ?`).bind(maxIndex).run(); } catch { /* 読み取り専用など */ }
+    }
+    for (let g = 0; g < toBuild.length; g += REBUILD_GROUP) {
+      const group = toBuild.slice(g, g + REBUILD_GROUP);
+      const built = await build(db, group);
+      const token = newToken();
+      const stmts = [];
+      const builtEntries = [];
+      const clearedIds = [];
+      const savedEntries = [];
+      for (const i of group) {
+        const p = { v: version, ...(built.get(i) || {}) };
+        have.set(i, p);
+        builtEntries.push([i, p]);
+        const text = JSON.stringify(p);
+        if (text.length * 3 > CHUNK_MAX_BYTES) {
+          console.error(`${table}: chunk ${i} too large, not saved`);
+          continue;
+        }
+        stmts.push(db.prepare(`INSERT OR REPLACE INTO ${table} (chunk_index, payload, updated_at) VALUES (?, ?, ?)`).bind(i, text, token));
+        savedEntries.push([i, p]);
+        clearedIds.push(...(dirtyByChunk.get(i) || []));
       }
-      stmts.push(db.prepare(`INSERT OR REPLACE INTO ${table} (chunk_index, payload, updated_at) VALUES (?, ?, ?)`).bind(i, text, token));
-      savedEntries.push([i, p]);
-      clearedIds.push(...(dirtyByChunk.get(i) || []));
+      // 作り直した範囲の控えは、作り直しの読み取りより前に処理中の印を付けているので、印が1のままなら消してよい
+      if (dirtyIds) stmts.push(...clearDirtyStatements(db, table, clearedIds));
+      // 読んだ分をすぐ保存する(1回に積む文は「範囲の数(最大 REBUILD_GROUP)+控えの文」。100件ずつ送る)
+      try {
+        for (let k = 0; k < stmts.length; k += 100) await db.batch(stmts.slice(k, k + 100));
+        rememberParsed(table, savedEntries, token, version); // 保存できた行は次回その版のまま使い回す(2026-11-18)
+        if (!cacheRes) fallbackPut(table, builtEntries); // 表が読めなかった(無い等)ときも次回の作り直しを避ける
+      } catch (e) {
+        console.error(`${table}: failed to persist (ignored)`, e);
+        fallbackPut(table, builtEntries);
+      }
     }
-    // 作り直した範囲の控えは、作り直しの読み取りより前に処理中の印を付けているので、印が1のままなら消してよい
-    if (dirtyIds) stmts.push(...clearDirtyStatements(db, table, clearedIds));
-    try {
-      // 1回に積む文は「足りない範囲の数+2+控えの文」。全範囲でも races 4,000件で約20、10万件でも約500件なので分割して送る
-      for (let k = 0; k < stmts.length; k += 100) await db.batch(stmts.slice(k, k + 100));
-      rememberParsed(table, savedEntries, token, version); // 保存できた行は次回その版のまま使い回す(2026-11-18)
-      if (!cacheRes) fallbackPut(table, builtEntries); // 表が読めなかった(無い等)ときも次回の作り直しを避ける
-    } catch (e) {
-      console.error(`${table}: failed to persist (ignored)`, e);
-      fallbackPut(table, builtEntries);
-    }
+  } finally {
+    if (leased) await releaseRebuildLease(db, table);
   }
 
   // 末尾のレースが消えて範囲ごと無くなったレースの控えは、差し替える先が無いので消す
