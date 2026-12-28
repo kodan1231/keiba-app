@@ -17,6 +17,10 @@ test("一覧で地方の重賞を当てる。条件・レース名の格の語�
   assert.equal(narGradeKeyOf({ track: "川崎", race_date: "2024-06-01", race_name: "テスト杯", class_flags: "" }, rows), "Jpn3");
   assert.equal(narGradeKeyOf({ track: "川崎", race_date: "2025-06-01", race_name: "テスト杯", class_flags: "" }, rows), "Jpn2");
   assert.equal(narGradeKeyOf({ track: "川崎", race_date: "2025-06-01", race_name: "テスト杯トライアル", class_flags: "" }, rows), null);
+  // 途中で切れたレース名(2026-12-28)。4文字未満の切れ端は当てない
+  const ng = [{ track: "", name: "名古屋グランプリ", grade: "Jpn2", from: null, to: null }];
+  assert.equal(narGradeKeyOf({ track: "名古屋", race_date: "2026-12-23", race_name: "第26回名古屋グラン", class_flags: "" }, ng), "Jpn2");
+  assert.equal(narGradeKeyOf({ track: "名古屋", race_date: "2026-12-23", race_name: "名古屋", class_flags: "" }, ng), null);
   // 条件の語が先
   assert.equal(narGradeKeyOf({ track: "大井", race_date: "2026-12-29", race_name: "東京大賞典", class_flags: "Jpn1" }, rows), "Jpn1");
   assert.equal(narGradeKeyOf({ track: "大井", race_date: "2026-01-01", race_name: "テスト記念 S2", class_flags: "" }, rows), "R2");

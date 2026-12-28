@@ -113,7 +113,10 @@ export function narGradeKeyOf(race, rows) {
     if (r.track && r.track !== track) continue;
     if (r.from != null && year < r.from) continue;
     if (r.to != null && year > r.to) continue;
-    if (nk.includes(nameKeyOf(r.name))) return r.grade;
+    // 含む、または途中で切れた名前(地方の取り込みはレース名が切れることがある。「第26回名古屋グラン」。2026-12-28)が一覧の名前の頭と同じ。
+    // 切れた名前は4文字以上のときだけ(短い名前でほかのレースに当てないため)
+    const rk = nameKeyOf(r.name);
+    if (nk.includes(rk) || (nk.length >= 4 && rk.startsWith(nk))) return r.grade;
   }
   return /重賞/.test(String(race.class_flags || "")) ? "R" : null;
 }
