@@ -178,8 +178,9 @@ test("クラスの段(2026-12-24): オープンは OP 4〜G1 8、牝馬限定は
   assert.equal(h.cls, 8); // G1
   assert.deepEqual(h.prev.map((p) => p[4]), [7, 7.5]); // 前走 G2・2走前 牝馬限定の G1
   // 「前走で人気より着順が良かった」の位置
+  // 2026-12-29〜 着順は格を考えた着順(前走 G2〈段 7〉は今回 G1〈段 8〉より1段下 → 18頭の1着の割合 1/18 + 0.3 → 着順 6.4)
   const f = popularityFeatures(popularityInputOf({}, 50, 50, h, null));
-  assert.ok(Math.abs(f[BEAT_POP_INDEX] - (Math.log(11) - Math.log(1))) < 1e-9);
+  assert.ok(Math.abs(f[BEAT_POP_INDEX] - (Math.log(11) - Math.log((1 / 18 + 0.3) * 18))) < 1e-9);
 });
 
 test("重賞の Rt の補正(2026-12-24): 学べる重賞が100に届けば学んで使い、届かなければ使わない。近3走の一番高い Rt", () => {
@@ -230,10 +231,28 @@ test("海外のレースの勝ちタイム(2026-12-28): 勝ち馬が結果に無
   const h = popularityHistoryOf([run], race, "A", ctx);
   assert.deepEqual(h.prev, [[1, 5, 7, 0.8, 10]]);
   assert.equal(popularityHistoryOf([{ ...run, win_time_text: null }], race, "A", ctx).prev[0][3], -1);
-  // 今回 G1(段 8)、前走 段 10 で 7頭の5着 → 5/7 × (2 ÷ 2)
-  const f = popularityFeatures({ ax: 50, pa: 50, f: [], jk: null, hist: { ...h, cls: 8 } });
-  assert.ok(Math.abs(f[f.length - 1] - 5 / 7) < 1e-9);
-  // 前走が今回より上の格でなければ 0
-  const f2 = popularityFeatures({ ax: 50, pa: 50, f: [], jk: null, hist: { ...h, cls: 10 } });
-  assert.equal(f2[f2.length - 1], 0);
+});
+
+test("格を考えた着順(2026-12-29): 今回 G1 で、前走 G1+ の5着(7頭)は前走 Jpn1 の1着(12頭)より良い着順として扱う", async () => {
+  const { popularityFeatures, classAdjustedFinish, CLASS_FINISH_STEP } = await import("../functions/api/_lib/popularity.js");
+  assert.equal(CLASS_FINISH_STEP, 0.3);
+  const g1plus5th = [1, 5, 7, 0.5, 10]; // [人気, 着順, 頭数, 時計差, 格]
+  const jpn1Win = [1, 1, 12, 0, 7.4];
+  const a = classAdjustedFinish(g1plus5th, 8);
+  const b = classAdjustedFinish(jpn1Win, 8);
+  assert.equal(a, 1); // 0.71 − 0.6 → 1着相当
+  assert.ok(Math.abs(b - (1 / 12 + 0.18) * 12) < 1e-9); // 約3.2着相当
+  assert.ok(a / 7 < b / 12, "着順の割合も G1+ の5着の方が良い");
+  // 特徴の並び: 着順(対数)・着順の割合とも G1+ の5着の方が小さい(良い)
+  const feat = (p1) => popularityFeatures({ ax: 50, pa: 50, f: [], jk: null, hist: { prev: [p1], days: 50, dd: 0, ctc: 0, tc: 0, sj: 1, cls: 8 } });
+  const [fa, fb] = [feat(g1plus5th), feat(jpn1Win)];
+  // 前走の並び: 21 人気 / 22 印 / 23 人気÷頭数 / 24 着順(対数) / 25 着順÷頭数
+  assert.ok(fa[24] < fb[24]);
+  assert.ok(fa[25] < fb[25]);
+  // 格が分からなければそのまま・中止(着順 0)は 0
+  assert.equal(classAdjustedFinish([1, 5, 7, 0, -1], 8), 5);
+  assert.equal(classAdjustedFinish([1, 0, 7, 0, 10], 8), 0);
+  // 同じ格なら変わらない・頭数より悪くはしない
+  assert.equal(classAdjustedFinish([1, 3, 10, 0, 8], 8), 3);
+  assert.equal(classAdjustedFinish([1, 10, 10, 0, 4], 8), 10);
 });

@@ -27,7 +27,7 @@ export const POPULARITY_KEY = "popularity_model";
 // 上げると式を作り直すまで予想人気・仮想着順が出なくなる(今すぐ計算で作り直す)。2026-12-23 の牝馬限定の変更では上げなかった
 // 4(2026-12-28): 近3走でいちばん高い格を足す(海外の「国内G1より上」は 10)。
 // 5(2026-12-28 同日): 「前走の着順 ÷ 頭数 × 前走の格が今回より何段上か(2段で1)」を足す(格の高いレースでの負けを軽く見る。重みは学ぶ)
-export const POPULARITY_VERSION = 5;
+export const POPULARITY_VERSION = 6;
 const PL_DEPTH = 3; // 何番人気まで並びを学ぶか(1〜6で試し、ほぼ同じ。3にした)
 const PREV_RUNS = 3;
 const MIN_RACES = 1000;
@@ -128,6 +128,21 @@ const z = (v) => (v == null ? 0 : (v - 50) / 10);
 // 特徴の並びの中の「前走で人気より着順が良かった」(lg(前走の人気)−lg(前走の着順))の位置。仮想着順ではプラスにしない(2026-12-24)
 export const BEAT_POP_INDEX = 31;
 
+// 格を考えた着順(2026-12-29 ユーザー要望「G1+ の5着と Jpn1 の1着では G1+ の5着の方が意味がある、となるような係数に」)。
+// 近走の着順の割合(着順 ÷ 頭数)を、その走の格が今回より1段上なら CLASS_FINISH_STEP だけよく、1段下なら同じだけ悪く扱い、
+// 着順に戻す(1着〜頭数の間)。今回・その走の格のどちらかが分からなければそのまま。
+// 0.3 の理由: 東京大賞典(段 8)で、前走 G1+(段 10)7頭の5着 → 0.71 − 0.6 = 0.11(1着相当)、前走 Jpn1(段 7.4)12頭の1着 → 0.08 + 0.18 = 0.26(約3着相当)。
+//   この順になるのは 0.25 より大きいとき。国内では「G1 の16頭の5着は G3 では勝ち馬並み」「3勝クラスの1着は OP では16頭の6着相当」。
+// 着順の材料(着順・着順の割合・人気より着順が良かったか)はすべてこの着順を使う。式の重みは国内のデータで学ぶが、材料の時点で順序が決まる
+export const CLASS_FINISH_STEP = 0.3;
+export function classAdjustedFinish(x, curCls) {
+  if (!x || !(x[1] > 0) || !(x[2] > 0)) return x && x[1] > 0 ? x[1] : 0;
+  const fin = Math.min(x[1], x[2]);
+  if (!(curCls >= 0) || !(x[4] >= 0)) return fin;
+  const ratio = fin / x[2] - CLASS_FINISH_STEP * (x[4] - curCls);
+  return Math.min(x[2], Math.max(1, ratio * x[2]));
+}
+
 // 材料 → 特徴の数の並び。enc: 調教師・父の平均({ tr: { キー: 値 }, sr: {...} }。値は人気の付き方〈1番人気=1・最下位=0〉の平均−0.5)。
 // 順番を変えたら POPULARITY_VERSION を上げる
 export function popularityFeatures(h, enc = null) {
@@ -135,7 +150,8 @@ export function popularityFeatures(h, enc = null) {
   const [p1, p2, p3] = hist.prev || [];
   const pv = (x) => (x && x[0] > 0 ? lg(x[0]) : 0);
   const pm = (x) => (x && x[0] > 0 ? 0 : 1);
-  const fn = (x) => (x && x[1] > 0 ? lg(x[1]) : 0);
+  const af = (x) => classAdjustedFinish(x, hist.cls); // 格を考えた着順(0 = 着順なし)
+  const fn = (x) => (x && x[1] > 0 ? lg(af(x)) : 0);
   const df = (x) => (x && x[3] >= 0 ? Math.min(x[3], 3) : 0);
   const dm = (x) => (x && x[3] >= 0 ? 0 : 1);
   const f = h.f || [];
@@ -154,9 +170,9 @@ export function popularityFeatures(h, enc = null) {
     ...FACTOR_KEYS.map((_, i) => z(f[i] ?? null)),
     ...FACTOR_KEYS.map((_, i) => (f[i] == null ? 1 : 0)),
     jkClass, h.jk ? z(h.jk[1]) : 0, h.jk ? 0 : 1,
-    pv(p1), pm(p1), p1 && p1[0] > 0 && p1[2] > 0 ? p1[0] / p1[2] : 0, fn(p1), p1 && p1[1] > 0 && p1[2] > 0 ? p1[1] / p1[2] : 0,
+    pv(p1), pm(p1), p1 && p1[0] > 0 && p1[2] > 0 ? p1[0] / p1[2] : 0, fn(p1), p1 && p1[1] > 0 && p1[2] > 0 ? af(p1) / p1[2] : 0,
     pv(p2), pm(p2), fn(p2), pv(p3), pm(p3),
-    p1 && p1[0] > 0 && p1[1] > 0 ? lg(p1[0]) - lg(p1[1]) : 0, // 前走で人気より着順が良かった
+    p1 && p1[0] > 0 && p1[1] > 0 ? lg(p1[0]) - lg(af(p1)) : 0, // 前走で人気より(格を考えた)着順が良かった
     // 版2: 勝ち馬との時計差(前走・2走前。秒、3秒まで)
     df(p1), dm(p1), df(p2), dm(p2),
     // 昇級・降級(前走のクラス→今回。どちらか分からなければ 0 と印)
@@ -171,8 +187,8 @@ export function popularityFeatures(h, enc = null) {
     trV ?? 0, trV == null ? 1 : 0, srV ?? 0, srV == null ? 1 : 0, debut ? srV ?? 0 : 0, debut ? trV ?? 0 : 0,
     // 版4: 近3走でいちばん高い格(OP 4 を 0 とし2段で1。今回の格が分からないレースでも前走の格の高さが効く)
     bestCls != null ? (bestCls - 4) / 2 : 0, bestCls == null ? 1 : 0,
-    // 版5: 格の高い前走での着順(前走の着順 ÷ 頭数 × 前走の格が今回より何段上か ÷ 2。今回の格・前走の格が分からなければ 0)
-    clsKnown && p1[1] > 0 && p1[2] > 0 ? (Math.min(p1[1], p1[2]) / p1[2]) * (Math.max(-clsUp, 0) / 2) : 0,
+    // 版5 の「格の高い前走での着順」(前走の着順 ÷ 頭数 × 何段上か ÷ 2)は版6で外した(学んだ重みがマイナスになり、格の高いレースでの負けを
+    // 軽く見る働きをしなかった。今は着順そのものを格を考えた着順〈classAdjustedFinish〉にしている)
   ];
 }
 
@@ -597,7 +613,6 @@ const FEATURE_GROUPS = [
   ["rider", "乗り替わり", 2],
   ["pedigree", "調教師・父", 6],
   ["best_class", "近走でいちばん高い格", 2],
-  ["class_finish", "格の高い前走での着順", 1],
 ];
 
 // その組のその馬の値の説明
@@ -626,10 +641,6 @@ function reviewFactText(key, h) {
       if (!c.length) return "近走の格不明";
       const b = Math.max(...c);
       return `近走の最高 ${b >= 10 ? "国内G1より上" : b >= 8 ? "G1" : b >= 7 ? "G2" : b >= 6 ? "G3" : b >= 5 ? "L" : b >= 4 ? "OP" : "条件戦"}`;
-    }
-    case "class_finish": {
-      if (!(hist.cls >= 0 && p1 && p1[4] >= 0) || !(p1[4] > hist.cls)) return "前走は今回より上の格ではない";
-      return `前走 ${p1[4] - hist.cls}段上の格で${p1[1] > 0 ? `${p1[1]}着` : "中止"}`;
     }
     case "pedigree": return [h.tr ? "調教師の記録あり" : "", h.sr ? "父の記録あり" : ""].filter(Boolean).join("・") || "調教師・父の記録無し";
     default: return "";
