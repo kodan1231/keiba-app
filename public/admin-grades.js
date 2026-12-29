@@ -2,8 +2,9 @@
 // 中央、地方、海外でまとめてコントロールしたい」・仕様確認済み。docs/design/race-class.md「重賞の格付け」・docs/design/overseas-runs.md「海外の重賞の一覧」)。
 // - 節「重賞管理」: 中央・地方・海外の重賞の一覧を1つの表で(オンオフで出し分け。同じ日に、最初の中央・地方・海外のタブの切り替えから変えた)
 // - 節「重賞の格付け」: 中央・地方・海外の格の段を1つの表で(functions/api/admin/grade-levels.js)
-const gradeLevelsState = { data: null };
-const OVS_GRADE_LABEL = { "G1+": "G1+(国内G1より上)", G1: "G1", G2: "G2", G3: "G3", L: "リステッド", OP: "オープン" };
+const gradeLevelsState = { data: null, polling: false, status: "" };
+// 2026-12-29 ユーザー要望で短く(「(国内G1より上)」は書かない。リステッド → L)
+const OVS_GRADE_LABEL = { "G1+": "G1+", G1: "G1", G2: "G2", G3: "G3", L: "L", OP: "オープン" };
 
 // ---- 重賞の格付け(格の段の表) ----
 async function loadGradeLevelsAdmin() {
@@ -41,47 +42,86 @@ function renderGradeLevelsAdmin() {
   const d = gradeLevelsState.data;
   if (!box || !d) return;
   const fmt = (v) => (Number.isFinite(v) ? Number(v).toFixed(1) : "—");
+  const minN = d.min_n || 30;
   const rowsOf = (sys, title) => {
     const g = d[sys];
     return g.grades.map(([k, label], i) => {
       const m = g.manual?.[k];
       const used = g.levels?.[k];
-      let src = "既定";
-      let autoCells = '<td class="ticket-sub">—</td><td class="ticket-sub">—</td>';
-      if (sys === "nar") {
-        const a = g.auto?.auto?.[k] || {};
-        if (!Number.isFinite(m) && a.n >= g.min_n && Number.isFinite(a.level)) src = "自動";
-        autoCells = `<td>${fmt(a.level)}</td><td>${a.n || 0}頭${a.n && a.n < g.min_n ? ' <small class="ticket-sub">(少ない)</small>' : ""}</td>`;
-      }
-      if (Number.isFinite(m)) src = "手動";
+      const a = g.auto?.[k] || {};
+      const anchor = sys === "jra" && (k === "OP" || k === "G1"); // 物差しの両端(自動でも OP 4・G1 8 に固定)
+      const autoOk = a.n >= minN && Number.isFinite(a.level);
+      const src = Number.isFinite(m) ? "手動" : anchor ? "基準" : autoOk ? "自動" : "既定";
       return `<tr data-gl-sys="${sys}" data-gl-grade="${escapeAttr(k)}"${i === 0 ? ' class="grade-levels-first"' : ""}>
         ${i === 0 ? `<th rowspan="${g.grades.length}" scope="rowgroup">${escapeHtml(title)}</th>` : ""}
         <td>${escapeHtml(label)}</td>
         <td>${fmt(g.defaults?.[k])}</td>
-        ${autoCells}
-        <td><input type="number" class="gl-manual" min="0" max="12" step="0.1" value="${Number.isFinite(m) ? m : ""}" placeholder="${sys === "nar" ? "自動" : "既定"}"></td>
+        <td>${anchor ? `${fmt(g.defaults?.[k])} <small class="ticket-sub">固定</small>` : fmt(a.level)}</td>
+        <td>${a.n || 0}組${a.n && a.n < minN ? ' <small class="ticket-sub">(少ない)</small>' : ""}</td>
+        <td><input type="number" class="gl-manual" min="0" max="12" step="0.1" value="${Number.isFinite(m) ? m : ""}" placeholder="自動"></td>
         <td><b>${fmt(used)}</b> <small class="ticket-sub">${src}・${escapeHtml(gradeLevelName(used))}</small></td>
       </tr>`;
     }).join("");
   };
-  const auto = d.nar.auto;
-  const JRA_STEP_NAME = { 4: "OP", 5: "L", 6: "G3", 7: "G2", 8: "G1" };
-  const jraText = Object.entries(auto?.jra || {}).sort((a, b) => Number(a[0]) - Number(b[0]))
-    .map(([l, v]) => `${JRA_STEP_NAME[l] || l} ${Number(v.score).toFixed(3)}(${v.n}頭)`).join(" / ");
+  const info = d.auto_info;
+  const when = info?.computed_at ? String(info.computed_at).slice(0, 16).replace("T", " ") : "";
   box.innerHTML = `
-    <p class="ticket-sub">予想人気・仮想着順の式で、各レースの格を<b>どのくらいの格として見るか</b>(クラスの段)を決めます。段は1違うと中央の G2 と G1 の差です。馬柱の昇級・降級の印は変えません。
-      手動の欄に入れるとその段を使い、空欄なら既定(地方は自動)に戻ります。<br>
-      ・中央: 既定は OP 4・L 5・G3 6・G2 7・G1 8。<b>中央を直すと、地方の自動・既定の段と海外の既定の段も、直した中央に合わせて動きます</b>(地方の自動の段は中央の重賞での成績から測るため)。<br>
-      ・地方: 夜間の計算が「地方の重賞で3着以内だった馬が、次に180日以内に走った中央のダートのオープン以上で何着だったか」を中央の OP〜G1 と比べて自動で決めます(馬が${d.nar.min_n}頭に届かない格は既定)。
-      ${auto?.computed_at ? `自動の計算: ${escapeHtml(String(auto.computed_at).slice(0, 16).replace("T", " "))}(${escapeHtml(auto.from || "")}〜${escapeHtml(auto.to || "")}の次走)。` : "自動の段はまだ計算していません。"}<br>
-      ・海外: 既定は中央と同じ段、G1+ は中央の G1 の2段上。</p>
+    <p class="ticket-sub">予想人気・仮想着順の式で、各レースの格を<b>どのくらいの格として見るか</b>(クラスの段)を決めます。段は1違うと中央の G2 と G1 の差です。馬柱の昇級・降級の印は変えません。<br>
+      <b>自動の段</b>: 同じ馬が続けて(180日以内)別の格を走ったときの着順の差から、中央・地方・海外の格を1つの物差しで推し量ります(中央の OP を 4・G1 を 8 に固定。障害・牝馬限定は使わない)。
+      毎晩の計算と「自動で計算し直す」で作り直します。組が${minN}に届かない格は既定の段を使います(海外は日本の馬の走だけなので少なめ)。<br>
+      <b>使う段</b> = 手動 → 自動 → 既定。手動の欄が空欄なら自動に戻ります。中央を手動で直すと、地方・海外の自動・既定の段も直した中央に合わせて動きます。<br>
+      ${info?.v === 2 && when ? `自動の計算: ${escapeHtml(when)}(${escapeHtml(info.from || "")}〜${escapeHtml(info.to || "")}・${info.pairs ?? 0}組)` : info && when ? `自動の計算: ${escapeHtml(when)}(地方だけの古い計算。「自動で計算し直す」で中央・海外も作ります)` : "自動の段はまだ計算していません。"}</p>
     <div class="table-wrap"><table class="stats-table grade-levels-table">
-      <thead><tr><th></th><th>格</th><th>既定</th><th>自動の段</th><th>馬</th><th>手動</th><th>使う段</th></tr></thead>
+      <thead><tr><th></th><th>格</th><th>既定</th><th>自動の段</th><th>組</th><th>手動</th><th>使う段</th></tr></thead>
       <tbody>${rowsOf("jra", "中央")}${rowsOf("nar", "地方")}${rowsOf("ovs", "海外")}</tbody></table></div>
-    ${jraText ? `<p class="ticket-sub">地方の自動の段で比べた中央の次走の点(1着 1・最下位 0 の平均。中央の既定の物差しの段): ${escapeHtml(jraText)}</p>` : ""}
-    <div class="overseas-actions"><button type="button" class="stamp-btn" id="grade-levels-save">格付けを保存</button></div>
-    <p id="grade-levels-message" class="submit-message" aria-live="polite"></p>`;
+    <div class="overseas-actions">
+      <button type="button" class="stamp-btn" id="grade-levels-save">格付けを保存</button>
+      <button type="button" class="ghost-btn" id="grade-levels-auto"${gradeLevelsState.polling ? " disabled" : ""}>自動で計算し直す</button>
+    </div>
+    <p id="grade-levels-message" class="submit-message" aria-live="polite">${escapeHtml(gradeLevelsState.status || "")}</p>`;
   box.querySelector("#grade-levels-save").addEventListener("click", saveGradeLevelsFromForm);
+  box.querySelector("#grade-levels-auto").addEventListener("click", recomputeGradeLevels);
+}
+
+// 「自動で計算し直す」(2026-12-29 ユーザー要望): GitHub Actions の格付けだけの回(/api/admin/pace-dispatch の job=grades)を頼み、
+// 自動の計算の日時が変わるまで20秒おきに読み直す(最大10分。読むのは app_settings の数行)
+async function recomputeGradeLevels() {
+  if (gradeLevelsState.polling) return;
+  const setStatus = (t) => {
+    gradeLevelsState.status = t;
+    const m = document.getElementById("grade-levels-message");
+    if (m) m.textContent = t;
+  };
+  const before = gradeLevelsState.data?.auto_info?.computed_at || null;
+  gradeLevelsState.polling = true;
+  document.getElementById("grade-levels-auto")?.setAttribute("disabled", "");
+  try {
+    setStatus("計算を頼んでいます…");
+    const res = await authedFetch("/api/admin/pace-dispatch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ job: "grades" }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+    if (!d.dispatched) throw new Error(d.reason || "計算を頼めませんでした");
+    const started = Date.now();
+    while (Date.now() - started < 10 * 60 * 1000) {
+      setStatus(`計算しています…(${Math.round((Date.now() - started) / 1000)}秒。数分かかります。この画面を閉じても計算は続きます)`);
+      await new Promise((r) => setTimeout(r, 20000));
+      const r2 = await authedFetch("/api/admin/grade-levels");
+      const d2 = await r2.json().catch(() => null);
+      if (r2.ok && d2 && (d2.auto_info?.computed_at || null) !== before) {
+        gradeLevelsState.data = d2;
+        gradeLevelsState.polling = false;
+        gradeLevelsState.status = "自動の段を計算し直しました。各レースの点数を次に計算するときから効きます(予想人気・仮想着順の式は次の夜間の計算・今すぐ計算で作り直します)。";
+        renderGradeLevelsAdmin();
+        return;
+      }
+    }
+    setStatus("10分たっても終わりませんでした。しばらくしてから画面を読み込み直してください(GitHub Actions の pace-nightly の実行を確かめてください)。");
+  } catch (e) {
+    setStatus(`計算し直せませんでした: ${e.message}`);
+  } finally {
+    gradeLevelsState.polling = false;
+    document.getElementById("grade-levels-auto")?.removeAttribute("disabled");
+  }
 }
 
 async function saveGradeLevelsFromForm() {
@@ -218,7 +258,7 @@ function renderGradedList() {
     <div class="table-wrap"><table class="stats-table graded-list-table">
       <thead><tr><th>区分</th><th>競馬場</th><th>レース名</th><th>格</th><th>開催月日・年</th><th>参考</th><th></th></tr></thead>
       <tbody>${rows.map((r) => `<tr data-g-sys="${r.sys}" data-g-key="${escapeAttr(String(r.key))}" class="graded-list-${r.sys}">
-        <td>${escapeHtml(sysName[r.sys])}</td><td>${escapeHtml(r.track)}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(gradeLabelOf(r.sys, r.grade))}</td>
+        <td>${escapeHtml(sysName[r.sys])}</td><td>${r.sys === "ovs" ? overseasTrackHtml(r.track) : escapeHtml(r.track)}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(gradeLabelOf(r.sys, r.grade))}</td>
         <td>${escapeHtml(r.when)}</td><td class="ticket-sub">${escapeHtml(r.extra || "")}</td>
         <td><div class="row-actions"><button type="button" class="ghost-btn graded-list-edit">直す</button> <button type="button" class="icon-btn delete graded-list-del" title="消す">×</button></div></td>
       </tr>`).join("") || `<tr><td colspan="7" class="ticket-sub">${loading ? "読み込み中…" : "ありません"}</td></tr>`}</tbody></table></div>
@@ -226,7 +266,7 @@ function renderGradedList() {
       <p class="ticket-sub">「海外の成績」で入れたレースのうち、一覧に当たらないもの(入れたときの格を使っています)。「一覧に足す」で今の格のまま入力欄に写します。</p>
       <div class="table-wrap"><table class="stats-table"><thead><tr><th>競馬場</th><th>レース名</th><th>今の格</th><th>最後の日付</th><th></th></tr></thead>
       <tbody>${[...unlisted.values()].map((r) => `<tr data-ovs-track="${escapeAttr(r.track)}" data-ovs-name="${escapeAttr(r.race_name)}" data-ovs-grade="${escapeAttr(r.grade || "G1")}">
-        <td>${escapeHtml(r.track)}</td><td>${escapeHtml(r.race_name)}${r.n > 1 ? ` <small class="ticket-sub">(${r.n}回)</small>` : ""}</td><td>${escapeHtml(gradeLabelOf("ovs", r.grade))}</td><td>${escapeHtml(r.race_date || "")}</td>
+        <td>${overseasTrackHtml(r.track)}</td><td>${escapeHtml(r.race_name)}${r.n > 1 ? ` <small class="ticket-sub">(${r.n}回)</small>` : ""}</td><td>${escapeHtml(gradeLabelOf("ovs", r.grade))}</td><td>${escapeHtml(r.race_date || "")}</td>
         <td><button type="button" class="ghost-btn ovs-g-copy">一覧に足す</button></td></tr>`).join("")}</tbody></table></div></details>` : ""}
     <h3 class="stats-subheading" id="graded-form-title">一覧に足す</h3>
     <div class="overseas-form graded-form">

@@ -242,6 +242,50 @@ async function processItem(it) {
     + `${Object.keys(result.byPace || {}).length ? ` / ペースごと ${Object.keys(result.byPace).join(",")}` : ""}`;
 }
 
+// ---- 重賞の格の段(2026-12-29。_lib/nar-grades.js の computeGradeLevels。docs/design/race-class.md「重賞の格付け」) ----
+// 推し量って保存し、採点で使う形(narGradesContext)を返す。推し量れなければ保存済みのもの。sticky: 前の段との差が小さい格は前の段のまま
+async function computeAndSaveGradeLevels(races, results, gradedMap, { sticky = false } = {}) {
+  const ng = await import("../functions/api/_lib/nar-grades.js");
+  const { raceClassOf, gradedRaceOf } = await import("../functions/api/_lib/race-classification.js");
+  const loaded = await ng.loadNarGrades(d1, { fresh: true });
+  let auto = loaded.auto;
+  try {
+    // 海外のレースの頭数(日本の馬の結果しか無いので races.field_size。部分インデックス。数十行)
+    const ovs = await d1.prepare("SELECT id, field_size FROM races WHERE field_size IS NOT NULL").all();
+    const sizes = new Map((ovs.results || []).map((r) => [Number(r.id), Number(r.field_size)]));
+    let next = ng.computeGradeLevels(races, results, loaded.rows, { gradedMap, gradedRaceOf, raceClassOf, fieldSizeOf: (id) => sizes.get(id) });
+    if (sticky) next = ng.stickyGradeLevels(next, loaded.auto);
+    if (!DRY_RUN) await api("/api/cron/nar-grade-levels", { method: "POST", body: JSON.stringify({ levels: next }) });
+    auto = next;
+  } catch (e) {
+    console.error(`重賞の格: 推し量れなかった(保存済みのものを使う) ${e.message}`);
+  }
+  const nar = ng.narGradesContext(loaded.saved, auto, loaded.manual, loaded.gm);
+  const fmt = (sys, used) => Object.entries(used).map(([k, v]) => `${k} ${v}(自動 ${auto?.[sys]?.[k]?.level ?? (sys === "nar" ? auto?.auto?.[k]?.level : null) ?? "—"}・${auto?.[sys]?.[k]?.n ?? 0}組)`).join(" / ");
+  console.log(`重賞の格(傾き ${auto?.beta ?? "—"}・${auto?.pairs ?? 0}組): 中央 ${fmt("jra", nar.jra)} | 地方 ${fmt("nar", nar.levels)} | 海外 ${fmt("ovs", nar.ovs)}`);
+  return { nar, auto };
+}
+
+// ---- 格付けだけの回(2026-12-29 ユーザー要望「重賞の格付けは自動再計算ボタン」。管理画面「重賞の格付け」の「自動で計算し直す」=
+// 手動実行の grades_only) ----
+// GRADES_ONLY=1: 上の段はどれもせず、重賞の格の段だけを推し量って保存して終わる(揺れ止めは使わない)。D1 は写しの変わったレースと設定の数行だけ
+if (process.env.GRADES_ONLY === "1") {
+  let failed = null;
+  try {
+    if (!d1) throw new Error("CF_D1_TOKEN が要ります");
+    if (!SECRET || DRY_RUN) throw new Error("KEIBA_CRON_SECRET が要ります(DRY_RUN では保存しない)");
+    const { races, results } = await getNightlyData();
+    const { loadGradedRaceMap } = await import("../functions/api/_lib/race-classification.js");
+    const r = await computeAndSaveGradeLevels(races, results, await loadGradedRaceMap(d1), { sticky: false });
+    if (!r.auto?.beta) throw new Error("格の段を推し量れませんでした(物差しの中央の OP・G1 の組が足りない)");
+  } catch (e) {
+    failed = e.message;
+    console.error(`重賞の格: 失敗 ${failed}`);
+  }
+  if (d1) console.log(`D1 の読み取り: ${d1.stats().rowsRead}行(${d1.stats().queries}回)`);
+  process.exit(failed ? 1 : 0);
+}
+
 // ---- ランキングだけの回(2026-12-25 ユーザー要望「すぐに再計算する導線」。管理画面「ユーザー」タブの「ランキングを今すぐ数え直す」=
 // 手動実行の ranking_only) ----
 // RANKING_ONLY=1: 上の段はどれもせず、ランキング(と購入の点検)だけを数えて終わる。12時間の待ちも使用量の見送りも見ない。
@@ -488,24 +532,14 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
         courseBiasFor = (race) => cb.courseBiasOf(bias, manual, race);
       } catch { courseBiasFor = null; }
     }
-    // 地方の重賞の格の段(2026-12-28。_lib/nar-grades.js): 同じ結果の表から推し量って保存し、採点(予想人気の材料のクラス)にも使う。
-    // 一覧と手動の段は管理画面の app_settings 2行を読む。作れなければ保存済みのもの(無ければ既定の段)
+    // 重賞の格の段(2026-12-28 地方・2026-12-29〜 中央・地方・海外。_lib/nar-grades.js): 同じ結果の表から推し量って保存し、採点(予想人気の材料のクラス)にも使う。
+    // 一覧と手動の段は管理画面の app_settings を読む。作れなければ保存済みのもの(無ければ既定の段)。毎晩は小さな揺れを止める(stickyGradeLevels)
     let nar = null;
     try {
-      const ng = await import("../functions/api/_lib/nar-grades.js");
-      const { raceClassOf, gradedRaceOf } = await import("../functions/api/_lib/race-classification.js");
-      const loaded = await ng.loadNarGrades(d1, { fresh: true });
-      let auto = loaded.auto;
-      try {
-        auto = ng.computeNarGradeLevels(races, results, loaded.rows, { gradedMap, gradedRaceOf, raceClassOf });
-        await api("/api/cron/nar-grade-levels", { method: "POST", body: JSON.stringify({ levels: auto }) });
-      } catch (e) {
-        console.error(`地方の重賞の格: 推し量れなかった(保存済みのものを使う) ${e.message}`);
-      }
-      nar = ng.narGradesContext(loaded.saved, auto, loaded.manual, loaded.gm);
-      console.log(`地方の重賞の格: ${Object.entries(nar.levels).map(([k, v]) => `${k} ${v}(自動 ${auto?.auto?.[k]?.level ?? "—"}・${auto?.auto?.[k]?.n ?? 0}頭)`).join(" / ")}`);
+      const r = await computeAndSaveGradeLevels(races, results, gradedMap, { sticky: true });
+      nar = r.nar;
     } catch (e) {
-      console.error(`地方の重賞の格: 読めなかった(格なしで採点する) ${e.message}`);
+      console.error(`重賞の格: 読めなかった(格なしで採点する) ${e.message}`);
     }
     const stats = computePickStats({
       races, results, records, horseInfo: new Map(horseRows.map((h) => [h.horse_key, h])), ctx: createFactorContext(lineups, raceTimes, aliasMap, nar), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,

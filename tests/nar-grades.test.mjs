@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { narGradeKeyOf, narGradeRowsOf, normalizeNarGradeRows, normalizeNarManual, resolveNarLevels, narGradesContext, narOpenStepOf, computeNarGradeLevels, NAR_GRADE_DEFAULTS, NAR_LEVEL_MIN_N } from "../functions/api/_lib/nar-grades.js";
+import { narGradeKeyOf, narGradeRowsOf, normalizeNarGradeRows, normalizeNarManual, resolveNarLevels, narGradesContext, narOpenStepOf, computeGradeLevels, stickyGradeLevels, GRADE_PAIR_MIN, NAR_GRADE_DEFAULTS, NAR_LEVEL_MIN_N } from "../functions/api/_lib/nar-grades.js";
 import { raceClassOf } from "../functions/api/_lib/race-classification.js";
 
 // 地方の重賞の格(2026-12-28。docs/design/race-class.md「地方の重賞の格」)
@@ -53,43 +53,72 @@ test("一覧・手動の段の検証と、使う段(手動 → 自動〈頭数�
   assert.equal(narOpenStepOf({ track: "大井", race_date: "2026-06-24", race_name: "黎明賞", class_flags: "" }, nar), null);
 });
 
-test("自動の段: 地方の重賞から来た馬の中央の次走の着順を、中央の OP〜G1 から来た馬と比べる", () => {
+test("自動の段(版2): 同じ馬が別の格を続けて走ったときの着順の差から、中央・地方・海外を1つの物差しで推し量る", () => {
   const races = new Map();
   const results = [];
   let id = 0;
-  let horse = 0;
-  const addRace = (track, date, name, flags, ct = "ダート") => {
-    const r = { id: ++id, race_date: date, track, course_type: ct, race_name: name, class_flags: flags };
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  // 本当の段(中央 OP 4〜G1 8・地方 Jpn2 5.5・海外 G1+ 10)と、その格のレース
+  const cls = {
+    "jra:OP": [4, "東京", "4歳以上 オープン"], "jra:L": [5, "東京", "4歳以上 オープン リステッド"], "jra:G3": [6, "東京", "4歳以上 オープン G3"],
+    "jra:G2": [7, "東京", "4歳以上 オープン G2"], "jra:G1": [8, "東京", "4歳以上 オープン G1"], "nar:Jpn2": [5.5, "大井", "Jpn2"],
+    "ovs:G1+": [10, "メイダン（UAE）", "G1 国内G1より上"],
+  };
+  const keys = Object.keys(cls);
+  const ovsSize = new Map();
+  const run = (key, date, h, ability) => {
+    const [L, track, flags] = cls[key];
+    const r = { id: ++id, race_date: date, track, course_type: "ダート", race_name: `テスト${id}`, class_flags: flags };
     races.set(r.id, r);
-    return r;
+    const s = Math.min(1, Math.max(0, 0.5 + 0.08 * (ability - L) + (rnd() - 0.5) * 0.1));
+    const fin = Math.round(1 + (1 - s) * 9);
+    results.push({ race_id: r.id, horse_key: h, status: "finished", finish_position: fin });
+    if (track.includes("（")) ovsSize.set(r.id, 10); // 海外は日本の馬だけ(頭数は races.field_size)
+    else for (let f = 1; f <= 9; f++) results.push({ race_id: r.id, horse_key: `f${r.id}_${f}`, status: "finished", finish_position: f });
   };
-  // 次走は中央のダートの G3(10頭)。前走の格ごとに、次走の着順を決める(段が高いほど上の着順)
-  // 中央の OP(段4)→ 8着前後、G3(6)→ 5着前後、G1(8)→ 2着前後、地方の Jpn2 → 7着前後(段 4.5 前後のはず)
-  const finOf = { J4: 8, J6: 5, J8: 2, Jpn2: 7 };
-  const prevOf = {
-    J4: () => addRace("東京", "2026-01-10", "テストS", "4歳以上 オープン"),
-    J6: () => addRace("東京", "2026-01-10", "テストG3", "4歳以上 オープン G3"),
-    J8: () => addRace("東京", "2026-01-10", "テストG1", "4歳以上 オープン G1"),
-    Jpn2: () => addRace("大井", "2026-01-10", "テスト盃", "Jpn2"),
-  };
-  for (let k = 0; k < 40; k++) {
-    const next = addRace("中山", "2026-03-01", `次走${k}`, "4歳以上 オープン G3");
-    const used = new Set();
-    for (const key of Object.keys(finOf)) {
-      const prev = prevOf[key]();
-      const h = `h${++horse}`;
-      results.push({ race_id: prev.id, horse_key: h, status: "finished", finish_position: 1 });
-      results.push({ race_id: prev.id, horse_key: `x${horse}`, status: "finished", finish_position: 2 });
-      const fin = finOf[key];
-      used.add(fin);
-      results.push({ race_id: next.id, horse_key: h, status: "finished", finish_position: fin });
-    }
-    for (let f = 1; f <= 10; f++) if (!used.has(f)) results.push({ race_id: next.id, horse_key: `o${k}_${f}`, status: "finished", finish_position: f });
+  for (let i = 0; i < 1400; i++) {
+    const a = 3 + rnd() * 8;
+    const k1 = keys[Math.floor(rnd() * keys.length)];
+    let k2 = keys[Math.floor(rnd() * keys.length)];
+    if (k2 === k1) k2 = keys[(keys.indexOf(k1) + 1) % keys.length];
+    run(k1, "2026-01-10", `h${i}`, a);
+    run(k2, "2026-02-20", `h${i}`, a);
   }
-  const out = computeNarGradeLevels(races, results, [], { raceClassOf });
-  assert.equal(out.auto.Jpn2.n, 40);
-  assert.ok(out.auto.Jpn2.level > 4 && out.auto.Jpn2.level < 6, `Jpn2 ${out.auto.Jpn2.level}`);
-  assert.equal(out.jra["4"].n, 40);
-  assert.equal(out.auto.G1.n, 0);
-  assert.equal(out.auto.G1.level, null);
+  // 障害・牝馬限定は使わない
+  const jump = { id: ++id, race_date: "2026-01-10", track: "中山", course_type: "障害", race_name: "J", class_flags: "障害 オープン G1" };
+  races.set(jump.id, jump);
+  const out = computeGradeLevels(races, results, [{ track: "", name: "テスト", grade: "Jpn2", from: null, to: null }], { raceClassOf, fieldSizeOf: (rid) => ovsSize.get(rid) });
+  assert.equal(out.v, 2);
+  assert.equal(out.jra.OP.level, 4);
+  assert.equal(out.jra.G1.level, 8);
+  const near = (v, want, tol = 0.5) => assert.ok(Math.abs(v - want) <= tol, `${v} は ${want} 前後のはず`);
+  near(out.jra.L.level, 5);
+  near(out.jra.G3.level, 6);
+  near(out.jra.G2.level, 7);
+  near(out.nar.Jpn2.level, 5.5);
+  near(out.ovs["G1+"].level, 10, 0.8);
+  assert.ok(out.nar.Jpn2.n >= GRADE_PAIR_MIN);
+  assert.equal(out.nar.Jpn1.level, null); // 組が無い
+  assert.ok(out.beta > 0);
+  // 使う段: 中央の自動の段が使われ、地方・海外の自動の段もそのまま(中央を直していない)
+  const ctx = narGradesContext({ rows: [] }, out, {}, null);
+  assert.equal(ctx.jra.G3, out.jra.G3.level);
+  assert.equal(ctx.levels.Jpn2, out.nar.Jpn2.level);
+  assert.equal(ctx.ovs["G1+"], out.ovs["G1+"].level);
+  // 中央の G1 を手で 9 にすると、物差しの上の方の地方・海外も動く
+  const ctx2 = narGradesContext({ rows: [] }, out, {}, { jra: { G1: 9 }, ovs: {} });
+  assert.ok(ctx2.ovs["G1+"] > ctx.ovs["G1+"]);
+  // 揺れ止め: 差が小さい格は前の段のまま、大きい格は新しい段
+  const prev = { ...out, jra: { ...out.jra, G3: { level: out.jra.G3.level + 0.1, n: 1 } }, nar: { ...out.nar, Jpn2: { level: out.nar.Jpn2.level + 0.5, n: 1 } } };
+  const st = stickyGradeLevels(out, prev);
+  assert.equal(st.jra.G3.level, out.jra.G3.level + 0.1);
+  assert.equal(st.nar.Jpn2.level, out.nar.Jpn2.level);
+  assert.equal(stickyGradeLevels(out, { v: 1 }), out);
+});
+
+test("自動の段: 物差しの両端(中央の OP・G1)の組が無ければ段は出さない", () => {
+  const out = computeGradeLevels(new Map(), [], [], { raceClassOf });
+  assert.equal(out.beta, null);
+  assert.equal(out.jra.G3.level, null);
 });

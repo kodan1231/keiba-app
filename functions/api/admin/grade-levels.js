@@ -7,19 +7,23 @@ import {
 // 管理者向け: 重賞の格付け(2026-12-29 ユーザー要望「重賞の格付けも中央、地方、海外でまとめてコントロール」・仕様確認済み「1つの表、中央も直せる」。
 // 管理画面「重賞管理」タブ「重賞の格付け」。_lib/nar-grades.js。docs/design/race-class.md「重賞の格付け」)。
 // 段は予想人気・仮想着順の式のクラスの段(中央 OP 4〜G1 8 が既定)。
-//   GET  → { jra: { grades, defaults, manual, levels }, nar: { grades, defaults, manual, levels, auto, min_n }, ovs: { grades, defaults, manual, levels } }
-//          defaults は今の中央の段に合わせた既定(地方の既定・海外の既定は中央の段を直すと動く)
+//   GET  → { jra|nar|ovs: { grades, defaults, manual, levels, auto: { 格: { level, n } } }, auto_info: { computed_at, from, to, pairs, beta, v } | null, min_n }
+//          defaults は今の中央の段に合わせた既定(地方の既定・海外の既定は中央の段を直すと動く)。auto は夜間・「自動で計算し直す」が推し量った段
+//          (2026-12-29〜 中央・地方・海外。版1〈地方だけ〉が残っていれば地方だけ)
 //   POST { jra?: { 格: 段 | "" }, nar?: {…}, ovs?: {…} } → GET と同じ形。送った系統だけ置き換える
 // D1: GET は app_settings 4行(主キー)。POST は1〜2行を書く(管理者の操作のときだけ)
 function payloadOf(g) {
-  const jraDefaults = { ...JRA_LEVEL_DEFAULTS };
+  const a = g.auto || null;
+  const v2 = a?.v === 2;
   return {
-    jra: { grades: JRA_LEVEL_GRADES, defaults: jraDefaults, manual: g.gm?.jra || {}, levels: g.jra },
+    jra: { grades: JRA_LEVEL_GRADES, defaults: { ...JRA_LEVEL_DEFAULTS }, manual: g.gm?.jra || {}, levels: g.jra, auto: v2 ? a.jra : {} },
     nar: {
-      grades: NAR_GRADES, manual: g.manual || {}, levels: g.levels, auto: g.auto, min_n: NAR_LEVEL_MIN_N,
+      grades: NAR_GRADES, manual: g.manual || {}, levels: g.levels, auto: (v2 ? a.nar : a?.auto) || {},
       defaults: Object.fromEntries(Object.entries(NAR_GRADE_DEFAULTS).map(([k, v]) => [k, toCentralScale(v, g.jra)])),
     },
-    ovs: { grades: OVS_LEVEL_GRADES, defaults: Object.fromEntries(OVS_LEVEL_GRADES.map(([k]) => [k, ovsDefaultOf(k, g.jra)])), manual: g.gm?.ovs || {}, levels: g.ovs },
+    ovs: { grades: OVS_LEVEL_GRADES, defaults: Object.fromEntries(OVS_LEVEL_GRADES.map(([k]) => [k, ovsDefaultOf(k, g.jra)])), manual: g.gm?.ovs || {}, levels: g.ovs, auto: v2 ? a.ovs : {} },
+    auto_info: a ? { v: a.v ?? 1, computed_at: a.computed_at || null, from: a.from || "", to: a.to || "", pairs: a.pairs ?? null, beta: a.beta ?? null } : null,
+    min_n: NAR_LEVEL_MIN_N,
   };
 }
 

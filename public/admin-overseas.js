@@ -61,7 +61,7 @@ function renderOverseasForm() {
   const input = ([name, label, type, req, attrs]) => {
     const star = req ? '<span class="overseas-req">*</span>' : "";
     let control;
-    if (type === "select-grade") control = `<select data-ov="${name}">${overseasState.grades.map((g) => `<option value="${g}">${g === "G1+" ? "G1+(国内G1より上)" : g}</option>`).join("")}</select>`;
+    if (type === "select-grade") control = `<select data-ov="${name}">${overseasState.grades.map((g) => `<option value="${g}">${g}</option>`).join("")}</select>`;
     else if (type === "select-ct") control = `<select data-ov="${name}"><option value="芝">芝</option><option value="ダート">ダート</option></select>`;
     else if (type === "select-cond") control = `<select data-ov="${name}"><option value="">-</option><option>良</option><option>稍重</option><option>重</option><option>不良</option></select>`;
     else control = `<input type="${type}" data-ov="${name}" ${attrs}>`;
