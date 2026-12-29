@@ -56,6 +56,8 @@ export function adviceMarkOf(ctx, race, sig, conf) {
   if (!ctx || !conf) return null;
   const a = betAdviceOf({ local: isLocalRace(race), graded: isJraGradedRace(race, ctx.gradedMap), rough: { level: sig || "" }, confidence: { level: conf === "中" ? "" : conf }, table: ctx.table });
   if (!a || !a.bets.length) return null;
+  // 見送り推奨の組には出さない(2026-12-29 ユーザー要望「推奨マークで開いたら非推奨でした、はおかしい」。予想登録画面と同じ判定)
+  if (a.pass) return null;
   const key = adviceMarkKey(AREA_OF[a.area], a.sig, a.conf);
   if (!key || !ctx.on.has(key)) return null;
   return a.bets.map((b) => b.text).join("・");

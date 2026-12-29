@@ -151,7 +151,8 @@ async function loadBetAdviceList() {
       // 「推」のオンオフ(2026-12-25): オンの組に当たるレースは馬券購入画面のレース一覧に「推」。重賞の表で150件未満の組は中央の組で判定するので押せない
       const mkey = `${area}|${s}|${c}`;
       const unusable = isGraded && !(Number(cell?.n) >= mod.ADVICE_MIN_RACES);
-      const markTd = `<td class="bet-advice-mark"><label title="${unusable ? "似た過去のレースが少ないため、この組は中央の組で判定します" : "オンにすると馬券購入画面のレース一覧で、この組に当たるレースに「推」を出します"}"><input type="checkbox" data-advice-mark="${escapeAttr(mkey)}"${marks.has(mkey) ? " checked" : ""}${unusable ? " disabled" : ""}> 推</label></td>`;
+      const passed = Boolean(cell?.pass); // 見送り推奨の組は「推」を出さない(2026-12-29)
+      const markTd = `<td class="bet-advice-mark"><label title="${unusable ? "似た過去のレースが少ないため、この組は中央の組で判定します" : passed ? "見送り推奨の組なので、オンでも「推」は出ません(表を作り直して見送り推奨でなくなれば出ます)" : "オンにすると馬券購入画面のレース一覧で、この組に当たるレースに「推」を出します"}"><input type="checkbox" data-advice-mark="${escapeAttr(mkey)}"${marks.has(mkey) ? " checked" : ""}${unusable ? " disabled" : ""}> 推</label>${passed && marks.has(mkey) ? `<span class="ticket-sub bet-advice-pass">出ない</span>` : ""}</td>`;
       // 予算の配分(2026-12-29。cell.share)を頭に出す
       const shares = mod.adviceSharesOf(cell, cell?.bets?.length || 0);
       const betText = (b, i) => `${shares.length > 1 ? `<span class="ticket-sub">${Math.round(shares[i] * 10)}割</span> ` : ""}${escapeHtml(mod.adviceBetText(b[0], wide) || b[0])} <span class="ticket-sub">${b[1]}%・約${Math.max(1, Math.round(b[2]))}点</span>`;

@@ -24,6 +24,9 @@ test("adviceMarkOf: オンの組に当たるレースだけ買い目の文を返
   assert.equal(adviceMarkOf(ctx, jraRace, "", null), null);
   assert.equal(adviceMarkOf(ctx, jraRace, "", ""), null);
   assert.equal(adviceMarkOf(null, jraRace, "", "中"), null);
+  // 見送り推奨の組はオンでも出さない(2026-12-29)
+  const passTable = { ...table, nar: { "|低": cell([["fuku", 92, 1]], 500, { pass: true }) } };
+  assert.equal(adviceMarkOf({ ...ctx, table: passTable }, narRace, "", "低"), null);
 });
 
 test("adviceMarkOf: 中央の重賞は重賞の組(150件未満なら中央の組)で判定", () => {
