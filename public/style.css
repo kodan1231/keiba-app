@@ -4182,6 +4182,12 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .course-bias-form input[type="number"] { width: 3.6em; }
 /* おすすめの「推」(2026-12-25。馬券購入画面のレース一覧。管理画面でオンにした組) */
 .race-signal-advice { background: #fff; color: #1a5fb4; box-shadow: inset 0 0 0 1.5px #1a5fb4; }
+/* 下の段(時刻・距離・頭数・▼・目印)が列の幅に入りきらないとき、目印を次の行へ送る(2026-12-29。
+   折り返さないため「硬」「推」が列の外に押し出されて見えなかった)。時刻・距離・頭数は1行のまま */
+.race-column-row small { display: flex; flex-wrap: wrap; align-items: center; }
+.race-column-row small > .memo-mark,
+.race-column-row small > .race-signal { flex-shrink: 0; overflow: visible; }
+.race-column-row small > .race-signal:empty { display: none; }
 .bet-advice-mark { white-space: nowrap; }
 .bet-advice-mark input { vertical-align: middle; }
 /* 馬券購入: 「今日」の横の歯車の「表示の設定」(2026-12-25。中央・地方と目印 推・硬・荒)。押すと下に小さな枠 */
