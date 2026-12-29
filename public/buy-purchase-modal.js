@@ -476,7 +476,10 @@ function syncPickerChecks() {
   const sync = () => {
     pickerArea.querySelectorAll('input[type="checkbox"], input[type="radio"]').forEach((i) => {
       if (i.disabled) return;
-      i.checked = !i.defaultChecked;
+      // ラジオは一度反対にしない(2026-12-29 ユーザー報告「三連系2頭軸でラジオが選択状態になるがポチが表示されない」)。
+      // 選んでいないラジオを一度 checked にすると、同じ組(同じ name)の選んだラジオの選択が外れ、戻しても戻らない。
+      // 三連系2頭軸は軸を選ぶたびに選択欄を作り直すため、選んだ軸の点が消えていた
+      if (i.type === "checkbox") i.checked = !i.defaultChecked;
       i.checked = i.defaultChecked;
     });
   };

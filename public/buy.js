@@ -45,7 +45,10 @@ const KEY_RACE_TITLES = { "": "勝負レース(なし)", "★": "勝負レース
 // 日付を選んだら保存済みの分(GET /api/data-search/race-signals)を出し、計算し直しが要るレース(pending)を
 // 表示中の競馬場の上から2件ずつ GET /api/data-search/race-signal で計算して、その行の目印だけ書き換える
 const raceSignals = new Map(); // レースID -> "硬" | "荒"(古い保存の "複" "ワ" "高" "低" は出さない)
-const signalLoadedDates = new Set();
+// 日付 -> 読み込んだ時刻(ms)。SIGNAL_RELOAD_MS たったら読み直す(2026-12-29。以前は開き直すまで読み直さず、
+// 「推」の決め方〈実際の購入の回収率〉を夜間・手動で数え直しても一覧に出なかった。ユーザー報告「推奨馬には推が出ているが一覧に出ない」)
+const signalLoadedDates = new Map();
+const SIGNAL_RELOAD_MS = 3 * 60 * 1000;
 let signalPending = []; // 計算待ちのレースID
 let signalWorkers = 0;
 const SIGNAL_WORKERS_MAX = 2;
@@ -240,6 +243,11 @@ function setupBuyViewSettings() {
   updateBuyViewBtn();
 }
 setupBuyViewSettings();
+// 別のタブ・予想登録画面から戻ってきたとき、目印を読んでから SIGNAL_RELOAD_MS たっていれば読み直す(2026-12-29)
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && dateInput.value && signalLoadedDates.has(dateInput.value)) showRaceSignals(dateInput.value);
+});
+window.addEventListener("pageshow", (e) => { if (e.persisted && dateInput.value) showRaceSignals(dateInput.value); }); // 戻るボタンで前のページの状態のまま出たとき
 const loadedRaceDates = new Set();
 async function loadRacesOfDate(date) {
   if (loadedRaceDates.has(date)) return true;
@@ -279,15 +287,19 @@ async function showDate(date) {
 // その日の保存済みの目印を取り、行へ出してから、計算し直しが要るレースを計算する。失敗しても一覧はそのまま(目印が出ないだけ)
 async function showRaceSignals(date) {
   if (marksAllOff()) return; // 推・硬・荒を全部隠しているときは読まない・計算しない(2026-12-25)
-  if (!signalLoadedDates.has(date)) {
+  const loadedAt = signalLoadedDates.get(date);
+  if (loadedAt == null || Date.now() - loadedAt > SIGNAL_RELOAD_MS) {
     try {
       const res = await authedFetch(`/api/data-search/race-signals?date=${encodeURIComponent(date)}`);
       if (!res.ok) return;
       const data = await res.json();
-      signalLoadedDates.add(date);
+      signalLoadedDates.set(date, Date.now());
+      // 読み直したときは、その日のレースの「推」を応答に合わせる(無くなった組は消す)。目印は応答にあるものだけ書き換える
+      if (loadedAt != null) races.filter((r) => r.race_date === date).forEach((r) => { if (!(r.id in (data.advice || {}))) raceAdvice.delete(Number(r.id)); });
       Object.entries(data.signals || {}).forEach(([id, s]) => raceSignals.set(Number(id), s));
       Object.entries(data.advice || {}).forEach(([id, t]) => raceAdvice.set(Number(id), t));
-      signalPending.push(...(data.pending || []).map(Number));
+      const queued = new Set(signalPending);
+      signalPending.push(...(data.pending || []).map(Number).filter((id) => !queued.has(id)));
     } catch (_) {
       return;
     }
