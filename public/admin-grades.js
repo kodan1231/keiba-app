@@ -206,7 +206,7 @@ function renderGradedList() {
   const typed = readGradedForm(box); // 描き直しても入力中の欄は残す
   box.innerHTML = `
     <div class="form-row graded-list-controls">
-      ${GRADED_SYS.map(([k, n]) => `<label><input type="checkbox" data-graded-show="${k}"${st.show[k] ? " checked" : ""}> ${n} <small class="ticket-sub">${st[k] ? count(k) : "-"}件</small></label>`).join("")}
+      <span class="region-filter graded-show-filter">${GRADED_SYS.map(([k, n]) => `<label class="region-filter-item"><input type="checkbox" data-graded-show="${k}"${st.show[k] ? " checked" : ""}>${n} ${st[k] ? count(k) : "-"}</label>`).join("")}</span>
       <input type="search" id="graded-list-q" placeholder="レース名・競馬場で検索" value="${escapeAttr(st.q)}" autocomplete="off">
       <span class="ticket-sub">${rows.length}件${loading ? "(読み込み中…)" : ""}</span>
     </div>
