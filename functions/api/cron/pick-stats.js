@@ -85,7 +85,8 @@ export async function onRequestPost(context) {
       rt: pop.rt ? { w: Array.isArray(pop.rt.w) ? pop.rt.w : null, races: Number(pop.rt.races) || 0, min: Number(pop.rt.min) || 0 } : null });
     if (review != null) await savePopularityReview(context.env.DB, review);
     if (advice != null) await saveBetAdviceTable(context.env.DB, { v: advice.v, races: Number(advice.races) || 0, jra: advice.jra, nar: advice.nar,
-      graded: isMap(advice.graded) ? advice.graded : null, graded_races: Number(advice.graded_races) || 0 }); // graded: 中央の重賞だけの表(2026-12-25)
+      graded: isMap(advice.graded) ? advice.graded : null, graded_races: Number(advice.graded_races) || 0, // graded: 中央の重賞だけの表(2026-12-25)
+      check: isMap(advice.check) ? advice.check : null }); // check: 選び方の確かめ(2026-12-29。前半で選び後半で買ったときの今までと新しい選び方の回収率・的中率)
     return Response.json({ ok: true, ...saved, confidence: conf != null, popularity: pop != null, popularity_review: review != null, bet_advice: advice != null });
   } catch (e) {
     console.error("pick stats save failed", e);

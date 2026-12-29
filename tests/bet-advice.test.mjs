@@ -98,13 +98,14 @@ test("buildAdviceTable: 回収率の高い順に2つ・150件未満は「少な�
   assert.match(thin.jra["|高"].skip, /見送り/);
 });
 
-test("adviceBetCombos: 9種類すべてが買い目の文どおりの軸・相手・券種になる(2026-12-23 確認)", async () => {
+test("adviceBetCombos: 10種類すべてが買い目の文どおりの軸・相手・券種になる(2026-12-23 確認)", async () => {
   const { adviceBetCombos, ADVICE_BET_TEXT, ADVICE_KINDS } = await import("../public/bet-advice.js");
   // 画面の例(大井8R): 仮想1位 3、仮想2〜4位 1,7,4、推奨馬 総合3・爆走1・安定7・展開5
   const race = { axis: 3, finish24: [1, 7, 4], picks: [3, 1, 7, 5] };
   const expect = {
     tan: ["tan", null, 1], fuku: ["fuku", null, 1],
     umaren: ["umaren", [1, 4, 7], 3], umarenPicks: ["umaren", [1, 4, 5, 7], 4],
+    wide: ["wide", [1, 4, 7], 3],
     umatan: ["umatan", [1, 4, 7], 3], trio: ["sanrenpuku", [1, 4, 7], 3],
     st: ["sanrentan", [1, 4, 7], 6], st3: ["sanrentan", [1, 4, 7], 6], stPicks: ["sanrentan", [1, 4, 5, 7], 12],
   };
@@ -199,8 +200,9 @@ test("重賞の表: 相手は仮想2〜6位、選ぶ順は大きい払戻の上�
   const g = t.graded["|"];
   assert.equal(g.wide, 5);
   assert.equal(g.trim, 2);
-  assert.deepEqual(g.bets.map((b) => b[0]), ["fuku", "tan"]); // 中央の表(上位を除かない)なら3連単が1位
-  assert.equal(t.jra["|"].bets[0][0], "st");
+  // 2026-12-29〜 前半・後半の小さい方の回収率+的中率で選ぶ。複勝だけ(85%・的中50%)が単勝との組より上。3連単(後半は0)は選ばない
+  assert.deepEqual(g.bets.map((b) => b[0]), ["fuku"]);
+  assert.ok(!t.jra["|"].bets.some((b) => b[0] === "st"));
   assert.equal(g.all.st[3], 0);
   // betAdviceOf は wide 5 と「仮想2〜6位」の文を返す。中央の表なら3
   const a = ba.betAdviceOf({ local: false, graded: true, rough: { level: "" }, confidence: { level: "" }, table: { ...t, graded: { "|": { ...g, bets: [["st", 120, 20]] } } } });
@@ -245,4 +247,39 @@ test("allocateAdviceBudget: 最低額(全部の買い目の1点100円)以上な�
   }
   // 足りなければ上から買えるものだけ
   assert.deepEqual(ba.allocateAdviceBudget(500, [{ points: 3 }, { points: 6 }]), [100, 0]);
+});
+
+test("buildAdviceTable: 前半・後半の両方で回収率を保つ組み合わせと配分を選ぶ・選び方の確かめ(2026-12-29)", async () => {
+  const ba = await import("../public/bet-advice.js");
+  // 前半は単勝だけ、後半は複勝だけがよい。1つだけでは小さい方の期間が60%、半々なら両方で110%
+  const rows = Array.from({ length: 200 }, (_, i) => {
+    const early = i < 100;
+    return { local: false, sig: "硬", conf: "高", date: `2026-${String(1 + Math.floor(i / 20)).padStart(2, "0")}-${String(1 + (i % 20)).padStart(2, "0")}`,
+      returns: { tan: { pts: 1, ret: early ? 160 : 60 }, fuku: { pts: 1, ret: early ? 60 : 160 } } };
+  });
+  const t = ba.buildAdviceTable([...rows].reverse()); // 並びが逆でも日付で分ける
+  const c = t.jra["硬|高"];
+  assert.deepEqual(c.bets.map((b) => b[0]), ["fuku", "tan"]);
+  assert.deepEqual(c.share, [0.5, 0.5]);
+  assert.equal(c.plan.a, 110);
+  assert.equal(c.plan.b, 110);
+  assert.equal(c.plan.hit, 100);
+  assert.equal(c.skip, null);
+  // betAdviceOf・画面へ渡す表にも配分が入る
+  const a = ba.betAdviceOf({ local: false, rough: { level: "硬" }, confidence: { level: "高" }, table: ba.adviceTableForClient(t) });
+  assert.deepEqual(a.shares, [0.5, 0.5]);
+  assert.equal(a.plan.ret, 110);
+  // 確かめ: 前半で選んで後半で買う。今までの選び方(回収率の高い2つ・6:4)は前半の単勝寄り
+  assert.equal(t.check.races, 100);
+  assert.ok(t.check.new.ret != null && t.check.old.ret != null);
+  // 配分が無い表(前の版)は 6:4、1つなら全部
+  assert.deepEqual(ba.adviceSharesOf({ bets: [["tan"], ["fuku"]] }, 2), [0.6, 0.4]);
+  assert.deepEqual(ba.adviceSharesOf({ bets: [["tan"]] }, 1), [1]);
+});
+
+test("allocateAdviceBudget: 配分を渡せばその割合で分ける(2026-12-29)", async () => {
+  const { allocateAdviceBudget: a } = await import("../public/bet-advice.js");
+  assert.deepEqual(a(1000, [{ points: 1, single: true }, { points: 1, single: true }], [0.8, 0.2]), [800, 200]);
+  assert.deepEqual(a(1000, [{ points: 3 }, { points: 1, single: true }], [0.5, 0.5]), [100, 700]); // ワイド3点300円・残りは複勝
+  assert.deepEqual(a(1000, [{ points: 1, single: true }, { points: 1, single: true }], [1]), [600, 400]); // 数が合わなければ 6:4
 });

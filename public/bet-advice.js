@@ -27,6 +27,7 @@ const B = {
   tan: "単勝 仮想1位",
   fuku: "複勝 仮想1位",
   umaren: "馬連 仮想1位→仮想2〜4位",
+  wide: "ワイド 仮想1位→仮想2〜4位", // 2026-12-29 ユーザー要望「券種はすべてからの選択でいい」(枠連は馬番から枠の組を作れないので入れない)
   umarenPicks: "馬連 仮想1位→仮想2〜4位と推奨馬",
   umatan: "馬単 仮想1位→仮想2〜4位",
   trio: "3連複 仮想1位軸→仮想2〜4位",
@@ -85,12 +86,16 @@ export function betAdviceOf({ local, graded = false, rough, confidence, table = 
     if (!c || !Array.isArray(c.bets)) return null;
     // wide: 相手の数(2026-12-25〜 重賞の表は5 = 仮想2〜6位。表に書いてある値。無ければ3)
     const wide = useGraded ? adviceWideOf(c) : ADVICE_WIDE;
+    const bets = c.bets.filter(([kind]) => B[kind]).map(([kind, ret, pts]) => ({ text: adviceBetText(kind, wide), ret, points: Math.max(1, Math.round(Number(pts) || 1)), kind }));
     return {
       ...base,
       wide,
       races: Number(c.n) || 0,
       skip: c.skip || null,
-      bets: c.bets.filter(([kind]) => B[kind]).map(([kind, ret, pts]) => ({ text: adviceBetText(kind, wide), ret, points: Math.max(1, Math.round(Number(pts) || 1)), kind })),
+      bets,
+      // 予算の配分(2026-12-29〜 表が組ごとに選ぶ。無ければ 6:4)と、その配分で買ったときの過去の回収率・的中率(plan)
+      shares: adviceSharesOf(c, bets.length),
+      plan: c.plan && Number.isFinite(c.plan.ret) ? { ret: c.plan.ret, hit: c.plan.hit, a: c.plan.a, b: c.plan.b } : null,
       computed_at: table.computed_at || null,
     };
   }
@@ -102,13 +107,23 @@ export function betAdviceOf({ local, graded = false, rough, confidence, table = 
     races: a.n,
     skip: a.skip || null,
     bets: a.bets.map(([text, ret, points]) => ({ text, ret, points, kind: KIND_OF[text] || null })),
+    shares: adviceSharesOf(null, a.bets.length),
+    plan: null,
   };
+}
+
+// 予算の配分。cell.share(表が選んだ配分。合計1)が買い目の数と合えばそれ、無ければ上6割・下4割(1つなら全部)
+export function adviceSharesOf(cell, n) {
+  const s = Array.isArray(cell?.share) ? cell.share.map(Number) : null;
+  if (s && s.length === n && s.every((v) => v > 0 && v <= 1) && Math.abs(s.reduce((t, v) => t + v, 0) - 1) < 0.01) return s;
+  return n === 1 ? [1] : BUDGET_SHARES.slice(0, n);
 }
 
 // ---- 夜間の計算で買い目の表を作り直す(2026-12-23 ユーザー要望・仕様確認済み。docs/design/screens.md「おすすめの買い目」) ----
 // 中央・地方 × 硬・無印・荒 × 自信度 高・中・低 の18の組ごとに、9種類の買い目(B。軸は仮想1位)の過去の回収率を数え、
 // 回収率の高い順に2つを選ぶ。似た過去のレースが ADVICE_MIN_RACES 件未満なら「過去のレースが少ない」、
-// 1位の回収率が ADVICE_SKIP_RET% 未満なら「妙味が薄い。見送りか少額」と案内する(買い目は出す)
+// 1位の回収率が ADVICE_SKIP_RET% 未満なら「妙味が薄い。見送りか少額」と案内する(買い目は出す)。
+// 2026-12-29〜 選び方は choosePortfolio(1つか2つの買い目と予算の配分を、前半・後半の小さい方の回収率+的中率で選ぶ)。見送りの判断は選んだ配分の回収率
 export const BET_ADVICE_VERSION = 1;
 export const ADVICE_MIN_RACES = 150;
 export const ADVICE_SKIP_RET = 85;
@@ -169,17 +184,19 @@ export function adviceReturnsOf(race, payouts, wide = ADVICE_WIDE) {
   return out;
 }
 
-// rows: [{ local, graded: 中央の重賞(G1〜G3)か, sig: "硬"|"荒"|"", conf: "高"|"低"|"", returns: adviceReturnsOf の戻り値,
+// rows: [{ local, graded: 中央の重賞(G1〜G3)か, sig: "硬"|"荒"|"", conf: "高"|"低"|"", date: 開催日(2026-12-29〜。前半・後半に分ける), returns: adviceReturnsOf の戻り値,
 //          returns_wide: 重賞の行だけ。相手 ADVICE_GRADED_WIDE 頭で数えた adviceReturnsOf(2026-12-25。無ければ returns) }]
-// → { v, races, jra: { "硬|高": { n, skip, bets: [[kind, 回収率%, 平均点数]], all: { kind: [回収率%, 的中率%, 平均点数] } } }, nar: {…},
+// → { v, races, jra: { "硬|高": { n, skip, bets: [[kind, 回収率%, 平均点数]](1つか2つ), share: [予算の割合](2026-12-29), plan: { ret, hit, a, b }(その配分での
+//      回収率・的中率・前半・後半の回収率), all: { kind: [回収率%, 的中率%, 平均点数] } } }, nar: {…}, check: { races, old, new }(選び方の確かめ),
 //      graded: {…}(2026-12-25〜。中央の重賞だけで数えた同じ形。重賞は jra にも入る〈jra では相手3頭〉。
 //              組に wide〈相手の数〉・trim〈除いた大きい払戻の件数〉、all の4つ目に上位 trim 件を除いた回収率%。選ぶのはその値の高い順), graded_races }
 export function buildAdviceTable(rows) {
   const acc = { jra: {}, nar: {}, graded: {} };
   let races = 0, gradedRaces = 0;
   const add = (area, row, returns) => {
-    const c = (acc[area][`${row.sig}|${row.conf}`] ||= { n: 0, b: {} });
+    const c = (acc[area][`${row.sig}|${row.conf}`] ||= { n: 0, b: {}, list: [] });
     c.n++;
+    const m = {}; // 種類 → 予算1円あたりの払戻(2026-12-29。組み合わせと配分を選ぶため)
     for (const [kind, v] of Object.entries(returns || {})) {
       if (!B[kind] || !(v?.pts > 0)) continue;
       const b = (c.b[kind] ||= { r: 0, pts: 0, ret: 0, hit: 0, top: [] });
@@ -187,6 +204,7 @@ export function buildAdviceTable(rows) {
       b.pts += v.pts;
       const ret = Number(v.ret) || 0;
       b.ret += ret;
+      m[kind] = ret / (v.pts * 100);
       if (ret > 0) {
         b.hit++;
         // 大きい払戻の上位 ADVICE_TRIM 件だけ持つ
@@ -195,6 +213,7 @@ export function buildAdviceTable(rows) {
         if (b.top.length > ADVICE_TRIM) b.top.length = ADVICE_TRIM;
       }
     }
+    c.list.push({ date: String(row.date || ""), m });
   };
   for (const row of rows || []) {
     if (!row || !SIGS.includes(row.sig) || !CONFS.includes(row.conf)) continue;
@@ -203,6 +222,7 @@ export function buildAdviceTable(rows) {
     if (!row.local && row.graded) { add("graded", row, row.returns_wide || row.returns); gradedRaces++; }
   }
   const out = { v: BET_ADVICE_VERSION, races, graded_races: gradedRaces, jra: {}, nar: {}, graded: {} };
+  const check = { races: 0, old: { a: 0, p: 0, hit: 0 }, new: { a: 0, p: 0, hit: 0 } };
   for (const area of ["jra", "nar", "graded"]) {
     const isGraded = area === "graded";
     for (const [key, c] of Object.entries(acc[area])) {
@@ -213,20 +233,96 @@ export function buildAdviceTable(rows) {
         all[kind] = [Math.round(b.ret / b.pts), Math.round((b.hit / b.r) * 1000) / 10, Math.round((b.pts / b.r) * 10) / 10];
         if (isGraded) all[kind].push(Math.round((b.ret - b.top.reduce((s, v) => s + v, 0)) / b.pts));
       }
-      const score = (v) => (isGraded ? v[3] : v[0]);
-      const ranked = Object.entries(all).sort((x, y) => score(y[1]) - score(x[1]) || x[1][2] - y[1][2]);
-      const bets = ranked.slice(0, 2).map(([kind, [ret, , pts]]) => [kind, ret, pts]);
-      const skip = c.n < ADVICE_MIN_RACES ? FEW : bets.length && bets[0][1] < ADVICE_SKIP_RET ? SKIP_THIN : null;
-      out[area][key] = isGraded ? { n: c.n, skip, bets, all, wide: ADVICE_GRADED_WIDE, trim: ADVICE_TRIM } : { n: c.n, skip, bets, all };
+      const list = [...c.list].sort((x, y) => x.date.localeCompare(y.date));
+      const trim = isGraded ? 1 : 0; // 重賞は前半・後半それぞれで大きい払戻の1件を除く(合わせて ADVICE_TRIM 件)
+      const pick = choosePortfolio(list, trim);
+      let bets = [], share = null, plan = null;
+      if (pick) {
+        bets = pick.kinds.map((k) => [k, all[k]?.[0] ?? 0, all[k]?.[2] ?? 1]);
+        share = pick.share;
+        plan = { ret: pick.all, hit: pick.hit, a: pick.a, b: pick.b };
+      }
+      const skip = c.n < ADVICE_MIN_RACES ? FEW : plan && plan.ret < ADVICE_SKIP_RET ? SKIP_THIN : null;
+      const cell = { n: c.n, skip, bets, share, plan, all };
+      out[area][key] = isGraded ? { ...cell, wide: ADVICE_GRADED_WIDE, trim: ADVICE_TRIM } : cell;
+      // 選び方の確かめ(中央・地方だけ): 前半で選んで後半で買ったときの、今までの選び方(回収率の高い2つ・6:4)と新しい選び方の比べ
+      if (!isGraded && list.length >= 20) {
+        const half = Math.floor(list.length / 2);
+        const A = list.slice(0, half), Bh = list.slice(half);
+        const oldPick = chooseByReturn(A);
+        const newPick = choosePortfolio(A, 0);
+        check.races += Bh.length;
+        for (const [o, pk] of [[check.old, oldPick], [check.new, newPick]]) {
+          if (!pk) continue;
+          for (const r of Bh) { const v = portfolioReturn(r.m, pk.kinds, pk.share); if (v == null) continue; o.a++; o.p += v; if (v > 0) o.hit++; }
+        }
+      }
     }
   }
+  const pct = (o) => ({ races: o.a, ret: o.a ? Math.round((o.p / o.a) * 1000) / 10 : null, hit: o.a ? Math.round((o.hit / o.a) * 1000) / 10 : null });
+  out.check = { races: check.races, old: pct(check.old), new: pct(check.new) };
   return out;
+}
+
+// ---- 買い目の組み合わせと予算の配分を選ぶ(2026-12-29 ユーザー要望「券種はすべてからの選択でいい。回収率、的中率が上がる買い目をおすすめに」
+// 「比率も含めておすすめを変更」・aitestuser の総括〈期間を分けずに選んだ三連単が後半で崩れた〉から) ----
+// 候補: 1つの買い目(全額)と、2つの買い目の組み合わせ × 配分(ADVICE_SHARE_STEPS。上の買い目の割合)。
+// レースを日付で前半・後半に分け、各レースの「予算1円あたりの払戻」(配分で混ぜる)の平均を回収率とし、
+// 点 = min(前半の回収率, 後半の回収率) + ADVICE_HIT_WEIGHT × 的中率(どれかの買い目が当たったレースの割合 %) の高いものを選ぶ。
+// 片方の期間だけの大当たりで選ばれないように小さい方の期間を使い、的中率も少し足す(回収率と的中率の両方を上げる)。
+// trim: 前半・後半それぞれで除く大きい払戻の件数(重賞の表)。レースが ADVICE_PICK_MIN 件未満の組み合わせは選ばない
+export const ADVICE_SHARE_STEPS = [0.8, 0.6, 0.5];
+export const ADVICE_HIT_WEIGHT = 0.1;
+const ADVICE_PICK_MIN = 20;
+function portfolioReturn(m, kinds, share) {
+  let v = 0;
+  for (let i = 0; i < kinds.length; i++) { const x = m[kinds[i]]; if (x == null) return null; v += share[i] * x; }
+  return v;
+}
+function evalPortfolio(list, kinds, share, trim) {
+  const half = Math.floor(list.length / 2);
+  const part = (l) => {
+    const vals = [];
+    let hit = 0;
+    for (const r of l) { const v = portfolioReturn(r.m, kinds, share); if (v == null) continue; vals.push(v); if (v > 0) hit++; }
+    if (trim && vals.length > trim) { vals.sort((x, y) => y - x); vals.splice(0, trim); }
+    return { n: vals.length, ret: vals.length ? (vals.reduce((t, v) => t + v, 0) / vals.length) * 100 : null, hit };
+  };
+  const A = part(list.slice(0, half)), Bh = part(list.slice(half)), all = part(list);
+  if (A.n < ADVICE_PICK_MIN / 2 || Bh.n < ADVICE_PICK_MIN / 2) return null;
+  const hitPct = all.n ? (all.hit / all.n) * 100 : 0;
+  const r1 = (v) => Math.round(v * 10) / 10;
+  return { kinds, share, a: r1(A.ret), b: r1(Bh.ret), all: r1(all.ret), hit: r1(hitPct), score: Math.min(A.ret, Bh.ret) + ADVICE_HIT_WEIGHT * hitPct };
+}
+function choosePortfolio(list, trim = 0) {
+  if (list.length < ADVICE_PICK_MIN) return null;
+  const kinds = ADVICE_KINDS.filter((k) => list.some((r) => r.m[k] != null));
+  let best = null;
+  const consider = (p) => { if (p && (!best || p.score > best.score)) best = p; };
+  for (const k of kinds) consider(evalPortfolio(list, [k], [1], trim));
+  for (const k1 of kinds) for (const k2 of kinds) {
+    if (k1 === k2) continue;
+    for (const s of ADVICE_SHARE_STEPS) {
+      if (s === 0.5 && k1 > k2) continue; // 半々は順番違いが同じ
+      consider(evalPortfolio(list, [k1, k2], [s, Math.round((1 - s) * 10) / 10], trim));
+    }
+  }
+  return best;
+}
+// 今までの選び方(確かめ用): 回収率の高い2つを6:4
+function chooseByReturn(list) {
+  const sum = {};
+  for (const r of list) for (const [k, v] of Object.entries(r.m)) { const o = (sum[k] ||= { n: 0, p: 0 }); o.n++; o.p += v; }
+  const ranked = Object.entries(sum).filter(([, o]) => o.n >= ADVICE_PICK_MIN / 2).sort((x, y) => y[1].p / y[1].n - x[1].p / x[1].n).map(([k]) => k);
+  if (!ranked.length) return null;
+  return ranked.length === 1 ? { kinds: [ranked[0]], share: [1] } : { kinds: ranked.slice(0, 2), share: BUDGET_SHARES };
 }
 
 // 画面へ渡す形(all を除く。race-factors の応答の advice_table)
 export function adviceTableForClient(t) {
   if (!isAdviceTable(t)) return null;
-  const strip = (m) => Object.fromEntries(Object.entries(m).map(([k, c]) => [k, c.wide ? { n: c.n, skip: c.skip || null, bets: c.bets, wide: c.wide } : { n: c.n, skip: c.skip || null, bets: c.bets }]));
+  // share・plan(2026-12-29。予算の配分と、その配分での過去の回収率・的中率)
+  const strip = (m) => Object.fromEntries(Object.entries(m).map(([k, c]) => { const o = { n: c.n, skip: c.skip || null, bets: c.bets }; if (c.wide) o.wide = c.wide; if (c.share) o.share = c.share; if (c.plan) o.plan = c.plan; return [k, o]; }));
   return { v: t.v, computed_at: t.computed_at || null, jra: strip(t.jra), nar: strip(t.nar), graded: t.graded && typeof t.graded === "object" ? strip(t.graded) : null };
 }
 
@@ -245,12 +341,13 @@ export const BUDGET_SHARES = [0.6, 0.4];
 export function adviceMinBudget(bets) {
   return (bets || []).reduce((s, b) => s + Math.max(0, Math.floor(Number(b?.points) || 0)) * 100, 0);
 }
-export function allocateAdviceBudget(budget, bets) {
+// shares(2026-12-29): 買い目ごとの予算の割合(表が選んだ配分。adviceSharesOf)。省略時は上6割・下4割
+export function allocateAdviceBudget(budget, bets, sharesIn = null) {
   const total = Math.floor(Number(budget) / 100) * 100;
   const list = (bets || []).map((b) => ({ points: Math.max(0, Math.floor(Number(b?.points) || 0)), single: Boolean(b?.single) }));
   const units = list.map(() => 0);
   if (!(total > 0) || !list.length) return units;
-  const shares = list.length === 1 ? [1] : list.map((_, i) => BUDGET_SHARES[i] ?? 0);
+  const shares = Array.isArray(sharesIn) && sharesIn.length === list.length ? sharesIn.map((v) => Number(v) || 0) : list.length === 1 ? [1] : list.map((_, i) => BUDGET_SHARES[i] ?? 0);
   const used = () => list.reduce((s, b, i) => s + b.points * units[i], 0);
   if (total >= adviceMinBudget(list)) {
     list.forEach((b, i) => { if (b.points) units[i] = Math.max(100, Math.floor((total * shares[i]) / (b.points * 100)) * 100); });
@@ -293,6 +390,7 @@ export function adviceBetCombos(kind, { axis, finish24 = [], finish26 = null, pi
   let out = null;
   if (kind === "tan" || kind === "fuku") out = { bet_type: kind, method: "normal", combos: [[a]] };
   else if (kind === "umaren" || kind === "umarenPicks") out = { bet_type: "umaren", method: "nagashi", combos: p.map((x) => asc([a, x])) };
+  else if (kind === "wide") out = { bet_type: "wide", method: "nagashi", combos: p.map((x) => asc([a, x])) };
   else if (kind === "umatan") out = { bet_type: "umatan", method: "nagashi", combos: p.map((x) => [a, x]) };
   else if (kind === "trio") out = { bet_type: "sanrenpuku", method: "nagashi", combos: pairs(p).map(([x, y]) => asc([a, x, y])) };
   else if (kind === "st" || kind === "st3" || kind === "stPicks") {

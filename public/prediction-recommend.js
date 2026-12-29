@@ -203,7 +203,10 @@ function paceAdviceHtml(a) {
   const sig = a.sig ? `<span class="race-signal-badge race-signal-${a.sig === "硬" ? "hard" : "rough"}">${escapeHtml(a.sig)}</span>` : `<span class="pace-advice-plain">目印なし</span>`;
   const conf = a.conf || "中";
   // 2026-12-23〜 このレースで実際に買う馬と点数(「買い目を登録」でかごに入る組と同じ)を出し、過去の点数は平均として後ろに回す
-  const bets = a.bets.map((b) => { const plan = adviceBetPlanText(b.kind, a.wide); return `<li><b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span></li>`; }).join("");
+  // 予算の配分(2026-12-29〜 表が組ごとに選ぶ。a.shares)を各買い目の頭に出し、その配分での過去の回収率・的中率(a.plan)を下に出す
+  const shareText = (i) => (Array.isArray(a.shares) && a.shares.length > 1 ? `<span class="pace-advice-share">予算の${Math.round(a.shares[i] * 10)}割</span> ` : "");
+  const bets = a.bets.map((b, i) => { const plan = adviceBetPlanText(b.kind, a.wide); return `<li>${shareText(i)}<b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span></li>`; }).join("");
+  const planNote = a.plan ? `<p class="ticket-sub pace-advice-plan-note">この配分で買ったときの過去の回収率 ${a.plan.ret}%・的中率 ${a.plan.hit}%(前半 ${a.plan.a}%・後半 ${a.plan.b}%)</p>` : "";
   const canBuy = !GUEST_VIEW && typeof window.addToCart === "function" && adviceBuyItems(a).length > 0;
   // このレースの最低額(全部の買い目を1点100円。2026-12-25 ユーザー要望)。予算がこれより少なければこの額で登録する
   const minYen = canBuy ? adviceMinYen(a) : 0;
@@ -211,7 +214,7 @@ function paceAdviceHtml(a) {
       <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(loadAdviceBudget())}"><span class="cart-yen-suffix">00円</span></span>${minYen ? `<span class="ticket-sub pace-advice-min">最低 ${minYen.toLocaleString()}円</span>` : ""}<button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
       ${a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
       ${a.graded_note ? `<p class="ticket-sub">${escapeHtml(a.graded_note)}</p>` : ""}
-      ${bets ? `<ul class="pace-advice-bets">${bets}</ul>` : ""}
+      ${bets ? `<ul class="pace-advice-bets">${bets}</ul>` : ""}${planNote}
     </div>`;
 }
 
@@ -222,6 +225,13 @@ let paceAdviceBuy = null; // 最後に描いた { axis, finish24, finish26, pick
 function adviceBuyItems(a) {
   if (!a || !Array.isArray(a.bets) || !paceAdviceBuy || !betAdviceModule?.adviceBetCombos) return [];
   return a.bets.map((b) => (b.kind ? betAdviceModule.adviceBetCombos(b.kind, paceAdviceBuy, a.wide) : null)).filter(Boolean);
+}
+// adviceBuyItems と同じ順の予算の割合(作れなかった買い目の分を除いて合計1に直す)。無ければ null(上6割・下4割)
+function adviceSharesFor(a, items) {
+  if (!a || !Array.isArray(a.shares) || a.shares.length !== a.bets.length) return null;
+  const kept = a.bets.map((b, i) => ({ ok: Boolean(b.kind && betAdviceModule.adviceBetCombos(b.kind, paceAdviceBuy, a.wide)), s: Number(a.shares[i]) || 0 })).filter((x) => x.ok).map((x) => x.s);
+  const sum = kept.reduce((t, v) => t + v, 0);
+  return kept.length === items.length && sum > 0 ? kept.map((v) => v / sum) : null;
 }
 let paceAdviceShown = null; // 最後に描いたおすすめの買い目
 // 予算(百の位以上。2026-12-23)。空なら1点100円。
@@ -265,7 +275,7 @@ function registerAdviceBets(btn) {
   const race = selectedRace;
   const items = adviceBuyItems(paceAdviceShown);
   if (!race || !items.length || typeof window.addToCart !== "function") { if (msg) msg.textContent = "登録できる買い目がありません"; return; }
-  // 予算があれば bet-advice.js の allocateAdviceBudget で1点あたりの金額を決める(上6割・下4割、残りは単勝・複勝へ。予算を超えない)
+  // 予算があれば bet-advice.js の allocateAdviceBudget で1点あたりの金額を決める(表が選んだ配分〈無ければ上6割・下4割〉、残りは単勝・複勝へ。予算を超えない)
   const budgetIn = btn.parentElement?.querySelector(".pace-advice-budget-input");
   const budgetText = String(budgetIn?.value ?? "").trim();
   saveAdviceBudget(budgetText);
@@ -276,7 +286,9 @@ function registerAdviceBets(btn) {
   const minYen = betAdviceModule.adviceMinBudget ? betAdviceModule.adviceMinBudget(plans.map((p) => ({ points: p.combos.length }))) : 0;
   const raised = budget > 0 && minYen > budget;
   if (raised) budget = minYen;
-  const units = budget ? betAdviceModule.allocateAdviceBudget(budget, plans.map((p) => ({ points: p.combos.length, single: p.it.combos.length === 1 && p.it.method === "normal" }))) : plans.map(() => 100);
+  // 予算の配分は表が選んだもの(2026-12-29。a.shares。並んでいる買い目と同じ順。取消で買い目が作れないものは除いて割合を直す)
+  const shares = adviceSharesFor(paceAdviceShown, items);
+  const units = budget ? betAdviceModule.allocateAdviceBudget(budget, plans.map((p) => ({ points: p.combos.length, single: p.it.combos.length === 1 && p.it.method === "normal" })), shares) : plans.map(() => 100);
   let points = 0, yen = 0;
   for (const [pi, { it, byNum, combos: usable }] of plans.entries()) {
     const unit = units[pi];

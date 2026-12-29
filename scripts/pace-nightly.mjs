@@ -618,11 +618,13 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
           if (!r) continue;
           // 重賞は相手を仮想2〜6位にした払戻も数える(2026-12-25。重賞の表で使う)
           const graded = !row.local && jraGradedIds.has(Number(row.id));
-          rows.push({ local: row.local, graded, sig: rough.level, conf, returns: ba.adviceReturnsOf(r, pay), returns_wide: graded ? ba.adviceReturnsOf(r, pay, ba.ADVICE_GRADED_WIDE) : null });
+          rows.push({ local: row.local, graded, sig: rough.level, conf, date: race?.race_date || "", returns: ba.adviceReturnsOf(r, pay), returns_wide: graded ? ba.adviceReturnsOf(r, pay, ba.ADVICE_GRADED_WIDE) : null });
         }
         betAdvice = rows.length ? ba.buildAdviceTable(rows) : null;
       }
       console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った(うち中央の重賞 ${betAdvice.graded_races}レース)` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
+      // 選び方の確かめ(2026-12-29): 前半で選んで後半で買ったときの、今までの選び方(回収率の高い2つ・6:4)と新しい選び方
+      if (betAdvice?.check) { const c = betAdvice.check; console.log(`おすすめの買い目の選び方(前半で選び後半で買う ${c.races}レース): 今まで 回収率 ${c.old.ret}%・的中率 ${c.old.hit}% / 新しい選び方 回収率 ${c.new.ret}%・的中率 ${c.new.hit}%`); }
     } catch (e) {
       console.error(`おすすめの買い目: 表を作れなかった ${e.message}`);
     }

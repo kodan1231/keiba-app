@@ -152,19 +152,23 @@ async function loadBetAdviceList() {
       const mkey = `${area}|${s}|${c}`;
       const unusable = isGraded && !(Number(cell?.n) >= mod.ADVICE_MIN_RACES);
       const markTd = `<td class="bet-advice-mark"><label title="${unusable ? "似た過去のレースが少ないため、この組は中央の組で判定します" : "オンにすると馬券購入画面のレース一覧で、この組に当たるレースに「推」を出します"}"><input type="checkbox" data-advice-mark="${escapeAttr(mkey)}"${marks.has(mkey) ? " checked" : ""}${unusable ? " disabled" : ""}> 推</label></td>`;
-      const betText = (b) => `${escapeHtml(mod.adviceBetText(b[0], wide) || b[0])} <span class="ticket-sub">${b[1]}%・約${Math.max(1, Math.round(b[2]))}点</span>`;
-      if (!cell) { rows.push(`<tr>${markTd}<td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>0</td><td colspan="3" class="ticket-sub">レースなし</td></tr>`); continue; }
+      // 予算の配分(2026-12-29。cell.share)を頭に出す
+      const shares = mod.adviceSharesOf(cell, cell?.bets?.length || 0);
+      const betText = (b, i) => `${shares.length > 1 ? `<span class="ticket-sub">${Math.round(shares[i] * 10)}割</span> ` : ""}${escapeHtml(mod.adviceBetText(b[0], wide) || b[0])} <span class="ticket-sub">${b[1]}%・約${Math.max(1, Math.round(b[2]))}点</span>`;
+      if (!cell) { rows.push(`<tr>${markTd}<td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>0</td><td colspan="4" class="ticket-sub">レースなし</td></tr>`); continue; }
       const all = Object.entries(cell.all || {}).sort((x, y) => y[1][0] - x[1][0])
         .map(([k, [ret, hit, pts, trim]]) => `<tr><td>${escapeHtml(mod.adviceBetText(k, wide) || TEXT[k] || k)}</td><td>${ret}%</td><td>${hit}%</td><td>${pts}</td>${isGraded ? `<td>${trim ?? "—"}${trim != null ? "%" : ""}</td>` : ""}</tr>`).join("");
       rows.push(`<tr>${markTd}<td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>${cell.n}</td>
-        <td>${cell.bets[0] ? betText(cell.bets[0]) : "—"}</td><td>${cell.bets[1] ? betText(cell.bets[1]) : "—"}</td>
-        <td>${cell.skip ? escapeHtml(cell.skip) : ""}${all ? `<details><summary>9種類</summary><table class="stats-table bet-advice-all"><thead><tr><th>買い目</th><th>回収率</th><th>的中率</th><th>点数</th>${isGraded ? `<th title="大きい払戻の上位2件を除いた回収率。重賞の表はこの値の高い順に選ぶ">上位2件を除く</th>` : ""}</tr></thead><tbody>${all}</tbody></table></details>` : ""}</td></tr>`);
+        <td>${cell.bets[0] ? betText(cell.bets[0], 0) : "—"}</td><td>${cell.bets[1] ? betText(cell.bets[1], 1) : "—"}</td>
+        <td>${cell.plan ? `${cell.plan.ret}%・的中 ${cell.plan.hit}%<br><span class="ticket-sub">前半 ${cell.plan.a}%・後半 ${cell.plan.b}%</span>` : "—"}</td>
+        <td>${cell.skip ? escapeHtml(cell.skip) : ""}${all ? `<details><summary>${Object.keys(cell.all || {}).length}種類</summary><table class="stats-table bet-advice-all"><thead><tr><th>買い目</th><th>回収率</th><th>的中率</th><th>点数</th>${isGraded ? `<th title="大きい払戻の上位2件を除いた回収率。重賞の表はこの値の高い順に選ぶ">上位2件を除く</th>` : ""}</tr></thead><tbody>${all}</tbody></table></details>` : ""}</td></tr>`);
     }
     return `<h3 class="pace-w-list-title">${label}</h3><div class="table-wrap"><table class="stats-table bet-advice-table">
-      <thead><tr><th title="馬券購入画面のレース一覧に「推」を出す組">表示</th><th>目印</th><th>自信度</th><th>レース</th><th>買い目1</th><th>買い目2</th><th>案内・内訳</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+      <thead><tr><th title="馬券購入画面のレース一覧に「推」を出す組">表示</th><th>目印</th><th>自信度</th><th>レース</th><th>買い目1</th><th>買い目2</th><th title="選んだ配分で買ったときの過去の回収率・的中率と、前半・後半の回収率">配分での成績</th><th>案内・内訳</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   };
   el.innerHTML = `<p class="ticket-sub">計算 ${escapeHtml(String(table.computed_at || "").slice(0, 16).replace("T", " "))}・${table.races}レース。
-    軸は仮想1位。回収率の高い順に2つ。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」、1位が${mod.ADVICE_SKIP_RET}%未満は「見送りか少額」。</p>
+    軸は仮想1位。2026-12-29〜 1つか2つの買い目と予算の配分を、過去のレースを日付で前半・後半に分けた回収率の小さい方+的中率×${mod.ADVICE_HIT_WEIGHT}で選ぶ(片方の期間だけの大当たりで選ばない)。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」、選んだ配分の回収率が${mod.ADVICE_SKIP_RET}%未満は「見送りか少額」。
+    ${table.check?.new?.ret != null ? `<br>選び方の確かめ(前半で選び後半で買う ${table.check.races}レース): 今までの選び方 回収率 ${table.check.old.ret}%・的中率 ${table.check.old.hit}% / 新しい選び方 回収率 ${table.check.new.ret}%・的中率 ${table.check.new.hit}%` : ""}</p>
     <p class="ticket-sub">「表示」をオンにした組は、馬券購入画面のレース一覧で当たるレースに「推」を出します(予想登録画面のおすすめの買い目は全部出したまま)。</p>
     <p class="ticket-sub bet-advice-mark-msg"></p>
     ${areaHtml("jra", "中央")}${table.graded ? areaHtml("graded", `中央の重賞(G1〜G3。${Number(table.graded_races) || 0}レース。中央にも含む。${mod.ADVICE_MIN_RACES}件未満の組は中央の表を使う。相手は仮想2〜6位、選ぶ順は大きい払戻の上位2件を除いた回収率)`) : ""}${areaHtml("nar", "地方")}`;
