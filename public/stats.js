@@ -910,6 +910,7 @@ setupOverallPeriod();
 async function loadAndRender() {
   // ?compact=1(2026-11-18): グループごとにまとめた形で受け取り、utils.js の expandTicketImports で明細ごとへ戻す
   // 2026-12-29〜 月ごとに取る(utils.js の fetchTicketHistory。変わっていない月はブラウザに保存した分)
+  loadStatsSummary(); // 総括(2026-12-29。stats-summary.js。本人の1行。購入の読み込みを待たずに出す)
   const h = await fetchTicketHistory();
   if (!h) return;
   allTickets = [...h.tickets, ...h.imported];

@@ -26,7 +26,8 @@
     </nav>
     <div id="stats-personal">
     <nav class="stats-tabs stats-sub-tabs">
-      <button type="button" class="stats-tab active" data-tab="overall">総合成績</button>
+      <button type="button" class="stats-tab active" data-tab="summary">総括</button>
+      <button type="button" class="stats-tab" data-tab="overall">総合成績</button>
       <button type="button" class="stats-tab" data-tab="race">レース別</button>
       <button type="button" class="stats-tab" data-tab="track">競馬場別</button>
       <button type="button" class="stats-tab" data-tab="course">コース別</button>
@@ -34,7 +35,19 @@
       <button type="button" class="stats-tab" data-tab="horse">馬別</button>
     </nav>
 
-    <section class="stats-section stats-panel" data-panel="overall">
+    <!-- 総括(2026-12-29 ユーザー要望。本人の購入の買い方・当たり外れのパターン・こうしていればの試算。夜間に数えた本人の1行を
+         GET /api/stats/summary で読み、stats-summary.js が文章にする。docs/design/stats-rules.md「総括」) -->
+    <section class="stats-section stats-panel" data-panel="summary">
+      <h2 class="stats-heading">総括</h2>
+      <div class="horse-index-rows" id="summary-period">
+        <button type="button" class="horse-row-btn active" data-value="all">全期間</button>
+        <button type="button" class="horse-row-btn" data-value="recent">直近3か月</button>
+      </div>
+      <p class="note" id="summary-note"></p>
+      <div id="summary-body"></div>
+    </section>
+
+    <section class="stats-section stats-panel" data-panel="overall" hidden>
       <h2 class="stats-heading">総合成績</h2>
       <div class="horse-index-rows category-filter" id="overall-category-filter">
         <button type="button" class="horse-row-btn active" data-value="all">すべて</button>
@@ -205,6 +218,7 @@
 <script src="bettypes.js"></script>
 <script src="auth.js"></script>
 <script src="cart.js"></script>
+<script src="stats-summary.js"></script>
 <script src="stats.js"></script>
 </body>
 </html>

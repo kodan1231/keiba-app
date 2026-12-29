@@ -893,6 +893,7 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング", 300000)))
     } else {
       const r = await computeAndSaveUserRanking();
       if (r.auditError) auditFailed = r.auditError;
+      if (r.summaryError) userRankingFailed = `総括 ${r.summaryError}`;
     }
   } catch (e) {
     userRankingFailed = `失敗(次の回にやり直す) ${e.message}`;
@@ -954,7 +955,46 @@ async function computeAndSaveUserRanking() {
     console.error(`データ点検: ${auditError}`);
   }
   console.log(`ランキング: 購入 ${tickets.length}件・CSV 取込 ${imported.length}件から 通算${n("all")}人・今年${n("year")}人・今月${n("month")}人 を保存`);
-  return { auditError };
+  // 集計画面「個人成績」の「総括」(2026-12-29。_lib/user-summary.js。docs/design/stats-rules.md「総括」)も同じ購入から数える(失敗してもランキングは保存済み)
+  let summaryError = null;
+  try {
+    summaryError = await computeAndSaveUserSummaries(tickets, imported, cancelled, today);
+  } catch (e) {
+    summaryError = e.message;
+  }
+  if (summaryError) console.error(`総括: 失敗 ${summaryError}`);
+  return { auditError, summaryError };
+}
+
+// 総括の本体。買ったレースの結果(人気・着順・払戻レート)は写し(nightlyData)から。写しが無い回(ランキングだけの回)は、
+// 買ったレースだけを id で読む(90件ずつ。100バインド上限。races と race_results を買ったレースの数だけ。数千〜数万行)
+async function computeAndSaveUserSummaries(tickets, imported, cancelled, today) {
+  const { computeUserSummaries, buildSummaryRaceInfo } = await import("../functions/api/_lib/user-summary.js");
+  const { loadGradedRaceMap } = await import("../functions/api/_lib/race-classification.js");
+  const ids = [...new Set([...tickets, ...imported].filter((t) => t.payout != null && t.race_id != null).map((t) => Number(t.race_id)))];
+  const idSet = new Set(ids);
+  let races, results;
+  if (nightlyData) {
+    races = new Map(ids.filter((id) => nightlyData.races.has(id)).map((id) => [id, nightlyData.races.get(id)]));
+    results = nightlyData.results.filter((x) => idSet.has(Number(x.race_id)));
+  } else {
+    races = new Map();
+    results = [];
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90);
+      const q = part.map(() => "?").join(",");
+      const r1 = await d1.prepare(`SELECT id, race_date, track, race_name, class_flags, payouts FROM races WHERE id IN (${q})`).bind(...part).all();
+      for (const r of r1.results || []) races.set(Number(r.id), r);
+      const r2 = await d1.prepare(`SELECT race_id, horse_number, status, finish_position, win_popularity FROM race_results WHERE race_id IN (${q})`).bind(...part).all();
+      results.push(...(r2.results || []));
+    }
+  }
+  const info = buildSummaryRaceInfo(races, results, await loadGradedRaceMap(d1));
+  const map = computeUserSummaries({ tickets, imported, info, cancelled, today });
+  const summaries = [...map].map(([user_id, summary]) => ({ user_id, summary }));
+  await api("/api/cron/user-summary", { method: "POST", body: JSON.stringify({ summaries }) });
+  console.log(`総括: ${summaries.length}人を保存(買ったレース ${ids.length}・${nightlyData ? "写しから" : "D1 から読んだ"})`);
+  return null;
 }
 
 // ---- まとめ ----
