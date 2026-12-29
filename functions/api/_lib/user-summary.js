@@ -27,12 +27,30 @@ import { JRA_TRACKS } from "../../../public/race-class.js";
 //     (三連単は同じ3頭の組ごとにまとめて三連複1点に同じ金額。ほかは1点ずつ同じ2頭で)
 //   相手の数・軸のオッズ: partners(軸以外に金額を乗せた馬の数。1-2/3-4/5-6/7-)・axis_odds(軸の確定の単勝オッズ。<2/2-3/3-5/5-10/10-)
 //   得意・苦手な条件: conds.{track|class|field|dist|surface|rnum}(レース単位)。
+//   おすすめの買い方(2026-12-29 ユーザー要望「改善案をもっと具体的な買い方の提案に」): plan。1レースの予算を一定にし、本人の軸・相手の選び方はそのままで、
+//     買い方の候補(PLAN_KEYS)を同じレースで試す。レースを日付で前半・後半に分け、両方で「今の買い方を同じ金額で」(act)を上回ったものだけを画面が勧める
+//     (後から選んだ分だけよく見える偏りを避けるため。オッズの帯ごとに買い方を変える案は前半で決めて後半で試すと下がったので採らない)。
+//     plan = { races, split_date, base: { a, b }〈実際の回収率〉, options: { キー: { a, b, all } }〈1レース同じ金額での回収率。a 前半・b 後半〉 }
+//     PLAN_MIN_RACES 未満なら null
 //     ◎との比較: pick.same / pick.diff(結果登録の直前の推奨馬の印 race_pick_records の◎と、本人の軸が同じか。diff には同じ金額を
 //     本人の軸の複勝〈own_p〉・◎の複勝〈hon_p〉にしたときの払戻も)
 export const USER_SUMMARY_PREFIX = "user_summary:";
 export const USER_SUMMARY_VERSION = 1;
 export const SUMMARY_RECENT_DAYS = 90;
 const TRIO = new Set(["sanrenpuku", "sanrentan"]);
+export const PLAN_MIN_RACES = 30;
+// 買い方の候補。legs(軸, 相手〈金額の多い順〉) → [[予算の割合, 券種, 馬番の組]]。null はその買い方ができないレース(相手が足りない)
+const comb2 = (a) => { const o = []; for (let i = 0; i < a.length; i++) for (let j = i + 1; j < a.length; j++) o.push([a[i], a[j]]); return o; };
+const PLAN_RECIPES = {
+  fuku: (ax) => [[1, "fuku", [ax]]],
+  tanfuku: (ax) => [[0.5, "tan", [ax]], [0.5, "fuku", [ax]]],
+  wide3: (ax, pt) => (pt.length ? pt.slice(0, 3).map((h, _i, l) => [1 / l.length, "wide", [ax, h]]) : null),
+  umaren3: (ax, pt) => (pt.length ? pt.slice(0, 3).map((h, _i, l) => [1 / l.length, "umaren", [ax, h]]) : null),
+  trio4: (ax, pt) => { const c = comb2(pt.slice(0, 4)); return c.length ? c.map(([x, y]) => [1 / c.length, "sanrenpuku", [ax, x, y]]) : null; },
+  fuku_wide: (ax, pt) => (pt.length ? [[0.5, "fuku", [ax]], ...pt.slice(0, 3).map((h, _i, l) => [0.5 / l.length, "wide", [ax, h]])] : null),
+};
+// 今の買い方との組み合わせ(mix_*: 予算の半分を左の買い方、半分を今の買い方)と、今の買い方の三連単→三連複・馬単→馬連(act_puku)
+export const PLAN_KEYS = ["act", "act_puku", "fuku", "tanfuku", "wide3", "umaren3", "trio4", "fuku_wide", "mix_fuku", "mix_tanfuku", "mix_fuku_puku"];
 const SIMPLE = new Set(["tan", "fuku", "wide"]);
 const JRA = new Set(JRA_TRACKS);
 const GRADE_RE = /G[1-3]|Jpn[1-3]|JpnI|G[ⅠⅡⅢ]|Ｇ[ⅠⅡⅢ１２３]/;
@@ -102,6 +120,7 @@ function summarizeSection(points, info) {
     pick: { same: { r: 0, a: 0, p: 0 }, diff: { r: 0, a: 0, p: 0, own_p: 0, hon_p: 0 } },
   };
   const avgAmount = byRace.size ? points.reduce((t, x) => t + x.a, 0) / byRace.size : 0;
+  const planRows = []; // { date, a, p, m: { キー: 1円あたりの払戻 } }
   let ratioSum = 0;
   const wf = { axis_fuku: { r: 0, a: 0, p: 0 }, axis_wide: { r: 0, a: 0, p: 0 } };
   const raceRows = [];
@@ -180,7 +199,32 @@ function summarizeSection(points, info) {
       }
     }
     raceRows.push({ rid, a, p, date: list[0].date, track: list[0].track, num: list[0].num, name: ri?.name || "" });
+    // おすすめの買い方の試算(払戻レートの出ているレースだけ)
+    if (ar && a > 0 && Array.isArray(ri?.payouts?.fuku) && ri.payouts.fuku.length) {
+      const isOut = (h) => !!ri.res.get(h)?.out;
+      const legRate = (legs) => {
+        if (!legs) return null;
+        let r = 0;
+        for (const [sh, type, hs] of legs) r += sh * (hs.some(isOut) ? 1 : (rateOf(ri.payouts, type, hs) || 0) / 100);
+        return r;
+      };
+      const pt = order.slice(1).filter((h) => ri.res.has(h));
+      const m = { act: p / a };
+      for (const [k, f] of Object.entries(PLAN_RECIPES)) m[k] = legRate(f(axis, pt));
+      let pp = 0;
+      for (const x of list) {
+        if (x.bt === "sanrentan" && x.h.length === 3) pp += x.a * (x.h.some(isOut) ? 1 : (rateOf(ri.payouts, "sanrenpuku", x.h) || 0) / 100);
+        else if (x.bt === "umatan" && x.h.length === 2) pp += x.a * (x.h.some(isOut) ? 1 : (rateOf(ri.payouts, "umaren", x.h) || 0) / 100);
+        else pp += x.p;
+      }
+      m.act_puku = pp / a;
+      m.mix_fuku = (m.fuku + m.act) / 2;
+      m.mix_tanfuku = (m.tanfuku + m.act) / 2;
+      m.mix_fuku_puku = (m.fuku + m.act_puku) / 2;
+      planRows.push({ date: list[0].date, a, p, m });
+    }
   }
+  s.plan = planOf(planRows);
   // 追い上げ: 同じ日の中で、それまでの収支がマイナスのとき/0以上のときの次のレース
   const byDay = new Map();
   for (const r of raceRows) { let l = byDay.get(r.date); if (!l) byDay.set(r.date, (l = [])); l.push(r); }
@@ -234,6 +278,23 @@ function summarizeSection(points, info) {
   s.top_hits = raceRows.filter((r) => r.p > 0).sort((u, v) => v.p - u.p).slice(0, 3)
     .map((r) => ({ date: r.date, track: r.track, race_number: r.num, race_name: r.name, amount: r.a, payout: r.p }));
   return s;
+}
+
+// おすすめの買い方: 日付の順に前半・後半に分け、候補ごとに1レース同じ金額での回収率(各レースの 払戻÷予算 の平均)を出す
+function planOf(rows) {
+  if (rows.length < PLAN_MIN_RACES) return null;
+  rows.sort((u, v) => String(u.date).localeCompare(String(v.date)));
+  const half = Math.floor(rows.length / 2);
+  const A = rows.slice(0, half), B = rows.slice(half);
+  const r1 = (v) => Math.round(v * 1000) / 10;
+  const mean = (l, k) => { const ll = l.filter((x) => x.m[k] != null); return ll.length >= Math.min(15, l.length) ? r1(ll.reduce((t, x) => t + x.m[k], 0) / ll.length) : null; };
+  const real = (l) => { const a = l.reduce((t, x) => t + x.a, 0); return a ? r1(l.reduce((t, x) => t + x.p, 0) / a) : null; };
+  const options = {};
+  for (const k of PLAN_KEYS) {
+    const a = mean(A, k), b = mean(B, k), all = mean(rows, k);
+    if (a != null && b != null) options[k] = { a, b, all };
+  }
+  return { races: rows.length, split_date: B[0]?.date || null, base: { a: real(A), b: real(B), all: real(rows) }, options };
 }
 
 // 各レースの結果の情報(info)を作る。races: Map(id → { track, race_name, class_flags, payouts, race_date }),

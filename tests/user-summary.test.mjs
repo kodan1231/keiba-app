@@ -85,3 +85,22 @@ test("総括: 券種の置き換えと追い上げ", () => {
   assert.deepEqual(a.tilt.after_loss, { r: 1, a: 300, p: 0 });
   assert.equal(a.tilt.after_win.r, 0);
 });
+
+test("総括: おすすめの買い方は前半・後半に分けて試す", () => {
+  // 40レース。軸(1番)は毎回2着(複勝 200)、今の買い方は軸の単勝(外れ)。複勝が両方の期間で上回る
+  const rs = new Map(), rr = [], tickets = [];
+  for (let i = 0; i < 40; i++) {
+    const id = 100 + i, date = `2026-${String(1 + Math.floor(i / 4)).padStart(2, "0")}-${String(1 + (i % 4)).padStart(2, "0")}`;
+    rs.set(id, { track: "東京", payouts: { tan: [{ combo: [2], rate: 300 }], fuku: [{ combo: [2], rate: 120 }, { combo: [1], rate: 200 }, { combo: [3], rate: 150 }], wide: [{ combo: [1, 2], rate: 250 }] } });
+    for (const [h, f] of [[1, 2], [2, 1], [3, 3]]) rr.push({ race_id: id, horse_number: h, status: "finished", finish_position: f, win_popularity: h });
+    tickets.push({ user_id: 1, race_id: id, race_date: date, track: "東京", race_number: 1, bet_type: "tan", amount: 1000, payout: 0, selections: sel(1) });
+  }
+  const info = buildSummaryRaceInfo(rs, rr, null);
+  const pl = computeUserSummaries({ tickets, imported: [], info, cancelled: new Set(), today: "2026-12-29" }).get(1).all.plan;
+  assert.equal(pl.races, 40);
+  assert.equal(pl.split_date, "2026-06-01");
+  assert.deepEqual(pl.options.act, { a: 0, b: 0, all: 0 });
+  assert.deepEqual(pl.options.fuku, { a: 200, b: 200, all: 200 });
+  assert.deepEqual(pl.options.mix_fuku, { a: 100, b: 100, all: 100 });
+  assert.equal(pl.options.wide3, undefined); // 相手がいない
+});

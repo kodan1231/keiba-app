@@ -176,8 +176,8 @@ function summaryTextHtml(s, recent) {
     ${rows.map((x) => `<tr><td>${x.label}</td><td>${formatYen(x.o.a)}</td><td>${x.rate}%</td><td class="${x.rate > allRate ? "profit-plus" : "profit-minus"}">${x.rate > allRate ? "+" : ""}${Math.round((x.rate - allRate) * 10) / 10}</td></tr>`).join("")}
   </tbody></table></div>` : "";
   const advice = [];
-  if (better.length) advice.push(li(`いちばん効いたのは「${better[0].label}」で、回収率 ${allRate}% → <b>${better[0].rate}%</b>`));
-  else advice.push(li(`試した置き換えでは、実際の買い方(${allRate}%)を上回るものはありませんでした`));
+  // 具体的な買い方は下の「おすすめの買い方」(summaryPlanHtml)。ここは傾向の一言だけ
+  if (!better.length) advice.push(li(`試した置き換えでは、実際の買い方(${allRate}%)を上回るものはありませんでした`));
   if (out?.r && axisIn.r && sumRate(axisIn) >= 90 && sumRate(out) < 40) advice.push(li(`軸が来たレースは取れています。損は軸が来なかったレースから出ているので、軸に自信の無いレースは金額を下げるか見送ると効きます`));
   if (s.axis_in_loss?.r && axisIn.r && s.axis_in_loss.r / axisIn.r >= 0.3) advice.push(li(`軸が来ても取りがみ・相手抜けが ${sumPct(s.axis_in_loss.r, axisIn.r)}% あります。相手を広げるより、複勝・ワイドなど軸だけで取れる券種に寄せると安定します`));
 
@@ -201,7 +201,51 @@ function summaryTextHtml(s, recent) {
     + summaryCondsHtml(s, allRate, li, sec)
     + summaryPickHtml(s, li, sec)
     + `<div class="summary-block"><h3 class="stats-subheading">こうしていれば(同じレース・同じ金額での試算)</h3>${table}<ul class="summary-list">${advice.join("")}</ul></div>`
+    + summaryPlanHtml(s)
     + sec("直近3か月との違い", trend);
+}
+
+// おすすめの買い方(2026-12-29 ユーザー要望「改善案をもっと具体的な買い方の提案に」。functions/api/_lib/user-summary.js の plan)。
+// 1レースの予算を一定にし、軸・相手の選び方は本人のままで、前半・後半の両方で「今の買い方を同じ金額で」を上回った買い方だけを、予算の例つきで出す
+const yen100 = (v) => formatYen(Math.max(100, Math.round(v / 100) * 100));
+const SUMMARY_PLAN = {
+  act_puku: { name: "三連単を三連複に", how: () => "今の買い方のまま、三連単は同じ馬の組み合わせを三連複で、馬単は馬連で買う(同じ組の三連単を何点も買っていたなら1点にまとめる)" },
+  fuku: { name: "軸の複勝だけ", how: (b) => `軸の複勝に ${yen100(b)}` },
+  tanfuku: { name: "軸の単勝・複勝", how: (b) => `軸の単勝 ${yen100(b / 2)}・複勝 ${yen100(b / 2)}` },
+  wide3: { name: "軸からワイド3点", how: (b) => `軸から相手の上位3頭へワイド3点(各 ${yen100(b / 3)})` },
+  umaren3: { name: "軸から馬連3点", how: (b) => `軸から相手の上位3頭へ馬連3点(各 ${yen100(b / 3)})` },
+  trio4: { name: "三連複 軸1頭流し", how: (b) => `三連複を軸1頭流し・相手の上位4頭で6点(各 ${yen100(b / 6)})` },
+  fuku_wide: { name: "軸の複勝+ワイド", how: (b) => `軸の複勝 ${yen100(b / 2)}+軸から相手の上位3頭へワイド3点(各 ${yen100(b / 6)})` },
+  mix_fuku: { name: "半分を軸の複勝に", how: (b) => `軸の複勝に ${yen100(b / 2)}、残りの ${yen100(b / 2)} で今の買い方(点数を半分に絞る)` },
+  mix_tanfuku: { name: "半分を軸の単勝・複勝に", how: (b) => `軸の単勝・複勝に各 ${yen100(b / 4)}、残りの ${yen100(b / 2)} で今の買い方(点数を半分に絞る)` },
+  mix_fuku_puku: { name: "半分を軸の複勝に+三連単を三連複に", how: (b) => `軸の複勝に ${yen100(b / 2)}、残りの ${yen100(b / 2)} で今の買い方(三連単は三連複に、点数を半分に絞る)` },
+};
+function summaryPlanHtml(s) {
+  const pl = s.plan;
+  if (!pl || !pl.options?.act) return "";
+  const act = pl.options.act, base = pl.base;
+  const budget = Math.max(100, Math.round(s.amount / s.races / 100) * 100);
+  const passes = (o) => o && o.a > act.a && o.b > act.b;
+  const cands = Object.entries(pl.options).filter(([k, o]) => k !== "act" && SUMMARY_PLAN[k] && passes(o))
+    .map(([k, o]) => ({ k, o, min: Math.min(o.a, o.b) })).sort((x, y) => y.min - x.min);
+  // 「複勝だけ」は芸が無いので、ほかに通った買い方があれば2番目以降に回す
+  if (cands.length > 1 && cands[0].k === "fuku") cands.push(cands.shift());
+  const items = [];
+  const upA = base.a != null && act.a > base.a, upB = base.b != null && act.b > base.b;
+  const stakeTail = upA && upB ? "今の買い方のままでも回収率が上がります" : upA || upB ? "片方の期間だけで上がりました(大きく張ったレースの当たり外れで差が出ています)" : "今の買い方では金額を一定にしても回収率は上がりませんでした。下の買い方と合わせて使います";
+  items.push(`<li><b>1レースの予算を ${formatYen(budget)} に決めて、どのレースも同じ金額で買う</b>(負けている日も増やさない)。${stakeTail}(前半 ${base.a}% → ${act.a}%・後半 ${base.b}% → ${act.b}%)</li>`);
+  if (cands.length) {
+    const top = cands[0];
+    items.push(`<li><b>買い方: ${SUMMARY_PLAN[top.k].name}</b> — ${SUMMARY_PLAN[top.k].how(budget)}。軸と相手の選び方は今のまま。同じ金額で前半 ${top.o.a}%・後半 ${top.o.b}%(今の買い方は ${act.a}%・${act.b}%)</li>`);
+  } else {
+    items.push(`<li>試した買い方(複勝・単複・ワイド・馬連・三連複・その組み合わせ)では、前半・後半の両方で今の買い方を上回るものはありませんでした。買い方は今のままで、予算を一定にするのがいちばん効きます</li>`);
+  }
+  const rows = cands.slice(0, 4);
+  const table = rows.length > 1 ? `<div class="table-wrap"><table class="stats-table summary-whatif"><thead><tr><th>ほかの候補(1レース ${formatYen(budget)})</th><th>前半</th><th>後半</th></tr></thead><tbody>
+    <tr class="summary-actual"><td>今の買い方(同じ金額)</td><td>${act.a}%</td><td>${act.b}%</td></tr>
+    ${rows.slice(1).map((x) => `<tr><td>${SUMMARY_PLAN[x.k].how(budget)}</td><td>${x.o.a}%</td><td>${x.o.b}%</td></tr>`).join("")}</tbody></table></div>` : "";
+  return `<div class="summary-block"><h3 class="stats-subheading">おすすめの買い方</h3><ul class="summary-list">${items.join("")}</ul>${table}
+    <p class="note">${pl.races}レースを日付で前半(〜${escapeHtml(pl.split_date || "")}の前)・後半に分け、両方で「今の買い方を同じ金額で」を上回った買い方だけを出しています(後から選んだ分だけよく見えるのを避けるため)。確定の払戻での試算です。</p></div>`;
 }
 
 // 小さな表(区分・レース数・回収率)。rows: [{ label, o }]
