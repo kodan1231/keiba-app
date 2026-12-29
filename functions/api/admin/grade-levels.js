@@ -1,0 +1,64 @@
+import { requireAdmin, jsonError, readJsonBody } from "../_shared.js";
+import {
+  loadNarGrades, normalizeNarManual, normalizeGradeManual, saveNarManual, saveGradeManual, ovsDefaultOf, toCentralScale,
+  NAR_GRADES, NAR_GRADE_DEFAULTS, NAR_LEVEL_MIN_N, JRA_LEVEL_GRADES, JRA_LEVEL_DEFAULTS, OVS_LEVEL_GRADES,
+} from "../_lib/nar-grades.js";
+
+// 管理者向け: 重賞の格付け(2026-12-29 ユーザー要望「重賞の格付けも中央、地方、海外でまとめてコントロール」・仕様確認済み「1つの表、中央も直せる」。
+// 管理画面「重賞管理」タブ「重賞の格付け」。_lib/nar-grades.js。docs/design/race-class.md「重賞の格付け」)。
+// 段は予想人気・仮想着順の式のクラスの段(中央 OP 4〜G1 8 が既定)。
+//   GET  → { jra: { grades, defaults, manual, levels }, nar: { grades, defaults, manual, levels, auto, min_n }, ovs: { grades, defaults, manual, levels } }
+//          defaults は今の中央の段に合わせた既定(地方の既定・海外の既定は中央の段を直すと動く)
+//   POST { jra?: { 格: 段 | "" }, nar?: {…}, ovs?: {…} } → GET と同じ形。送った系統だけ置き換える
+// D1: GET は app_settings 4行(主キー)。POST は1〜2行を書く(管理者の操作のときだけ)
+function payloadOf(g) {
+  const jraDefaults = { ...JRA_LEVEL_DEFAULTS };
+  return {
+    jra: { grades: JRA_LEVEL_GRADES, defaults: jraDefaults, manual: g.gm?.jra || {}, levels: g.jra },
+    nar: {
+      grades: NAR_GRADES, manual: g.manual || {}, levels: g.levels, auto: g.auto, min_n: NAR_LEVEL_MIN_N,
+      defaults: Object.fromEntries(Object.entries(NAR_GRADE_DEFAULTS).map(([k, v]) => [k, toCentralScale(v, g.jra)])),
+    },
+    ovs: { grades: OVS_LEVEL_GRADES, defaults: Object.fromEntries(OVS_LEVEL_GRADES.map(([k]) => [k, ovsDefaultOf(k, g.jra)])), manual: g.gm?.ovs || {}, levels: g.ovs },
+  };
+}
+
+export async function onRequestGet(context) {
+  const deny = requireAdmin(context);
+  if (deny) return deny;
+  try {
+    return Response.json(payloadOf(await loadNarGrades(context.env.DB, { fresh: true })));
+  } catch (e) {
+    return jsonError(`格付けを読めませんでした: ${e.message}`, 500);
+  }
+}
+
+export async function onRequestPost(context) {
+  const deny = requireAdmin(context);
+  if (deny) return deny;
+  const db = context.env.DB;
+  const { data, error } = await readJsonBody(context.request);
+  if (error) return error;
+  let nar = null;
+  let gm = null;
+  if (data?.nar !== undefined) {
+    const v = normalizeNarManual(data.nar);
+    if (v.error) return jsonError(`地方: ${v.error}`, 400);
+    nar = v.manual;
+  }
+  if (data?.jra !== undefined || data?.ovs !== undefined) {
+    const cur = (await loadNarGrades(db, { fresh: true })).gm || {};
+    const v = normalizeGradeManual({ jra: data.jra !== undefined ? data.jra : cur.jra, ovs: data.ovs !== undefined ? data.ovs : cur.ovs });
+    if (v.error) return jsonError(v.error, 400);
+    gm = v.gm;
+  }
+  if (!nar && !gm) return jsonError("jra・nar・ovs のどれかを送ってください", 400);
+  try {
+    if (nar) await saveNarManual(db, nar);
+    if (gm) await saveGradeManual(db, gm);
+    return Response.json({ ok: true, ...payloadOf(await loadNarGrades(db, { fresh: true })) });
+  } catch (e) {
+    console.error("grade levels save failed", e);
+    return jsonError(String(e?.message || e), 500);
+  }
+}

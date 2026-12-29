@@ -94,9 +94,10 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
     tc: last && String(last.track || "").trim() !== String(race.track || "").trim() ? 1 : 0,
     sj: !last ? -1 : jkNow && last.jockey && ctx.keyOf(last.jockey) === jkNow ? 1 : 0,
     // 今回の格の段: 結果のあるレースは集計用キャッシュの値(重賞一覧で当てた格)、無ければ条件・レース名の文字と race.graded から
-    // 地方の重賞(2026-12-28)は管理画面の一覧と段(ctx.narStepOf。_lib/nar-grades.js)が先
+    // 地方の重賞(2026-12-28)は管理画面の一覧と段(ctx.narStepOf。_lib/nar-grades.js)が先。
+    // 中央・海外の段は管理画面で直した段(2026-12-29。集計用キャッシュの値は ctx.flatById で直し済み、無ければ ctx.remapOg で直す)
     cls: narStep != null ? clsLevel("open", isFillyOnlyRace(race), narStep)
-      : clsLevel(raceClassOf(race), isFillyOnlyRace(race), ctx.flatById.get(Number(race.id))?.og ?? (raceClassOf(race) === "open" ? openGradeStepOf(race) : 0)),
+      : clsLevel(raceClassOf(race), isFillyOnlyRace(race), ctx.flatById.get(Number(race.id))?.og ?? (raceClassOf(race) === "open" ? (ctx.remapOg ? ctx.remapOg(race.track, openGradeStepOf(race)) : openGradeStepOf(race)) : 0)),
     rt: rts.length ? Math.max(...rts) : null,
   };
 }

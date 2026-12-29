@@ -1,4 +1,4 @@
-// 管理画面「競馬場」タブ: 海外の成績(2026-12-28 ユーザー要望・仕様確認済み。docs/design/overseas-runs.md。
+// 管理画面「重賞管理」タブ(〜2026-12-28 は「競馬場」タブ): 海外の成績(2026-12-28 ユーザー要望・仕様確認済み。docs/design/overseas-runs.md。
 // サーバーは functions/api/admin/overseas-runs.js、本体は functions/api/_lib/overseas-runs.js)。
 // 馬ごとに海外の1走を手で入れる。入れた走は国内のレースと同じく総合推奨馬・予想人気・仮想着順・馬柱の材料になる(補正タイムには使わない)。
 const overseasState = { runs: [], tracks: [], grades: ["G1+", "G1", "G2", "G3", "L", "OP"], horse: "", editing: null };
@@ -89,6 +89,14 @@ function renderOverseasForm() {
   filter.addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); });
   box.querySelector("#overseas-save-btn").addEventListener("click", saveOverseasRunFromForm);
   box.querySelector("#overseas-cancel-btn").addEventListener("click", () => setOverseasEditing(null));
+  // 海外の重賞の一覧(2026-12-29。admin-grades.js の ovsListGradeOf)に当たるレースなら、格を一覧の格にする(保存のときもサーバーが一覧の格を使う)
+  const pickListGrade = () => {
+    if (typeof ovsListGradeOf !== "function") return;
+    const v = (n) => box.querySelector(`[data-ov="${n}"]`)?.value || "";
+    const g = ovsListGradeOf({ race_name: v("race_name"), track: v("track"), race_date: v("race_date") });
+    if (g) box.querySelector('[data-ov="grade"]').value = g;
+  };
+  for (const n of ["race_name", "track", "race_date"]) box.querySelector(`[data-ov="${n}"]`)?.addEventListener("change", pickListGrade);
 }
 
 function ovGradeOf(r) {
@@ -154,7 +162,7 @@ async function saveOverseasRunFromForm() {
     const res = await authedFetch("/api/admin/overseas-runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
-    msg.textContent = `${payload.horse_name} の ${payload.race_date} ${payload.race_name} を保存しました(予想登録画面には数分で反映)。`;
+    msg.textContent = `${payload.horse_name} の ${payload.race_date} ${payload.race_name} を保存しました${d.list_grade ? `(格は海外の重賞の一覧の ${d.grade})` : ""}(予想登録画面には数分で反映)。`;
     // 同じ馬の続きを入れやすいよう、馬名だけ残して欄を空にする
     const keepHorse = payload.horse_name;
     setOverseasEditing(null);

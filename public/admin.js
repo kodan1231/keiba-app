@@ -610,12 +610,13 @@ const ADMIN_TAB_LOADERS = {
   status: () => [loadAppVersion(), loadD1Usage(false), loadServiceGuard()],
   import: () => [loadUnregisteredRaces(), loadDataAudit(), loadApiTokenStatus()], // 未登録レース一覧は取り込みタブ(2026-10-14)。データ点検(2026-12-12)
   alias: () => [loadJockeyAliases(), loadHorseAliases(), setupHorseIndex(), loadTrainerAliases()],
-  graded: () => [loadGradedRaces(), loadNarGradesAdmin(), loadPaceWeights(), loadBetAdviceList(), loadPopularityReview()], // 地方の重賞(2026-12-28。admin-nar-grades.js)
-  track: () => [loadCourseBiasAdmin(), loadOverseasAdmin()], // 競馬場タブ: コースの傾向(2026-12-25。admin-course-bias.js)・海外の成績(2026-12-28。admin-overseas.js)
+  // 2026-12-29 ユーザー要望: 「重賞・予想」→ 予想管理(比率・買い目・予想人気・コースの傾向)と重賞管理(中央・地方・海外の重賞・格付け・海外の成績。admin-grades.js)に分け、「競馬場」タブは無くした
+  predict: () => [loadPaceWeights(), loadBetAdviceList(), loadPopularityReview(), loadCourseBiasAdmin()],
+  graded: () => [loadGradedRaces(), ...setupGradeSysTabs(), loadNarGradesAdmin(), loadOvsGradedAdmin(), loadGradeLevelsAdmin(), loadOverseasAdmin()],
   users: () => [loadUsers(), loadRankingAdmin(), loadGuestAdmin()], // ゲスト閲覧もユーザータブ(2026-10-14。当初は「ゲスト」タブ)
 };
 // 以前のタブ名(ブックマーク・前回のタブの復元用)
-const ADMIN_TAB_ALIASES = { guest: "users" };
+const ADMIN_TAB_ALIASES = { guest: "users", track: "graded" }; // track: 「競馬場」タブ(〜2026-12-28)
 const ADMIN_TAB_STORAGE_KEY = "admin_tab";
 const adminTabLoaded = new Set();
 

@@ -8,7 +8,11 @@
 //   computeNarGradeLevels で過去の結果から推し量って NAR_LEVELS_KEY に保存。管理画面で格ごとに手で上書き(NAR_MANUAL_KEY)。
 //   使う段 = 手動 → 自動(馬が NAR_LEVEL_MIN_N 頭以上) → 既定(NAR_GRADE_DEFAULTS)。
 // - 効かせるのは予想人気・仮想着順だけ(馬柱の昇級・降級の印は変えない。ユーザー判断)。
-// DB を読む関数は loadNarGrades だけ(app_settings 3行。2分使い回し)。ほかは DB 不使用(夜間の Node でも使う)。
+// - 中央・海外の格の段(2026-12-29 ユーザー要望「重賞の格付けも中央、地方、海外でまとめてコントロール」・仕様確認済み「1つの表、中央も直せる」):
+//   既定は中央 OP 4・L 5・G3 6・G2 7・G1 8、海外は中央と同じ(G1+ は中央の G1 の2段上)。管理画面「重賞管理」タブ「重賞の格付け」で
+//   格ごとに手で上書き(GRADE_MANUAL_KEY = { jra: { 格: 段 }, ovs: { 格: 段 } })。地方の自動の段・既定の段は中央の既定の物差し(4〜8)で
+//   出しているので、中央の段を直したら同じ割合で換算する(toCentralScale)。地方の手動の段はそのまま。
+// DB を読む関数は loadNarGrades だけ(app_settings 4行。2分使い回し)。ほかは DB 不使用(夜間の Node でも使う)。
 import { readSetting, writeSetting, saveComputedSetting } from "./app-settings.js";
 import { memoized, invalidateMemo } from "./memo-cache.js";
 import { JRA_TRACKS, isOverseasTrack, NAR_GRADE_BY_NAME, openGradeStepOf } from "../../../public/race-class.js";
@@ -16,6 +20,7 @@ import { JRA_TRACKS, isOverseasTrack, NAR_GRADE_BY_NAME, openGradeStepOf } from 
 export const NAR_GRADES_KEY = "nar_graded_races";
 export const NAR_LEVELS_KEY = "nar_grade_levels";
 export const NAR_MANUAL_KEY = "nar_grade_levels_manual";
+export const GRADE_MANUAL_KEY = "grade_levels_manual";
 export const NAR_LEVELS_VERSION = 1;
 export const NAR_LEVEL_MIN_N = 30;
 const MEMO = "nar_grades";
@@ -35,6 +40,73 @@ const GRADE_KEYS = NAR_GRADES.map(([k]) => k);
 // 既定の段(自動で決められず手動も無いとき。2026-12-28。Jpn2 を中央の G3 より下に置く)
 export const NAR_GRADE_DEFAULTS = { G1: 8, Jpn1: 7, Jpn2: 5.5, Jpn3: 5, R1: 4.5, R2: 4, R3: 4, R: 4 };
 const MAX_ROWS = 500;
+
+// 中央・海外の格(2026-12-29)。キーはオープンの中の格の段(public/race-class.js の openGradeStepOf。OP 0・L 1・G3 2・G2 3・G1 4・海外の G1+ 6)と対応
+export const JRA_LEVEL_GRADES = [["G1", "G1"], ["G2", "G2"], ["G3", "G3"], ["L", "リステッド"], ["OP", "オープン"]];
+export const JRA_LEVEL_DEFAULTS = { G1: 8, G2: 7, G3: 6, L: 5, OP: 4 };
+export const OVS_LEVEL_GRADES = [["G1+", "G1+(国内G1より上)"], ["G1", "G1"], ["G2", "G2"], ["G3", "G3"], ["L", "リステッド"], ["OP", "オープン"]];
+const OVS_G1PLUS_UP = 2; // 海外の G1+ の既定: 中央の G1 の2段上
+const STEP_KEY = { 0: "OP", 1: "L", 2: "G3", 3: "G2", 4: "G1", 6: "G1+" };
+const LEVEL_MAX = 12;
+const round1 = (v) => Math.round(v * 10) / 10;
+
+// 使う段 { jra: { 格: 段 }, ovs: { 格: 段 } }。gm: GRADE_MANUAL_KEY の値 | null
+export function resolveJraOvsLevels(gm) {
+  const jra = {};
+  for (const [k] of JRA_LEVEL_GRADES) jra[k] = Number.isFinite(gm?.jra?.[k]) ? gm.jra[k] : JRA_LEVEL_DEFAULTS[k];
+  const ovs = {};
+  for (const [k] of OVS_LEVEL_GRADES) ovs[k] = Number.isFinite(gm?.ovs?.[k]) ? gm.ovs[k] : ovsDefaultOf(k, jra);
+  return { jra, ovs };
+}
+// 海外の格の既定の段(中央の使う段に合わせる)
+export function ovsDefaultOf(k, jra) {
+  return k === "G1+" ? round1(jra.G1 + OVS_G1PLUS_UP) : jra[k];
+}
+const isDefaultJraOvs = ({ jra, ovs }) =>
+  JRA_LEVEL_GRADES.every(([k]) => jra[k] === JRA_LEVEL_DEFAULTS[k]) && OVS_LEVEL_GRADES.every(([k]) => ovs[k] === ovsDefaultOf(k, JRA_LEVEL_DEFAULTS));
+
+// 中央の既定の物差し(OP 4〜G1 8)の段 v を、直した中央の段の物差しへ換算する(区切りの間は直線、外は端の差だけずらす)
+export function toCentralScale(v, jra) {
+  if (!Number.isFinite(v) || !jra) return v;
+  const pts = [[4, jra.OP], [5, jra.L], [6, jra.G3], [7, jra.G2], [8, jra.G1]];
+  if (v <= 4) return round1(v + (jra.OP - 4));
+  if (v >= 8) return round1(v + (jra.G1 - 8));
+  const i = Math.min(3, Math.floor(v) - 4);
+  const [x0, y0] = pts[i];
+  const [x1, y1] = pts[i + 1];
+  return round1(y0 + ((v - x0) / (x1 - x0)) * (y1 - y0));
+}
+
+// 中央・海外の手動の段の検証。→ { gm } | { error }
+export function normalizeGradeManual(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { error: "手動の段の形が不正です" };
+  const gm = { jra: {}, ovs: {} };
+  for (const [sys, grades, label] of [["jra", JRA_LEVEL_GRADES, "中央"], ["ovs", OVS_LEVEL_GRADES, "海外"]]) {
+    const src = input[sys] || {};
+    if (typeof src !== "object" || Array.isArray(src)) return { error: `${label}の手動の段の形が不正です` };
+    const keys = grades.map(([k]) => k);
+    for (const [k, v] of Object.entries(src)) {
+      if (!keys.includes(k)) return { error: `${label}に格「${k}」はありません` };
+      if (v === "" || v == null) continue;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0 || n > LEVEL_MAX) return { error: `${label}の ${k} の段は0〜${LEVEL_MAX}の数で入れてください` };
+      gm[sys][k] = round1(n);
+    }
+  }
+  return { gm };
+}
+
+// 中央・海外のレースのオープンの中の格の段 og(openGradeStepOf の値)を、使う段に合わせて直す(地方・分からない段はそのまま)
+export function remapOpenStep(track, og, g) {
+  if (!g || og == null || !Number.isFinite(Number(og))) return og;
+  const key = STEP_KEY[Number(og)];
+  if (!key) return og;
+  const t = String(track ?? "").trim();
+  let lv = null;
+  if (isOverseasTrack(t)) lv = g.ovs?.[key];
+  else if (JRA_TRACKS.includes(t) && key !== "G1+") lv = g.jra?.[key];
+  return Number.isFinite(lv) ? round1(lv - 4) : og;
+}
 
 const nameKeyOf = (s) => String(s ?? "").normalize("NFKC").replace(/\s/g, "").replace(/^第\d+回/, "").replace(/競走$/, "");
 const isNarTrack = (track) => {
@@ -94,7 +166,7 @@ export function normalizeNarManual(input) {
     if (!GRADE_KEYS.includes(k)) return { error: `格「${k}」はありません` };
     if (v === "" || v == null) continue;
     const n = Number(v);
-    if (!Number.isFinite(n) || n < 0 || n > 10) return { error: `${k} の段は0〜10の数で入れてください` };
+    if (!Number.isFinite(n) || n < 0 || n > LEVEL_MAX) return { error: `${k} の段は0〜${LEVEL_MAX}の数で入れてください` };
     manual[k] = Math.round(n * 10) / 10;
   }
   return { manual };
@@ -121,22 +193,25 @@ export function narGradeKeyOf(race, rows) {
   return /重賞/.test(String(race.class_flags || "")) ? "R" : null;
 }
 
-// 使う段 { 区分: 段 }。auto: 夜間に保存したもの(computeNarGradeLevels の戻り値)| null、manual: { 区分: 段 }
-export function resolveNarLevels(auto, manual) {
+// 使う段 { 区分: 段 }。auto: 夜間に保存したもの(computeNarGradeLevels の戻り値)| null、manual: { 区分: 段 }、
+// jra: 中央の使う段(2026-12-29。自動・既定の段を直した中央の物差しへ換算する。無ければ換算しない)
+export function resolveNarLevels(auto, manual, jra = null) {
   const out = {};
   for (const k of GRADE_KEYS) {
     const m = manual?.[k];
     const a = auto?.auto?.[k];
-    out[k] = Number.isFinite(m) ? m : a && a.n >= NAR_LEVEL_MIN_N && Number.isFinite(a.level) ? a.level : NAR_GRADE_DEFAULTS[k];
+    out[k] = Number.isFinite(m) ? m : toCentralScale(a && a.n >= NAR_LEVEL_MIN_N && Number.isFinite(a.level) ? a.level : NAR_GRADE_DEFAULTS[k], jra);
   }
   return out;
 }
 
-// 採点で使う形 { rows, levels, sig }(sig: 点数の使い回しのキーに入れる)
-export function narGradesContext(saved, auto, manual) {
+// 採点で使う形 { rows, levels, jra, ovs, sig }(sig: 点数の使い回しのキーに入れる。中央・海外が既定のままなら前と同じ形にして、保存済みの点数を使い続ける)
+// gm: 中央・海外の手動の段(GRADE_MANUAL_KEY。2026-12-29)
+export function narGradesContext(saved, auto, manual, gm = null) {
   const rows = narGradeRowsOf(saved);
-  const levels = resolveNarLevels(auto, manual);
-  return { rows, levels, sig: JSON.stringify([rows, levels]) };
+  const jo = resolveJraOvsLevels(gm);
+  const levels = resolveNarLevels(auto, manual, jo.jra);
+  return { rows, levels, jra: jo.jra, ovs: jo.ovs, sig: JSON.stringify(isDefaultJraOvs(jo) ? [rows, levels] : [rows, levels, jo.jra, jo.ovs]) };
 }
 
 // 地方の重賞のレースのオープンの中の格の段(クラスの段 − 4。当たらなければ null)
@@ -148,12 +223,13 @@ export function narOpenStepOf(race, nar) {
 
 export async function loadNarGrades(db, { fresh = false } = {}) {
   const load = async () => {
-    const [saved, auto, manual] = await Promise.all([
+    const [saved, auto, manual, gm] = await Promise.all([
       readSetting(db, NAR_GRADES_KEY).catch(() => null),
       readSetting(db, NAR_LEVELS_KEY).catch(() => null),
       readSetting(db, NAR_MANUAL_KEY).catch(() => null),
+      readSetting(db, GRADE_MANUAL_KEY).catch(() => null),
     ]);
-    return { saved, auto, manual: manual || {}, ...narGradesContext(saved, auto, manual || {}) };
+    return { saved, auto, manual: manual || {}, gm: gm || { jra: {}, ovs: {} }, ...narGradesContext(saved, auto, manual || {}, gm) };
   };
   return fresh ? load() : memoized(MEMO, load);
 }
@@ -163,6 +239,10 @@ export async function saveNarGradeRows(db, rows) {
 }
 export async function saveNarManual(db, manual) {
   await writeSetting(db, NAR_MANUAL_KEY, manual);
+  invalidateMemo(MEMO);
+}
+export async function saveGradeManual(db, gm) {
+  await writeSetting(db, GRADE_MANUAL_KEY, gm);
   invalidateMemo(MEMO);
 }
 export async function saveNarLevels(db, levels) {

@@ -4195,3 +4195,10 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
   .overseas-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .overseas-form .overseas-field-horse_name, .overseas-form .overseas-field-track, .overseas-form .overseas-field-race_name { grid-column: span 2; }
 }
+
+/* 管理画面「重賞管理」の中央・地方・海外の切り替えと「重賞の格付け」の表(2026-12-29。public/admin-grades.js) */
+.grade-sys-tabs { margin: 4px 0 14px; }
+.grade-levels-table th[scope="rowgroup"] { vertical-align: top; white-space: nowrap; }
+.grade-levels-table tr.grade-levels-first td,
+.grade-levels-table tr.grade-levels-first th { border-top: 2px solid var(--rule); }
+.grade-levels-table .gl-manual { width: 5.5em; }

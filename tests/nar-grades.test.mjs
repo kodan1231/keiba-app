@@ -41,7 +41,7 @@ test("一覧・手動の段の検証と、使う段(手動 → 自動〈頭数�
   assert.ok(normalizeNarGradeRows([{ name: "a", grade: "G1" }, { name: "a", grade: "Jpn1" }]).error);
   assert.deepEqual(normalizeNarGradeRows([{ track: " 大井 ", name: "東京大賞典", grade: "G1", from: "", to: "2030" }]).rows, [{ track: "大井", name: "東京大賞典", grade: "G1", from: null, to: 2030 }]);
   assert.deepEqual(normalizeNarManual({ Jpn2: "5.25", Jpn3: "" }).manual, { Jpn2: 5.3 });
-  assert.ok(normalizeNarManual({ Jpn2: 11 }).error);
+  assert.ok(normalizeNarManual({ Jpn2: 13 }).error); // 上限 12(2026-12-29。以前は 10)
   const auto = { auto: { Jpn1: { level: 6.2, n: NAR_LEVEL_MIN_N }, Jpn2: { level: 4.4, n: NAR_LEVEL_MIN_N - 1 } } };
   const lv = resolveNarLevels(auto, { Jpn3: 4.5 });
   assert.equal(lv.Jpn1, 6.2);

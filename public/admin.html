@@ -27,8 +27,9 @@
         <button type="button" class="stats-tab" data-admin-tab-btn="status" role="tab">状況</button>
         <button type="button" class="stats-tab" data-admin-tab-btn="import" role="tab">取り込み</button>
         <button type="button" class="stats-tab" data-admin-tab-btn="alias" role="tab">名寄せ</button>
-        <button type="button" class="stats-tab" data-admin-tab-btn="graded" role="tab">重賞・予想</button>
-        <button type="button" class="stats-tab" data-admin-tab-btn="track" role="tab">競馬場</button>
+        <!-- 2026-12-29 ユーザー要望: 「重賞・予想」→「予想管理」(比率・買い目・予想人気・コースの傾向)、「競馬場」→「重賞管理」(中央・地方・海外の重賞・格付け・海外の成績) -->
+        <button type="button" class="stats-tab" data-admin-tab-btn="predict" role="tab">予想管理</button>
+        <button type="button" class="stats-tab" data-admin-tab-btn="graded" role="tab">重賞管理</button>
         <button type="button" class="stats-tab" data-admin-tab-btn="users" role="tab">ユーザー</button>
       </nav>
 
@@ -109,22 +110,6 @@
         <h2 class="stats-section-title">登録ユーザー一覧</h2>
         <p class="ticket-sub">閲覧のみです(編集・削除はできません)。管理者にしたい場合は、Cloudflare Pagesの環境変数 ADMIN_USERNAMES にユーザー名を追加してください。</p>
         <div class="table-wrap"><table class="stats-table" id="users-table"></table></div>
-      </section>
-
-      <!-- 競馬場タブ: コースの傾向(2026-12-25。public/admin-course-bias.js・functions/api/admin/course-bias.js) -->
-      <section class="stats-section" data-admin-tab="track" data-admin-fold hidden>
-        <h2 class="stats-section-title">コースの傾向</h2>
-        <p class="ticket-sub">コース(競馬場・芝ダ・距離)ごとの、前残り・後ろ有利と有利な馬番の傾向です。夜間の計算が直近2年の結果から自動で決め、総合推奨馬の軸指数・相手指数に足します(予想登録画面の「その日の傾向で調整」と同じ形)。
-          「前 / 後ろ」は3着内 ÷ 期待の3着内(1.00 が平均)。傾向は全競馬場の同じ芝ダと比べ、偶然でない差のときだけ付けます。コースごとに手動で上書きできます。</p>
-        <div id="course-bias-admin"></div>
-      </section>
-
-      <!-- 競馬場タブ: 海外の成績(2026-12-28。public/admin-overseas.js・functions/api/admin/overseas-runs.js・docs/design/overseas-runs.md) -->
-      <section class="stats-section" data-admin-tab="track" data-admin-fold hidden>
-        <h2 class="stats-section-title">海外の成績</h2>
-        <p class="ticket-sub">海外のレースは取り込めないので、ここで馬ごとに1走ずつ入れます。入れた走は国内のレースと同じく、総合推奨馬の要素(展開・前走からの間隔など)、予想人気・仮想着順の式(前走のクラス・昇級降級・着順・人気)、予想登録画面の馬柱に使います。
-          <b>補正タイムには使いません</b>(海外の競馬場には基準タイムが無く、コースや計時も違うため)。格は G1〜G3・L・OP を中央と同じ段で扱います。</p>
-        <div id="overseas-admin"></div>
       </section>
 
       <!-- ランキング(2026-12-25。集計画面のランキングを今すぐ数え直す) -->
@@ -304,7 +289,13 @@
            詳細はdocs/design/graded-races.md参照。 -->
       <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
         <h2 class="stats-section-title">重賞管理</h2>
-
+        <!-- 中央・地方・海外の切り替え(2026-12-29 ユーザー要望・仕様確認済み。public/admin-grades.js) -->
+        <nav class="stats-tabs grade-sys-tabs" role="tablist">
+          <button type="button" class="stats-tab active" data-grade-sys-btn="jra" role="tab" aria-selected="true">中央</button>
+          <button type="button" class="stats-tab" data-grade-sys-btn="nar" role="tab" aria-selected="false">地方</button>
+          <button type="button" class="stats-tab" data-grade-sys-btn="ovs" role="tab" aria-selected="false">海外</button>
+        </nav>
+        <div data-grade-sys="jra">
         <div style="margin-bottom:16px">
           <label class="ghost-btn" style="display:inline-block;cursor:pointer">
             重賞一覧PDFを選択してインポート
@@ -350,17 +341,31 @@
             <div class="table-wrap"><table class="stats-table graded-coverage-table" id="graded-coverage-table"></table></div>
           </details>
         </div>
+        </div>
+        <!-- 地方の重賞の一覧(2026-12-28。public/admin-nar-grades.js・functions/api/admin/nar-grades.js・docs/design/race-class.md「地方の重賞の格」) -->
+        <div data-grade-sys="nar" hidden><div id="nar-grades-admin"></div></div>
+        <!-- 海外の重賞の一覧(2026-12-29。public/admin-grades.js・functions/api/admin/overseas-graded-races.js・docs/design/overseas-runs.md「海外の重賞の一覧」) -->
+        <div data-grade-sys="ovs" hidden><div id="ovs-graded-admin"></div></div>
       </section>
+
+      <!-- 重賞管理タブ: 重賞の格付け(2026-12-29 ユーザー要望・仕様確認済み。中央・地方・海外の格の段を1つの表で。public/admin-grades.js・
+           functions/api/admin/grade-levels.js・docs/design/race-class.md「重賞の格付け」) -->
+      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
+        <h2 class="stats-section-title">重賞の格付け</h2>
+        <div id="grade-levels-admin"></div>
+      </section>
+
+      <!-- 重賞管理タブ: 海外の成績(2026-12-28。2026-12-29 に「競馬場」タブから移した。public/admin-overseas.js・functions/api/admin/overseas-runs.js・docs/design/overseas-runs.md) -->
+      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
+        <h2 class="stats-section-title">海外の成績</h2>
+        <p class="ticket-sub">海外のレースは取り込めないので、ここで馬ごとに1走ずつ入れます。入れた走は国内のレースと同じく、総合推奨馬の要素(展開・前走からの間隔など)、予想人気・仮想着順の式(前走のクラス・昇級降級・着順・人気)、予想登録画面の馬柱に使います。
+          <b>補正タイムには使いません</b>(海外の競馬場には基準タイムが無く、コースや計時も違うため)。格は「海外の重賞の一覧」に当たればその格、無ければ入れた格を使います(段は「重賞の格付け」)。</p>
+        <div id="overseas-admin"></div>
+      </section>
+
 
       <!-- 総合推奨馬の比率(2026-10-13追加)。仕様は docs/design/screens.md「総合推奨馬」 -->
-      <!-- 重賞・予想タブ: 地方の重賞の格(2026-12-28。public/admin-nar-grades.js・functions/api/admin/nar-grades.js・docs/design/race-class.md「地方の重賞の格」) -->
-      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
-        <h2 class="stats-section-title">地方の重賞</h2>
-        <p class="ticket-sub">地方の重賞の格(G1・Jpn1〜3・地区の重賞)を、予想人気・仮想着順の式でどのくらいの格として見るかを決めます。馬柱の昇級・降級の印は変えません。</p>
-        <div id="nar-grades-admin"></div>
-      </section>
-
-      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
+      <section class="stats-section" data-admin-tab="predict" data-admin-fold hidden>
         <h2 class="stats-section-title">総合推奨馬の比率</h2>
         <div class="pace-w-admin" id="pace-weights-default"></div>
         <p id="pace-weights-message" class="submit-message" hidden></p>
@@ -401,15 +406,23 @@
       </section>
 
       <!-- おすすめの買い目の一覧(2026-12-23。管理者だけ。docs/design/screens.md「おすすめの買い目」) -->
-      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
+      <section class="stats-section" data-admin-tab="predict" data-admin-fold hidden>
         <h2 class="stats-section-title">おすすめの買い目</h2>
         <div id="bet-advice-list"><p class="ticket-sub">読み込み中…</p></div>
       </section>
 
       <!-- 予想人気の検証(2026-12-07。管理者だけ。docs/design/screens.md「予想人気の検証」) -->
-      <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
+      <section class="stats-section" data-admin-tab="predict" data-admin-fold hidden>
         <h2 class="stats-section-title">予想人気の検証</h2>
         <div id="popularity-review"><p class="ticket-sub">読み込み中…</p></div>
+      </section>
+
+      <!-- 予想管理タブ: コースの傾向(2026-12-25。2026-12-29 に「競馬場」タブから移した。public/admin-course-bias.js・functions/api/admin/course-bias.js) -->
+      <section class="stats-section" data-admin-tab="predict" data-admin-fold hidden>
+        <h2 class="stats-section-title">コースの傾向</h2>
+        <p class="ticket-sub">コース(競馬場・芝ダ・距離)ごとの、前残り・後ろ有利と有利な馬番の傾向です。夜間の計算が直近2年の結果から自動で決め、総合推奨馬の軸指数・相手指数に足します(予想登録画面の「その日の傾向で調整」と同じ形)。
+          「前 / 後ろ」は3着内 ÷ 期待の3着内(1.00 が平均)。傾向は全競馬場の同じ芝ダと比べ、偶然でない差のときだけ付けます。コースごとに手動で上書きできます。</p>
+        <div id="course-bias-admin"></div>
       </section>
     </div>
   </main>
@@ -429,6 +442,7 @@
 <script src="admin-course-bias.js"></script>
 <script src="admin-overseas.js"></script>
 <script src="admin-nar-grades.js"></script>
+<script src="admin-grades.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>

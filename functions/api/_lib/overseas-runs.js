@@ -5,7 +5,8 @@
 // 同じ日・同じ競馬場・同じレース名なら、ほかの馬と同じレースにまとめる。
 import { horseAliasKeyOf, loadHorseAliasMap, applyHorseAliasMap } from "./horse-alias.js";
 import { raceBaseNameOf } from "./race-classification.js";
-import { parseJsonSafe } from "./http.js";
+import { parseJsonSafe, runBatchInChunks } from "./http.js";
+import { readSetting, writeSetting } from "./app-settings.js";
 import { isOverseasTrack } from "../../../public/race-class.js";
 
 // 格 → races.class_flags に入れる文字(public/race-class.js の jraClassInfo・_lib/race-classification.js の raceClassOf が読める語)
@@ -86,11 +87,86 @@ export function normalizeOverseasRun(d) {
   };
 }
 
+// ---- 海外の重賞の一覧(2026-12-29 ユーザー要望・仕様確認済み「海外の重賞の一覧を作る」。管理画面「重賞管理」タブの「海外」) ----
+// app_settings の1行 OVS_GRADED_KEY = { rows: [{ track, name, grade, from, to }] }。中央・地方と同じく、競馬場(空欄ならどこでも)・レース名(含む)・
+// 何年から・何年まで で当てる。1走を入れるとき一覧に当たれば一覧の格を使い、一覧を保存したら入れ済みの海外のレースの格も一覧に合わせて直す。
+export const OVS_GRADED_KEY = "overseas_graded_races";
+const OVS_MAX_ROWS = 500;
+const ovsNameKeyOf = (s) => String(s ?? "").normalize("NFKC").replace(/\s/g, "").replace(/^第\d+回/, "").replace(/競走$/, "");
+
+// 一覧の検証。→ { rows } | { error }
+export function normalizeOverseasGradeRows(input) {
+  if (!Array.isArray(input)) return { error: "一覧の形が不正です" };
+  if (input.length > OVS_MAX_ROWS) return { error: `一覧は${OVS_MAX_ROWS}件までです` };
+  const rows = [];
+  const seen = new Set();
+  for (const [i, r] of input.entries()) {
+    const name = text(r?.name, 60);
+    const track = r?.track ? normalizeOverseasTrack(r.track) : "";
+    const grade = String(r?.grade ?? "").trim();
+    const yr = (v) => (v === "" || v == null ? null : Number(v));
+    const from = yr(r?.from);
+    const to = yr(r?.to);
+    if (!name) return { error: `${i + 1}行目: レース名を60文字以内で入れてください` };
+    if (track && (!isOverseasTrack(track) || track.length > 40)) return { error: `${i + 1}行目: 競馬場は「メイダン（UAE）」のように国を括弧で付けてください` };
+    if (!OVERSEAS_GRADES[grade]) return { error: `${i + 1}行目: 格を選んでください` };
+    for (const y of [from, to]) if (y != null && !(Number.isInteger(y) && y >= 1990 && y <= 2100)) return { error: `${i + 1}行目: 年は1990〜2100の数で入れてください` };
+    if (from != null && to != null && from > to) return { error: `${i + 1}行目: 「何年から」が「何年まで」より後です` };
+    const k = `${track}|${ovsNameKeyOf(name)}|${from}|${to}`;
+    if (seen.has(k)) return { error: `${i + 1}行目: 同じ行が2つあります(${name})` };
+    seen.add(k);
+    rows.push({ track, name, grade, from, to });
+  }
+  return { rows };
+}
+
+// レース(race_date・track・race_name)→ 一覧の格(当たらなければ null)
+export function overseasListGradeOf(race, rows) {
+  const nk = ovsNameKeyOf(race?.race_name);
+  if (!nk) return null;
+  const year = Number(String(race.race_date || "").slice(0, 4));
+  const track = normalizeOverseasTrack(race.track);
+  for (const r of rows || []) {
+    if (r.track && r.track !== track) continue;
+    if (r.from != null && year < r.from) continue;
+    if (r.to != null && year > r.to) continue;
+    if (nk.includes(ovsNameKeyOf(r.name))) return r.grade;
+  }
+  return null;
+}
+
+export async function loadOverseasGradeRows(db) {
+  const saved = await readSetting(db, OVS_GRADED_KEY).catch(() => null);
+  return Array.isArray(saved?.rows) ? saved.rows : [];
+}
+
+// 入れ済みの海外のレース(部分インデックス idx_races_overseas。年に数十件)と、その一覧の格
+const OVS_RACE_SQL = "SELECT id, race_date, track, race_name, class_flags FROM races WHERE field_size IS NOT NULL ORDER BY race_date DESC, id DESC";
+export const overseasGradeOfFlags = (flags) => Object.entries(OVERSEAS_GRADES).find(([, f]) => f === flags)?.[0] || null;
+export async function listOverseasRaces(db, rows) {
+  const { results } = await db.prepare(OVS_RACE_SQL).all();
+  return (results || []).map((r) => ({ id: Number(r.id), race_date: r.race_date, track: r.track, race_name: r.race_name, grade: overseasGradeOfFlags(r.class_flags), list_grade: overseasListGradeOf(r, rows) }));
+}
+
+// 一覧を保存し、入れ済みの海外のレースの格を一覧に合わせて直す(一覧に当たらないレースはそのまま)。→ { rows, updated }
+// D1: 海外のレース(数十件)を読み、格の変わるレースだけ races の class_flags を書く(管理者の操作のときだけ)
+export async function saveOverseasGradeRows(db, rows) {
+  await writeSetting(db, OVS_GRADED_KEY, { rows });
+  const races = await listOverseasRaces(db, rows);
+  const stmts = races.filter((r) => r.list_grade && r.list_grade !== r.grade)
+    .map((r) => db.prepare("UPDATE races SET class_flags = ? WHERE id = ?").bind(OVERSEAS_GRADES[r.list_grade], r.id));
+  if (stmts.length) await runBatchInChunks(db, stmts);
+  return { rows, updated: stmts.length };
+}
+
 // 1走を書く(新しく・直す)。resultId があればその結果の行を直す(海外のレースの行だけ)。
 // D1: その日・その競馬場のレース(日付のインデックス。数件)と、そのレースの結果の行(数頭)を読み、races 1行・race_results 1行を書く
 export async function saveOverseasRun(db, input, { resultId = null } = {}) {
   const { value: v, error } = normalizeOverseasRun(input);
   if (error) return { error };
+  // 海外の重賞の一覧に当たれば一覧の格を使う(2026-12-29)
+  const listGrade = overseasListGradeOf(v, await loadOverseasGradeRows(db));
+  if (listGrade) v.grade = listGrade;
   const aliasMap = await loadHorseAliasMap(db);
   const horseName = applyHorseAliasMap(aliasMap, v.horse_name) || v.horse_name;
   const horseKey = horseAliasKeyOf(horseName);
@@ -149,7 +225,7 @@ export async function saveOverseasRun(db, input, { resultId = null } = {}) {
   await db.prepare("UPDATE races SET entries = ? WHERE id = ?").bind(JSON.stringify(list), raceId).run();
   // 別のレースへ移したとき(日付・競馬場・レース名を直したとき): 元のレースを片付ける
   if (old && Number(old.race_id) !== raceId) await cleanupOverseasRace(db, Number(old.race_id), horseKey);
-  return { ok: true, race_id: raceId };
+  return { ok: true, race_id: raceId, grade: v.grade, list_grade: Boolean(listGrade) };
 }
 
 // 1走を消す(海外のレースの結果の行だけ)。そのレースに結果が残らず購入も無ければ、レースの行も消す
@@ -190,8 +266,7 @@ export async function listOverseasRuns(db, { horse = null } = {}) {
       ORDER BY r.race_date DESC, r.id DESC, rr.finish_position`
   ).all();
   const key = horse ? horseAliasKeyOf(horse) : null;
-  const gradeOf = (flags) => Object.entries(OVERSEAS_GRADES).find(([, f]) => f === flags)?.[0] || null;
   return (results || [])
     .filter((r) => !key || r.horse_key === key)
-    .map((r) => ({ ...r, grade: gradeOf(r.class_flags) }));
+    .map((r) => ({ ...r, grade: overseasGradeOfFlags(r.class_flags) }));
 }

@@ -502,7 +502,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       } catch (e) {
         console.error(`地方の重賞の格: 推し量れなかった(保存済みのものを使う) ${e.message}`);
       }
-      nar = ng.narGradesContext(loaded.saved, auto, loaded.manual);
+      nar = ng.narGradesContext(loaded.saved, auto, loaded.manual, loaded.gm);
       console.log(`地方の重賞の格: ${Object.entries(nar.levels).map(([k, v]) => `${k} ${v}(自動 ${auto?.auto?.[k]?.level ?? "—"}・${auto?.auto?.[k]?.n ?? 0}頭)`).join(" / ")}`);
     } catch (e) {
       console.error(`地方の重賞の格: 読めなかった(格なしで採点する) ${e.message}`);
