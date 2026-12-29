@@ -87,12 +87,16 @@ export function betAdviceOf({ local, graded = false, rough, confidence, table = 
     // wide: 相手の数(2026-12-25〜 重賞の表は5 = 仮想2〜6位。表に書いてある値。無ければ3)
     const wide = useGraded ? adviceWideOf(c) : ADVICE_WIDE;
     const bets = c.bets.filter(([kind]) => B[kind]).map(([kind, ret, pts]) => ({ text: adviceBetText(kind, wide), ret, points: Math.max(1, Math.round(Number(pts) || 1)), kind }));
+    // 実際の購入の回収率(2026-12-29〜。中央の重賞も中央の組)。status: "push"(推)|"ng"(非推奨)|null(無印)
+    const actual = adviceActualOf(table.actual, area, sig, conf);
     return {
       ...base,
       wide,
       races: Number(c.n) || 0,
       skip: c.skip || null,
-      pass: c.pass === true, // 見送り推奨(2026-12-29。選んだ配分でも前半・後半のどちらかが回収率100%未満)
+      actual,
+      push: actual?.status === "push",
+      pass: actual?.status === "ng", // 非推奨(2026-12-29〜 実際の購入の回収率が80%未満の組)
       bets,
       // 予算の配分(2026-12-29〜 表が組ごとに選ぶ。無ければ 6:4)と、その配分で買ったときの過去の回収率・的中率(plan)
       shares: adviceSharesOf(c, bets.length),
@@ -107,6 +111,8 @@ export function betAdviceOf({ local, graded = false, rough, confidence, table = 
     wide: ADVICE_WIDE,
     races: a.n,
     skip: a.skip || null,
+    actual: null,
+    push: false,
     pass: false,
     bets: a.bets.map(([text, ret, points]) => ({ text, ret, points, kind: KIND_OF[text] || null })),
     shares: adviceSharesOf(null, a.bets.length),
@@ -147,12 +153,18 @@ export function adviceBetText(kind, wide = ADVICE_WIDE) {
   const t = B[kind] || "";
   return wide > ADVICE_WIDE ? t.replace("仮想2〜4位", `仮想2〜${wide + 1}位`) : t;
 }
-const SKIP_THIN = "人気どおりに収まりやすく妙味が薄い。見送りか少額";
-// 見送り推奨(2026-12-29 ユーザー要望「100%に届かない組は見送り推奨と強く出して」): 選んだ配分でも前半・後半のどちらかの回収率が ADVICE_PASS_RET% 未満の組。
-// 手元の試算(2026-12-26 まで約2.1万レース)では、両方の期間で100%を超える組み合わせがあるのは中央 荒・中・中央の重賞 無印・中/無印・高の3組だけ
-export const ADVICE_PASS_RET = 100;
-export function advicePassText(plan) {
-  return `見送り推奨: いちばんよい買い方でも過去の回収率が前半 ${plan.a}%・後半 ${plan.b}%で100%に届かず、買い続けると損になりやすい組です`;
+// 「推」と「非推奨」(2026-12-29 ユーザー要望「ここまで推が出るようにする」「80%未満の場合は非推奨となるように表示する」・仕様確認済み「実際の購入の回収率」):
+// 管理画面で選んだ利用者(おすすめの買い目どおりに買っている利用者)の実際の購入を組ごとに数えた回収率(functions/api/_lib/bet-advice-actual.js。
+// 表の actual に付けて読む)が ADVICE_PUSH_RET% 以上なら「推」、ADVICE_NG_RET% 未満なら「非推奨」、その間と購入の無い組は無印。
+// 以前(同じ日の午前)は表の試算で前半・後半のどちらかが100%未満の組を「見送り推奨」にしていたが、「推」が全体の約2%しか出ないためやめた
+export const ADVICE_PUSH_RET = 90;
+export const ADVICE_NG_RET = 80;
+// actual: { cells: { "jra|荒|": { n, a, p, hit } } } | null、area: "jra"|"nar" → { n, ret, hit, status: "push"|"ng"|null } | null
+export function adviceActualOf(actual, area, sig, conf) {
+  const c = actual?.cells?.[`${area}|${sig}|${conf}`];
+  if (!c || !(Number(c.a) > 0) || !(Number(c.n) > 0)) return null;
+  const ret = Math.round((Number(c.p) / Number(c.a)) * 1000) / 10;
+  return { n: Number(c.n), ret, hit: Math.round((Number(c.hit) / Number(c.n)) * 1000) / 10, status: ret >= ADVICE_PUSH_RET ? "push" : ret < ADVICE_NG_RET ? "ng" : null };
 }
 const ORDERED_BETS = new Set(["umatan", "sanrentan"]);
 
@@ -250,9 +262,9 @@ export function buildAdviceTable(rows) {
         share = pick.share;
         plan = { ret: pick.all, hit: pick.hit, a: pick.a, b: pick.b };
       }
-      const pass = Boolean(plan && (plan.a < ADVICE_PASS_RET || plan.b < ADVICE_PASS_RET)) || !plan;
-      const skip = pass && plan ? advicePassText(plan) + (c.n < ADVICE_MIN_RACES ? `(${FEW})` : "") : c.n < ADVICE_MIN_RACES ? FEW : plan && plan.ret < ADVICE_SKIP_RET ? SKIP_THIN : null;
-      const cell = { n: c.n, skip, pass, bets, share, plan, all };
+      // 「推」「非推奨」は実際の購入の回収率で決める(adviceActualOf。2026-12-29〜)。表の案内はレースが少ないときだけ
+      const skip = c.n < ADVICE_MIN_RACES ? FEW : null;
+      const cell = { n: c.n, skip, bets, share, plan, all };
       out[area][key] = isGraded ? { ...cell, wide: ADVICE_GRADED_WIDE, trim: ADVICE_TRIM } : cell;
       // 選び方の確かめ(中央・地方だけ): 前半で選んで後半で買ったときの、今までの選び方(回収率の高い2つ・6:4)と新しい選び方の比べ
       if (!isGraded && list.length >= 20) {
@@ -331,8 +343,10 @@ function chooseByReturn(list) {
 export function adviceTableForClient(t) {
   if (!isAdviceTable(t)) return null;
   // share・plan(2026-12-29。予算の配分と、その配分での過去の回収率・的中率)
-  const strip = (m) => Object.fromEntries(Object.entries(m).map(([k, c]) => { const o = { n: c.n, skip: c.skip || null, bets: c.bets }; if (c.pass) o.pass = true; if (c.wide) o.wide = c.wide; if (c.share) o.share = c.share; if (c.plan) o.plan = c.plan; return [k, o]; }));
-  return { v: t.v, computed_at: t.computed_at || null, jra: strip(t.jra), nar: strip(t.nar), graded: t.graded && typeof t.graded === "object" ? strip(t.graded) : null };
+  const strip = (m) => Object.fromEntries(Object.entries(m).map(([k, c]) => { const o = { n: c.n, skip: c.skip || null, bets: c.bets }; if (c.wide) o.wide = c.wide; if (c.share) o.share = c.share; if (c.plan) o.plan = c.plan; return [k, o]; }));
+  // actual(2026-12-29): 実際の購入の回収率の組(画面が出し直すときも「推」「非推奨」を同じに決めるため)
+  return { v: t.v, computed_at: t.computed_at || null, jra: strip(t.jra), nar: strip(t.nar), graded: t.graded && typeof t.graded === "object" ? strip(t.graded) : null,
+    actual: t.actual?.cells ? { cells: t.actual.cells } : null };
 }
 
 export const ADVICE_BET_TEXT = B;

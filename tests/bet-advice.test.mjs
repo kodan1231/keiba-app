@@ -74,7 +74,7 @@ test("adviceReturnsOf: 払戻と突き合わせる(馬連は順不同・3連単�
   assert.equal(r.trio, undefined); // 3連複の払戻が無いレースは数えない
 });
 
-test("buildAdviceTable: 150件未満は「少ない」・前半か後半が回収率100%未満なら見送り推奨(2026-12-29)", async () => {
+test("buildAdviceTable: 150件未満は「少ない」(2026-12-29〜 推・非推奨は実際の購入の回収率で決める)", async () => {
   const { buildAdviceTable, betAdviceOf, adviceTableForClient } = await import("../public/bet-advice.js");
   const rows = [];
   for (let i = 0; i < 200; i++) rows.push({ local: false, sig: "硬", conf: "高", returns: { tan: { pts: 1, ret: i % 2 ? 0 : 240 }, fuku: { pts: 1, ret: 110 }, st: { pts: 6, ret: i % 10 ? 0 : 6000 } } });
@@ -86,10 +86,7 @@ test("buildAdviceTable: 150件未満は「少ない」・前半か後半が回�
   assert.deepEqual(c.bets.map((b) => b[0]), ["tan", "fuku"]); // 単勝120%・複勝110%・3連単100%
   assert.equal(c.bets[0][1], 120);
   assert.equal(c.skip, null);
-  // 2026-12-29〜 回収率70%(100%未満)の組は見送り推奨。レースが少ないことも添える
-  assert.match(t.nar["|"].skip, /^見送り推奨: .*過去のレースが少ない/);
-  assert.equal(t.nar["|"].pass, true);
-  assert.equal(c.pass, false);
+  assert.equal(t.nar["|"].skip, "過去のレースが少ない");
   const a = betAdviceOf({ local: false, rough: { level: "硬" }, confidence: { level: "高" }, table: t });
   assert.equal(a.bets[0].text, "単勝 仮想1位");
   assert.equal(a.bets[0].kind, "tan");
@@ -98,12 +95,9 @@ test("buildAdviceTable: 150件未満は「少ない」・前半か後半が回�
   assert.equal(betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" }, table: t }), null);
   assert.ok(betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" } }).bets.length > 0);
   const thin = buildAdviceTable(Array.from({ length: 160 }, () => ({ local: false, sig: "", conf: "高", returns: { fuku: { pts: 1, ret: 80 } } })));
-  assert.match(thin.jra["|高"].skip, /^見送り推奨: .*前半 80%・後半 80%/);
-  assert.equal(thin.jra["|高"].pass, true);
-  const tp = betAdviceOf({ local: false, rough: { level: "" }, confidence: { level: "高" }, table: thin });
-  assert.equal(tp.pass, true);
-  assert.equal(adviceTableForClient(thin).jra["|高"].pass, true);
-  assert.equal(adviceTableForClient(t).jra["硬|高"].pass, undefined);
+  assert.equal(thin.jra["|高"].skip, null);
+  assert.equal(betAdviceOf({ local: false, rough: { level: "" }, confidence: { level: "高" }, table: thin }).pass, false); // 実際の購入が無ければ無印
+  assert.equal(adviceTableForClient(t).actual, null);
 });
 
 test("adviceBetCombos: 10種類すべてが買い目の文どおりの軸・相手・券種になる(2026-12-23 確認)", async () => {
@@ -290,4 +284,27 @@ test("allocateAdviceBudget: 配分を渡せばその割合で分ける(2026-12-2
   assert.deepEqual(a(1000, [{ points: 1, single: true }, { points: 1, single: true }], [0.8, 0.2]), [800, 200]);
   assert.deepEqual(a(1000, [{ points: 3 }, { points: 1, single: true }], [0.5, 0.5]), [100, 700]); // ワイド3点300円・残りは複勝
   assert.deepEqual(a(1000, [{ points: 1, single: true }, { points: 1, single: true }], [1]), [600, 400]); // 数が合わなければ 6:4
+});
+
+test("adviceActualOf・betAdviceOf: 実際の購入の回収率が90%以上は推、80%未満は非推奨、その間・購入なしは無印(2026-12-29)", async () => {
+  const ba = await import("../public/bet-advice.js");
+  const cell = { n: 500, skip: null, bets: [["fuku", 90, 1]] };
+  const actual = { cells: { "jra|荒|": { n: 34, a: 154000, p: 300100, hit: 5 }, "jra||": { n: 374, a: 1122000, p: 890000, hit: 37 }, "nar||": { n: 364, a: 1092000, p: 920000, hit: 233 } } };
+  const table = { v: ba.BET_ADVICE_VERSION, races: 1, jra: { "荒|": cell, "|": cell, "硬|": cell }, nar: { "|": cell }, graded: { "荒|": { ...cell, wide: 5 } }, actual };
+  assert.deepEqual(ba.adviceActualOf(actual, "jra", "荒", ""), { n: 34, ret: 194.9, hit: 14.7, status: "push" });
+  assert.equal(ba.adviceActualOf(actual, "jra", "", "").status, "ng"); // 79.3%
+  assert.equal(ba.adviceActualOf(actual, "nar", "", "").status, null); // 84.2%
+  assert.equal(ba.adviceActualOf(actual, "jra", "硬", ""), null);
+  assert.equal(ba.adviceActualOf(null, "jra", "荒", ""), null);
+  const of = (local, sig, graded = false) => ba.betAdviceOf({ local, graded, rough: { level: sig }, confidence: { level: "" }, table });
+  assert.equal(of(false, "荒").push, true);
+  assert.equal(of(false, "荒").pass, false);
+  assert.equal(of(false, "").pass, true);
+  assert.equal(of(true, "").push, false);
+  assert.equal(of(true, "").pass, false);
+  assert.equal(of(false, "硬").actual, null);
+  assert.equal(of(false, "荒", true).push, true); // 中央の重賞も中央の組で数える
+  // 画面へ渡す表にも actual が入り、画面で出し直しても同じ
+  const c = ba.adviceTableForClient(table);
+  assert.equal(ba.betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" }, table: c }).push, true);
 });

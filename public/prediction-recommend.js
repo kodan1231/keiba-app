@@ -207,12 +207,17 @@ function paceAdviceHtml(a) {
   const shareText = (i) => (Array.isArray(a.shares) && a.shares.length > 1 ? `<span class="pace-advice-share">予算の${Math.round(a.shares[i] * 10)}割</span> ` : "");
   const bets = a.bets.map((b, i) => { const plan = adviceBetPlanText(b.kind, a.wide); return `<li>${shareText(i)}<b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span></li>`; }).join("");
   const planNote = a.plan ? `<p class="ticket-sub pace-advice-plan-note">この配分で買ったときの過去の回収率 ${a.plan.ret}%・的中率 ${a.plan.hit}%(前半 ${a.plan.a}%・後半 ${a.plan.b}%)</p>` : "";
+  // 実際の購入の回収率(2026-12-29〜。管理画面で選んだ利用者がおすすめの買い目どおりに買った結果を組ごとに数えた値)。90%以上は「推」、80%未満は「非推奨」(赤い枠)
+  const act = a.actual;
+  const actText = act ? `この組でおすすめの買い目どおりに買った実際の回収率 ${act.ret}%(${act.n}レース・的中 ${act.hit}%)` : "";
+  const actualHtml = a.pass && act ? `<p class="pace-advice-pass"><b>非推奨</b><span>${escapeHtml(actText)}。${betAdviceModule?.ADVICE_NG_RET ?? 80}%を下回っています</span></p>`
+    : act ? `<p class="ticket-sub pace-advice-actual">${a.push ? `<span class="race-signal-badge race-signal-advice">推</span> ` : ""}${escapeHtml(actText)}</p>` : "";
   const canBuy = !GUEST_VIEW && typeof window.addToCart === "function" && adviceBuyItems(a).length > 0;
   // このレースの最低額(全部の買い目を1点100円。2026-12-25 ユーザー要望)。予算がこれより少なければこの額で登録する
   const minYen = canBuy ? adviceMinYen(a) : 0;
   return `<div class="pace-advice">
       <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(loadAdviceBudget())}"><span class="cart-yen-suffix">00円</span></span>${minYen ? `<span class="ticket-sub pace-advice-min">最低 ${minYen.toLocaleString()}円</span>` : ""}<button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
-      ${a.pass ? `<p class="pace-advice-pass"><b>見送り推奨</b>${a.skip ? `<span>${escapeHtml(a.skip.replace(/^見送り推奨: /, ""))}</span>` : ""}</p>` : a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
+      ${actualHtml}${a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
       ${a.graded_note ? `<p class="ticket-sub">${escapeHtml(a.graded_note)}</p>` : ""}
       ${bets ? `${a.pass ? `<p class="ticket-sub pace-advice-pass-ref">買うなら(参考)</p>` : ""}<ul class="pace-advice-bets${a.pass ? " is-pass" : ""}">${bets}</ul>` : ""}${planNote}
     </div>`;

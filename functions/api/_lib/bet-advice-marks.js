@@ -12,7 +12,6 @@ import { betAdviceOf, ADVICE_SIGS, ADVICE_CONFS } from "../../../public/bet-advi
 
 export const ADVICE_MARKS_KEY = "bet_advice_marks";
 export const ADVICE_MARK_AREAS = ["jra", "graded", "nar"];
-const AREA_OF = { 中央: "jra", 中央の重賞: "graded", 地方: "nar" };
 
 // 組のキー "jra|硬|高"(無印・自信度中は空)。正しい形でなければ null
 export function adviceMarkKey(area, sig, conf) {
@@ -42,23 +41,19 @@ export function storedConfOf(confidence) {
   return confidence.level === "高" || confidence.level === "低" ? confidence.level : "中";
 }
 
-// 一覧の判定に使うもの(オンの組・表・重賞一覧)。オンの組が無ければ null(何も読まない)
+// 一覧の判定に使うもの(表〈実際の購入の回収率つき〉・重賞一覧)。2026-12-29〜 管理画面のオンオフは使わない(on は互換のため残す)
 export async function loadAdviceMarkContext(db) {
-  const on = await loadAdviceMarks(db).catch(() => new Set());
-  if (!on.size) return null;
+  const on = new Set();
   const [table, gradedMap] = await Promise.all([loadBetAdviceTable(db).catch(() => null), loadGradedRaceMapCached(db).catch(() => null)]);
   return { on, table, gradedMap };
 }
 
-// 1レースの「推」: オンの組に当たれば買い目の文(「単勝 仮想1位・馬連 …」)、当たらなければ null。
+// 1レースの「推」: 2026-12-29〜 実際の購入の回収率が90%以上の組(betAdviceOf の push。予想登録画面と同じ判定)なら買い目の文(「単勝 仮想1位・馬連 …」)、
+// それ以外は null。以前は管理画面でオンにした組(ctx.on)に出していた(ユーザー要望「推奨マークで開いたら非推奨でした、はおかしい」)。
 // sig: 保存した目印("硬"|"荒"|"")、conf: 保存した自信度("高"|"中"|"低"|""|null。"" と null は出さない)
 export function adviceMarkOf(ctx, race, sig, conf) {
   if (!ctx || !conf) return null;
   const a = betAdviceOf({ local: isLocalRace(race), graded: isJraGradedRace(race, ctx.gradedMap), rough: { level: sig || "" }, confidence: { level: conf === "中" ? "" : conf }, table: ctx.table });
-  if (!a || !a.bets.length) return null;
-  // 見送り推奨の組には出さない(2026-12-29 ユーザー要望「推奨マークで開いたら非推奨でした、はおかしい」。予想登録画面と同じ判定)
-  if (a.pass) return null;
-  const key = adviceMarkKey(AREA_OF[a.area], a.sig, a.conf);
-  if (!key || !ctx.on.has(key)) return null;
+  if (!a || !a.bets.length || !a.push) return null;
   return a.bets.map((b) => b.text).join("・");
 }

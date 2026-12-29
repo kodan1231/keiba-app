@@ -5,6 +5,7 @@
 import { memoized } from "./memo-cache.js";
 import { readSetting, saveComputedSetting } from "./app-settings.js";
 import { isAdviceTable } from "../../../public/bet-advice.js";
+import { readAdviceActual } from "./bet-advice-actual.js";
 import { raceClassOf, gradedRaceOf } from "./race-classification.js";
 import { openGradeStepOf, JRA_TRACKS } from "../../../public/race-class.js";
 
@@ -21,9 +22,10 @@ export async function saveBetAdviceTable(db, table) {
   return saveComputedSetting(db, BET_ADVICE_KEY, table);
 }
 
+// 2026-12-29〜 実際の購入の回収率(_lib/bet-advice-actual.js。「推」「非推奨」を決める)も一緒に読んで actual に付ける(主キーで1行増える)
 async function readTable(db) {
-  const t = await readSetting(db, BET_ADVICE_KEY);
-  return isAdviceTable(t) ? t : null;
+  const [t, actual] = await Promise.all([readSetting(db, BET_ADVICE_KEY), readAdviceActual(db).catch(() => null)]);
+  return isAdviceTable(t) ? { ...t, actual } : null;
 }
 
 // 読み取り(主キーで1行)。fresh でなければ同じ実行環境で2分使い回す。無い・形が違えば null

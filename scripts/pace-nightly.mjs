@@ -905,6 +905,28 @@ if (d1 && SECRET && !DRY_RUN && (await withinBudget("ランキング", 300000)))
 
 // ランキングを数えて保存する本体(2026-12-25 ユーザー要望「すぐに再計算する導線」で 3. から関数に切り出し。ランキングだけの回〈RANKING_ONLY〉と 3. で共用)。
 // 同じ読み取りでデータ点検の「払戻が未確定の購入」も数える。戻り値 { auditError }(購入の点検が失敗したときの文。ランキングは保存済み)
+// おすすめの買い目の「実際の購入の回収率」(2026-12-29)。管理画面で選んだ利用者(既定 aitestuser)の購入を、レースの今の目印・自信度の組ごとに数えて保存する。
+// D1 の読み取り: 設定1行+その利用者が買ったレースの race_signals(主キーで90件ずつ。今は約1,600行)
+async function computeAndSaveAdviceActual(users, tickets, cancelled) {
+  const { computeAdviceActual, ACTUAL_USERS_KEY, DEFAULT_ACTUAL_USERS } = await import("../functions/api/_lib/bet-advice-actual.js");
+  const row = await d1.prepare("SELECT value FROM app_settings WHERE key = ?").bind(ACTUAL_USERS_KEY).first();
+  let names = DEFAULT_ACTUAL_USERS;
+  try { const v = JSON.parse(row?.value || "null"); if (Array.isArray(v?.usernames)) names = v.usernames; } catch { /* 既定のまま */ }
+  const nameSet = new Set(names.map((s) => String(s).trim()));
+  const userIds = new Set(users.filter((u) => nameSet.has(String(u.username).trim())).map((u) => Number(u.id)));
+  const raceIds = [...new Set(tickets.filter((t) => userIds.has(Number(t.user_id)) && t.race_id != null && t.payout != null).map((t) => Number(t.race_id)))];
+  const signals = new Map();
+  for (let i = 0; i < raceIds.length; i += 90) {
+    const ids = raceIds.slice(i, i + 90); // 90件ずつ(100バインド上限)
+    const { results } = await d1.prepare(`SELECT race_id, signals, conf FROM race_signals WHERE race_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
+    for (const r of results || []) signals.set(Number(r.race_id), r);
+  }
+  const { races, cells } = computeAdviceActual({ tickets, userIds, signalOf: (id) => signals.get(id), cancelled });
+  await api("/api/cron/bet-advice-actual", { method: "POST", body: JSON.stringify({ actual: { users: [...nameSet], races, cells } }) });
+  const top = Object.entries(cells).map(([k, c]) => [k, c.n, Math.round((c.p / c.a) * 1000) / 10]).sort((x, y) => y[2] - x[2]);
+  console.log(`おすすめの買い目の実際の回収率: ${[...nameSet].join("・")}(${userIds.size}人)の ${races}レース・${Object.keys(cells).length}組を保存。90%以上 ${top.filter((x) => x[2] >= 90).map((x) => `${x[0]} ${x[2]}%(${x[1]}R)`).join("、") || "なし"}`);
+}
+
 async function computeAndSaveUserRanking() {
   const { computeUserRanking, raceInfoOf } = await import("../functions/api/_lib/user-ranking.js");
   let auditError = null;
@@ -965,6 +987,12 @@ async function computeAndSaveUserRanking() {
     summaryError = e.message;
   }
   if (summaryError) console.error(`総括: 失敗 ${summaryError}`);
+  // おすすめの買い目の「実際の購入の回収率」(2026-12-29。_lib/bet-advice-actual.js。「推」「非推奨」を決める)も同じ購入から数える(失敗しても他は保存済み)
+  try {
+    await computeAndSaveAdviceActual(users, tickets, cancelled);
+  } catch (e) {
+    console.error(`おすすめの買い目の実際の回収率: 失敗 ${e.message}`);
+  }
   return { auditError, summaryError };
 }
 

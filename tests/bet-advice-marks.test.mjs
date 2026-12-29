@@ -14,27 +14,27 @@ const jraRace = { track: "東京", race_name: "3歳以上1勝クラス", class_f
 const narRace = { track: "大井", race_name: "C2", class_flags: "", course_type: "ダート", distance: 1200 };
 const gRace = { track: "中山", race_name: "有馬記念", class_flags: "3歳以上 オープン G1", course_type: "芝", distance: 2500 };
 
-test("adviceMarkOf: オンの組に当たるレースだけ買い目の文を返す", () => {
-  const ctx = { on: new Set(["jra||", "nar||低"]), table, gradedMap: null };
+// 2026-12-29〜 「推」は実際の購入の回収率が90%以上の組(管理画面のオンオフは見ない)
+const actual = { cells: { "jra||": { n: 40, a: 10000, p: 12000, hit: 5 }, "nar||低": { n: 30, a: 10000, p: 9000, hit: 20 }, "jra|硬|高": { n: 30, a: 10000, p: 7000, hit: 10 }, "nar||": { n: 30, a: 10000, p: 8500, hit: 10 } } };
+table.actual = actual;
+test("adviceMarkOf: 実際の購入の回収率が90%以上の組だけ買い目の文を返す", () => {
+  const ctx = { on: new Set(), table, gradedMap: null };
   assert.equal(adviceMarkOf(ctx, jraRace, "", "中"), "3連単 仮想1位1着→仮想2〜4位・複勝 仮想1位");
-  assert.equal(adviceMarkOf(ctx, jraRace, "硬", "高"), null); // オフの組
+  assert.equal(adviceMarkOf(ctx, jraRace, "硬", "高"), null); // 70% は非推奨
   assert.equal(adviceMarkOf(ctx, narRace, "", "低"), "複勝 仮想1位");
-  assert.equal(adviceMarkOf(ctx, narRace, "", "中"), null);
+  assert.equal(adviceMarkOf(ctx, narRace, "", "中"), null); // 85% は無印
   // 自信度を保存していない行(null)・出せなかった行("")は出さない
   assert.equal(adviceMarkOf(ctx, jraRace, "", null), null);
   assert.equal(adviceMarkOf(ctx, jraRace, "", ""), null);
   assert.equal(adviceMarkOf(null, jraRace, "", "中"), null);
-  // 見送り推奨の組はオンでも出さない(2026-12-29)
-  const passTable = { ...table, nar: { "|低": cell([["fuku", 92, 1]], 500, { pass: true }) } };
-  assert.equal(adviceMarkOf({ ...ctx, table: passTable }, narRace, "", "低"), null);
+  // 購入の無い組は出さない
+  assert.equal(adviceMarkOf({ ...ctx, table: { ...table, actual: null } }, narRace, "", "低"), null);
 });
 
-test("adviceMarkOf: 中央の重賞は重賞の組(150件未満なら中央の組)で判定", () => {
-  const onG = { on: new Set(["graded||"]), table, gradedMap: null };
-  assert.equal(adviceMarkOf(onG, gRace, "", "中"), "単勝 仮想1位・馬連 仮想1位→仮想2〜6位");
-  assert.equal(adviceMarkOf(onG, jraRace, "", "中"), null); // 重賞でないレースは中央の組
-  // 荒|中 は重賞の組が61件なので中央の組 jra|荒| で判定
-  assert.equal(adviceMarkOf({ on: new Set(["graded|荒|"]), table, gradedMap: null }, gRace, "荒", "中"), null);
+test("adviceMarkOf: 中央の重賞は重賞の組の買い目、推かどうかは中央の組の実際の回収率", () => {
+  const ctx = { on: new Set(), table, gradedMap: null };
+  assert.equal(adviceMarkOf(ctx, gRace, "", "中"), "単勝 仮想1位・馬連 仮想1位→仮想2〜6位");
+  assert.equal(adviceMarkOf(ctx, gRace, "荒", "中"), null); // 中央 荒・中は購入なし
 });
 
 test("adviceMarkKey・storedConfOf", () => {
