@@ -289,63 +289,31 @@
            詳細はdocs/design/graded-races.md参照。 -->
       <section class="stats-section" data-admin-tab="graded" data-admin-fold hidden>
         <h2 class="stats-section-title">重賞管理</h2>
-        <!-- 中央・地方・海外の切り替え(2026-12-29 ユーザー要望・仕様確認済み。public/admin-grades.js) -->
-        <nav class="stats-tabs grade-sys-tabs" role="tablist">
-          <button type="button" class="stats-tab active" data-grade-sys-btn="jra" role="tab" aria-selected="true">中央</button>
-          <button type="button" class="stats-tab" data-grade-sys-btn="nar" role="tab" aria-selected="false">地方</button>
-          <button type="button" class="stats-tab" data-grade-sys-btn="ovs" role="tab" aria-selected="false">海外</button>
-        </nav>
-        <div data-grade-sys="jra">
-        <div style="margin-bottom:16px">
+        <!-- 中央の重賞一覧PDFの取り込み(中央をオフにすると隠す。public/admin-grades.js の renderGradedList) -->
+        <div data-graded-jra-only style="margin-bottom:16px">
           <label class="ghost-btn" style="display:inline-block;cursor:pointer">
-            重賞一覧PDFを選択してインポート
+            中央の重賞一覧PDFを選択してインポート
             <input type="file" id="graded-races-pdf-file" accept="application/pdf,.pdf" style="display:none" />
           </label>
           <p id="graded-races-import-status" class="ticket-sub"></p>
           <div id="graded-races-import-preview"></div>
         </div>
-
-        <div style="margin-top:16px;padding-top:16px;border-top:1px dashed var(--rule)">
-          <form id="graded-race-form" class="form-row graded-race-form">
-            <input type="hidden" id="graded-race-id" value="" />
-            <label class="graded-race-form-name">レース名(例: 紫苑S)
-              <input type="text" id="graded-race-name" placeholder="レース名" required />
-            </label>
-            <label>グレード
-              <select id="graded-race-grade">
-                <option value="G1">G1</option>
-                <option value="G2">G2</option>
-                <option value="G3">G3</option>
-              </select>
-            </label>
-            <label class="graded-race-form-check"><input type="checkbox" id="graded-race-jump" /> 障害重賞</label>
-            <label class="graded-race-form-date">開催月日(任意)
-              <input type="text" id="graded-race-schedule" placeholder="12-28" inputmode="numeric" />
-            </label>
-            <button type="submit" id="graded-race-submit-btn" class="stamp-btn">登録</button>
-            <button type="button" id="graded-race-cancel-btn" class="ghost-btn" hidden>編集をキャンセル</button>
-          </form>
-          <p id="graded-race-form-message" class="submit-message" hidden></p>
-          <details class="admin-collapsible"><summary>登録済みの重賞 <span class="admin-collapsible-count" data-count-for="graded-races-table"></span></summary><div class="table-wrap"><table class="stats-table" id="graded-races-table"></table></div></details>
-          <!-- 過去10年の登録状況(2026-11-13追加。docs/design/graded-races.md「登録状況」)。開いたときだけ読む -->
-          <details class="admin-collapsible" id="graded-coverage-details"><summary>過去10年の登録状況 <span class="admin-collapsible-count" data-count-for="graded-coverage-table"></span></summary>
-            <div class="form-row graded-coverage-controls">
-              <label><input type="checkbox" id="graded-coverage-missing-only" checked /> 足りない年がある重賞だけ</label>
-              <label>並び <select id="graded-coverage-sort">
-                <option value="schedule">開催月日順</option>
-                <option value="missing-desc">足りない年が多い順</option>
-                <option value="missing-asc">足りない年が少ない順</option>
-              </select></label>
-            </div>
-            <p class="ticket-sub">●=結果まで登録済み、△=出走馬だけ、空欄=未登録、—=対象外(未開催・新設前)。「登録」は今年を除く過去10年のうち、対象外を除いた年数に対する結果まで入っている年数。空欄・—のセルを押すと対象外を切り替えられる。</p>
-            <div class="table-wrap"><table class="stats-table graded-coverage-table" id="graded-coverage-table"></table></div>
-          </details>
-        </div>
-        </div>
-        <!-- 地方の重賞の一覧(2026-12-28。public/admin-nar-grades.js・functions/api/admin/nar-grades.js・docs/design/race-class.md「地方の重賞の格」) -->
-        <div data-grade-sys="nar" hidden><div id="nar-grades-admin"></div></div>
-        <!-- 海外の重賞の一覧(2026-12-29。public/admin-grades.js・functions/api/admin/overseas-graded-races.js・docs/design/overseas-runs.md「海外の重賞の一覧」) -->
-        <div data-grade-sys="ovs" hidden><div id="ovs-graded-admin"></div></div>
+        <!-- 中央・地方・海外の重賞の一覧を1つの表で(2026-12-29 ユーザー要望「オンオフで1つの表に」・仕様確認済み。public/admin-grades.js。
+             中央は functions/api/admin/graded-races、地方は functions/api/admin/nar-grades.js、海外は functions/api/admin/overseas-graded-races.js) -->
+        <div id="graded-list-admin"><p class="ticket-sub">読み込み中…</p></div>
+        <!-- 過去10年の登録状況(2026-11-13追加。docs/design/graded-races.md「登録状況」)。中央だけ。開いたときだけ読む -->
+        <details class="admin-collapsible" id="graded-coverage-details" data-graded-jra-only><summary>中央: 過去10年の登録状況 <span class="admin-collapsible-count" data-count-for="graded-coverage-table"></span></summary>
+          <div class="form-row graded-coverage-controls">
+            <label><input type="checkbox" id="graded-coverage-missing-only" checked /> 足りない年がある重賞だけ</label>
+            <label>並び <select id="graded-coverage-sort">
+              <option value="schedule">開催月日順</option>
+              <option value="missing-desc">足りない年が多い順</option>
+              <option value="missing-asc">足りない年が少ない順</option>
+            </select></label>
+          </div>
+          <p class="ticket-sub">●=結果まで登録済み、△=出走馬だけ、空欄=未登録、—=対象外(未開催・新設前)。「登録」は今年を除く過去10年のうち、対象外を除いた年数に対する結果まで入っている年数。空欄・—のセルを押すと対象外を切り替えられる。</p>
+          <div class="table-wrap"><table class="stats-table graded-coverage-table" id="graded-coverage-table"></table></div>
+        </details>
       </section>
 
       <!-- 重賞管理タブ: 重賞の格付け(2026-12-29 ユーザー要望・仕様確認済み。中央・地方・海外の格の段を1つの表で。public/admin-grades.js・
@@ -441,7 +409,6 @@
 <script src="admin-review.js"></script>
 <script src="admin-course-bias.js"></script>
 <script src="admin-overseas.js"></script>
-<script src="admin-nar-grades.js"></script>
 <script src="admin-grades.js"></script>
 <script src="admin.js"></script>
 </body>

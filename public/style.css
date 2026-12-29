@@ -4197,7 +4197,12 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 }
 
 /* 管理画面「重賞管理」の中央・地方・海外の切り替えと「重賞の格付け」の表(2026-12-29。public/admin-grades.js) */
-.grade-sys-tabs { margin: 4px 0 14px; }
+.graded-list-controls { align-items: center; gap: 12px; flex-wrap: wrap; }
+.graded-list-controls input[type="search"] { min-width: 12em; }
+.graded-list-table tr.graded-list-nar td:first-child { color: var(--accent, #2a6); }
+.graded-list-table tr.graded-list-ovs td:first-child { color: var(--hanko); }
+.graded-form-check input { width: auto; }
+[data-graded-jra-only][hidden], .graded-form [hidden] { display: none; }
 .grade-levels-table th[scope="rowgroup"] { vertical-align: top; white-space: nowrap; }
 .grade-levels-table tr.grade-levels-first td,
 .grade-levels-table tr.grade-levels-first th { border-top: 2px solid var(--rule); }

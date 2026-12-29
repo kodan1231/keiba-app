@@ -1,30 +1,9 @@
 // 管理画面「重賞管理」タブ(2026-12-29 ユーザー要望「重賞管理の中で中央、地方、海外の重賞をすべてコントロールし、重賞の格付けも
 // 中央、地方、海外でまとめてコントロールしたい」・仕様確認済み。docs/design/race-class.md「重賞の格付け」・docs/design/overseas-runs.md「海外の重賞の一覧」)。
-// - 節「重賞管理」の 中央・地方・海外 の切り替え(中央は admin-pace.js の重賞管理、地方は admin-nar-grades.js、海外はこのファイル)
+// - 節「重賞管理」: 中央・地方・海外の重賞の一覧を1つの表で(オンオフで出し分け。同じ日に、最初の中央・地方・海外のタブの切り替えから変えた)
 // - 節「重賞の格付け」: 中央・地方・海外の格の段を1つの表で(functions/api/admin/grade-levels.js)
-// - 海外の重賞の一覧(functions/api/admin/overseas-graded-races.js)
 const gradeLevelsState = { data: null };
-const ovsGradedState = { rows: [], races: [], grades: ["G1+", "G1", "G2", "G3", "L", "OP"], tracks: [], editing: null };
 const OVS_GRADE_LABEL = { "G1+": "G1+(国内G1より上)", G1: "G1", G2: "G2", G3: "G3", L: "リステッド", OP: "オープン" };
-
-// ---- 中央・地方・海外の切り替え ----
-function setupGradeSysTabs() {
-  const btns = document.querySelectorAll("[data-grade-sys-btn]");
-  if (!btns.length || btns[0].dataset.ready) return [];
-  const show = (sys) => {
-    btns.forEach((b) => {
-      const on = b.dataset.gradeSysBtn === sys;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-selected", on ? "true" : "false");
-    });
-    document.querySelectorAll("[data-grade-sys]").forEach((d) => { d.hidden = d.dataset.gradeSys !== sys; });
-  };
-  btns.forEach((b) => {
-    b.dataset.ready = "1";
-    b.addEventListener("click", () => show(b.dataset.gradeSysBtn));
-  });
-  return [];
-}
 
 // ---- 重賞の格付け(格の段の表) ----
 async function loadGradeLevelsAdmin() {
@@ -124,154 +103,329 @@ async function saveGradeLevelsFromForm() {
   }
 }
 
-// ---- 海外の重賞の一覧 ----
+// ---- 重賞の一覧(中央・地方・海外を1つの表で。2026-12-29 ユーザー要望「タブで分けるのではなく、オンオフで1つの表に」・仕様確認済み) ----
+// 中央: GET/POST/PUT/DELETE /api/admin/graded-races(表 graded_races。admin-pace.js の loadGradedRaces が読む)
+// 地方: GET/POST /api/admin/nar-grades の rows(app_settings nar_graded_races)
+// 海外: GET/POST /api/admin/overseas-graded-races(app_settings overseas_graded_races。入れ済みの海外のレースも返す)
+const GRADED_SYS = [["jra", "中央"], ["nar", "地方"], ["ovs", "海外"]];
+const GRADED_SHOW_KEY = "adminGradedShow";
+const gradedListState = {
+  jra: undefined, nar: undefined, narGrades: [], narSaved: true, ovs: undefined, ovsRaces: [], ovsTracks: [],
+  show: { jra: true, nar: true, ovs: true }, q: "", editing: null, formSys: "jra",
+};
+try {
+  const s = JSON.parse(localStorage.getItem(GRADED_SHOW_KEY) || "null");
+  if (s && typeof s === "object") for (const [k] of GRADED_SYS) if (typeof s[k] === "boolean") gradedListState.show[k] = s[k];
+} catch { /* 読めなければ全部オン */ }
+
+async function loadNarGradedList() {
+  try {
+    const res = await authedFetch("/api/admin/nar-grades");
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+    Object.assign(gradedListState, { nar: d.rows || [], narGrades: d.grades || [], narSaved: Boolean(d.saved) });
+  } catch (e) {
+    console.error("nar graded list load failed", e);
+    gradedListState.nar = null;
+  }
+  renderGradedList();
+}
+
 async function loadOvsGradedAdmin() {
-  const box = document.getElementById("ovs-graded-admin");
-  if (!box) return;
-  box.innerHTML = '<p class="ticket-sub">読み込み中…</p>';
   try {
     const res = await authedFetch("/api/admin/overseas-graded-races");
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
-    Object.assign(ovsGradedState, { rows: d.rows || [], races: d.races || [], tracks: d.tracks || [] });
-    if (Array.isArray(d.grades) && d.grades.length) ovsGradedState.grades = d.grades;
+    Object.assign(gradedListState, { ovs: d.rows || [], ovsRaces: d.races || [], ovsTracks: d.tracks || [] });
   } catch (e) {
-    box.innerHTML = `<p class="error-text">読み込めませんでした: ${escapeHtml(e.message)}</p>`;
-    return;
+    console.error("overseas graded list load failed", e);
+    gradedListState.ovs = null;
   }
-  renderOvsGradedAdmin();
+  renderGradedList();
 }
 
-// 一覧の格(サーバーの overseasListGradeOf と同じ当て方。海外の成績の入力欄で格を先に選ぶのに使う)
+// 海外の一覧の格(サーバーの overseasListGradeOf と同じ当て方。海外の成績の入力欄で格を先に選ぶのにも使う。admin-overseas.js)
 const ovsNameKey = (s) => String(s ?? "").normalize("NFKC").replace(/\s/g, "").replace(/^第\d+回/, "").replace(/競走$/, "");
 const ovsTrackKey = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, "").replace(/\(/g, "（").replace(/\)/g, "）");
-function ovsListGradeOf(race) {
+function ovsListRowOf(race) {
   const nk = ovsNameKey(race?.race_name);
-  if (!nk) return null;
+  if (!nk) return -1;
   const year = Number(String(race.race_date || "").slice(0, 4));
   const track = ovsTrackKey(race.track);
-  for (const r of ovsGradedState.rows) {
-    if (r.track && r.track !== track) continue;
-    if (r.from != null && year < r.from) continue;
-    if (r.to != null && year > r.to) continue;
-    if (nk.includes(ovsNameKey(r.name))) return r.grade;
-  }
-  return null;
+  return (gradedListState.ovs || []).findIndex((r) => (!r.track || r.track === track) && (r.from == null || year >= r.from) && (r.to == null || year <= r.to) && nk.includes(ovsNameKey(r.name)));
+}
+function ovsListGradeOf(race) {
+  const i = ovsListRowOf(race);
+  return i >= 0 ? gradedListState.ovs[i].grade : null;
 }
 
-function renderOvsGradedAdmin() {
-  const box = document.getElementById("ovs-graded-admin");
+const gradeLabelOf = (sys, g) => (sys === "nar" ? Object.fromEntries(gradedListState.narGrades)[g] : sys === "ovs" ? OVS_GRADE_LABEL[g] : null) || g || "—";
+const gradeOptionsOf = (sys) => (sys === "jra" ? [["G1", "G1"], ["G2", "G2"], ["G3", "G3"]] : sys === "nar" ? gradedListState.narGrades : Object.entries(OVS_GRADE_LABEL));
+const yearsText = (r) => (r.from == null && r.to == null ? "全部の年" : `${r.from ?? ""}〜${r.to ?? ""}`);
+
+// 表の行 [{ sys, key, track, name, grade, when, extra, src }](key: 中央は id、地方・海外は rows の番号)
+function gradedListRows() {
+  const st = gradedListState;
+  const out = [];
+  for (const g of st.jra || []) {
+    out.push({ sys: "jra", key: g.id, track: g.track || "", name: g.name, grade: g.grade, sortKey: g.schedule_md || "99-99",
+      when: `${g.schedule_md || "—"}${g.is_jump ? " 障害" : ""}`, extra: [g.course_type, g.distance ? `${g.distance}m` : null, g.age_condition].filter(Boolean).join(" / "), src: g });
+  }
+  (st.nar || []).forEach((r, i) => out.push({ sys: "nar", key: i, track: r.track || "(どこでも)", name: r.name, grade: r.grade, sortKey: `${r.track}|${r.name}`, when: yearsText(r), extra: "", src: r }));
+  const raceCount = new Map();
+  for (const x of st.ovsRaces) { const i = ovsListRowOf(x); if (i >= 0) raceCount.set(i, (raceCount.get(i) || 0) + 1); }
+  (st.ovs || []).forEach((r, i) => out.push({ sys: "ovs", key: i, track: r.track || "(どこでも)", name: r.name, grade: r.grade, sortKey: `${r.track}|${r.name}`,
+    when: yearsText(r), extra: `入れ済み ${raceCount.get(i) || 0}レース`, src: r }));
+  return out;
+}
+
+function renderGradedList() {
+  const box = document.getElementById("graded-list-admin");
   if (!box) return;
-  const st = ovsGradedState;
-  const label = (g) => OVS_GRADE_LABEL[g] || g || "—";
-  // 入れ済みの海外のレースで一覧に当たらないもの(名前ごとにまとめる)
+  const st = gradedListState;
+  // 中央を消したら、中央だけの部品(重賞一覧PDF・過去10年の登録状況)も隠す
+  document.querySelectorAll("[data-graded-jra-only]").forEach((el) => { el.hidden = !st.show.jra; });
+  const q = st.q.normalize("NFKC").replace(/\s/g, "");
+  const all = gradedListRows();
+  const sysOrder = { jra: 0, nar: 1, ovs: 2 };
+  const rows = all.filter((r) => st.show[r.sys] && (!q || `${r.track}${r.name}`.normalize("NFKC").replace(/\s/g, "").includes(q)))
+    .sort((a, b) => sysOrder[a.sys] - sysOrder[b.sys] || a.sortKey.localeCompare(b.sortKey, "ja"));
+  const sysName = Object.fromEntries(GRADED_SYS);
+  const count = (sys) => all.filter((r) => r.sys === sys).length;
+  const failed = GRADED_SYS.filter(([k]) => st[k] === null).map(([, n]) => n);
+  const loading = GRADED_SYS.some(([k]) => st[k] === undefined);
+  // 一覧に無い入れ済みの海外のレース(名前ごとにまとめる)
   const unlisted = new Map();
-  for (const r of st.races) {
-    if (r.list_grade) continue;
+  for (const r of st.ovsRaces) {
+    if (ovsListRowOf(r) >= 0) continue;
     const k = `${r.track}|${r.race_name}`;
     if (!unlisted.has(k)) unlisted.set(k, { ...r, n: 0 });
     unlisted.get(k).n++;
   }
+  const focusSearch = document.activeElement?.id === "graded-list-q";
+  const typed = readGradedForm(box); // 描き直しても入力中の欄は残す
   box.innerHTML = `
-    <p class="ticket-sub">海外のレースの格を、レース名ごとに決めます。「海外の成績」で1走を入れるとき、この一覧に当たればこの格を使います。
-      一覧を保存すると、もう入れた海外のレースの格も一覧に合わせて直します。G1+(国内G1より上)にするレースもここで決めます。
-      レース名は「含む」で当てます(「第N回」「競走」は無視)。競馬場が空欄ならどこでも、年が空欄なら全部の年です。格の段は下の「重賞の格付け」で決めます。</p>
-    <div class="table-wrap"><table class="stats-table ovs-graded-table">
-      <thead><tr><th>競馬場</th><th>レース名</th><th>格</th><th>何年から</th><th>何年まで</th><th>入れ済み</th><th></th></tr></thead>
-      <tbody>${st.rows.map((r, i) => {
-        const n = st.races.filter((x) => ovsListGradeOf(x) && ovsNameKey(x.race_name).includes(ovsNameKey(r.name)) && (!r.track || ovsTrackKey(x.track) === r.track)).length;
-        return `<tr data-ovs-i="${i}">
-          <td>${escapeHtml(r.track || "(どこでも)")}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(label(r.grade))}</td>
-          <td>${r.from ?? ""}</td><td>${r.to ?? ""}</td><td>${n}レース</td>
-          <td><button type="button" class="ghost-btn ovs-g-edit">直す</button> <button type="button" class="ghost-btn ovs-g-del">消す</button></td></tr>`;
-      }).join("") || '<tr><td colspan="7" class="ticket-sub">まだありません</td></tr>'}</tbody></table></div>
-    ${unlisted.size ? `<details class="admin-collapsible"><summary>一覧に無い入れ済みのレース <span class="admin-collapsible-count">${unlisted.size}件</span></summary>
+    <div class="form-row graded-list-controls">
+      ${GRADED_SYS.map(([k, n]) => `<label><input type="checkbox" data-graded-show="${k}"${st.show[k] ? " checked" : ""}> ${n} <small class="ticket-sub">${st[k] ? count(k) : "-"}件</small></label>`).join("")}
+      <input type="search" id="graded-list-q" placeholder="レース名・競馬場で検索" value="${escapeAttr(st.q)}" autocomplete="off">
+      <span class="ticket-sub">${rows.length}件${loading ? "(読み込み中…)" : ""}</span>
+    </div>
+    ${failed.length ? `<p class="error-text">${escapeHtml(failed.join("・"))}の一覧を読めませんでした。</p>` : ""}
+    <p class="ticket-sub">中央は重賞(G1〜G3)のレース名の一覧(集計画面の「重賞のみ」・重賞の格)。地方・海外は、どのレースがどの格かの一覧で、レース名は「含む」で当てます(「第N回」「競走」は無視。
+      地方は「トライアル」の付くレースは当てない)。競馬場が空欄ならどこでも、年が空欄なら全部の年です。地方の条件・レース名に Jpn・G・S1 等の語があればそちらが先。
+      海外は、保存すると入れ済みの海外のレースの格も一覧に合わせて直し、「海外の成績」で1走を入れるとき一覧の格を使います。格の段は下の「重賞の格付け」で決めます。
+      ${st.nar && !st.narSaved ? "<br>地方の一覧は<b>まだ保存していません</b>(今は既定の一覧〈東京大賞典・Jpn1〉を使っています)。" : ""}</p>
+    <div class="table-wrap"><table class="stats-table graded-list-table">
+      <thead><tr><th>区分</th><th>競馬場</th><th>レース名</th><th>格</th><th>開催月日・年</th><th>参考</th><th></th></tr></thead>
+      <tbody>${rows.map((r) => `<tr data-g-sys="${r.sys}" data-g-key="${escapeAttr(String(r.key))}" class="graded-list-${r.sys}">
+        <td>${escapeHtml(sysName[r.sys])}</td><td>${escapeHtml(r.track)}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(gradeLabelOf(r.sys, r.grade))}</td>
+        <td>${escapeHtml(r.when)}</td><td class="ticket-sub">${escapeHtml(r.extra || "")}</td>
+        <td><div class="row-actions"><button type="button" class="ghost-btn graded-list-edit">直す</button> <button type="button" class="icon-btn delete graded-list-del" title="消す">×</button></div></td>
+      </tr>`).join("") || `<tr><td colspan="7" class="ticket-sub">${loading ? "読み込み中…" : "ありません"}</td></tr>`}</tbody></table></div>
+    ${st.show.ovs && unlisted.size ? `<details class="admin-collapsible"><summary>海外: 一覧に無い入れ済みのレース <span class="admin-collapsible-count">${unlisted.size}件</span></summary>
       <p class="ticket-sub">「海外の成績」で入れたレースのうち、一覧に当たらないもの(入れたときの格を使っています)。「一覧に足す」で今の格のまま入力欄に写します。</p>
       <div class="table-wrap"><table class="stats-table"><thead><tr><th>競馬場</th><th>レース名</th><th>今の格</th><th>最後の日付</th><th></th></tr></thead>
       <tbody>${[...unlisted.values()].map((r) => `<tr data-ovs-track="${escapeAttr(r.track)}" data-ovs-name="${escapeAttr(r.race_name)}" data-ovs-grade="${escapeAttr(r.grade || "G1")}">
-        <td>${escapeHtml(r.track)}</td><td>${escapeHtml(r.race_name)}${r.n > 1 ? ` <small class="ticket-sub">(${r.n}回)</small>` : ""}</td><td>${escapeHtml(label(r.grade))}</td><td>${escapeHtml(r.race_date || "")}</td>
+        <td>${escapeHtml(r.track)}</td><td>${escapeHtml(r.race_name)}${r.n > 1 ? ` <small class="ticket-sub">(${r.n}回)</small>` : ""}</td><td>${escapeHtml(gradeLabelOf("ovs", r.grade))}</td><td>${escapeHtml(r.race_date || "")}</td>
         <td><button type="button" class="ghost-btn ovs-g-copy">一覧に足す</button></td></tr>`).join("")}</tbody></table></div></details>` : ""}
-    <h3 class="stats-subheading" id="ovs-g-form-title">一覧に足す</h3>
-    <div class="overseas-form">
-      <label class="overseas-field"><span>競馬場(国)</span><input type="text" id="ovs-g-track" placeholder="空欄ならどこでも" list="ovs-g-track-list" autocomplete="off"></label>
-      <label class="overseas-field"><span>レース名<span class="overseas-req">*</span></span><input type="text" id="ovs-g-name" placeholder="ドバイワールドカップ"></label>
-      <label class="overseas-field"><span>格<span class="overseas-req">*</span></span><select id="ovs-g-grade">${st.grades.map((g) => `<option value="${escapeAttr(g)}">${escapeHtml(label(g))}</option>`).join("")}</select></label>
-      <label class="overseas-field"><span>何年から</span><input type="number" id="ovs-g-from" min="1990" max="2100"></label>
-      <label class="overseas-field"><span>何年まで</span><input type="number" id="ovs-g-to" min="1990" max="2100"></label>
+    <h3 class="stats-subheading" id="graded-form-title">一覧に足す</h3>
+    <div class="overseas-form graded-form">
+      <label class="overseas-field"><span>区分<span class="overseas-req">*</span></span><select id="graded-f-sys">${GRADED_SYS.map(([k, n]) => `<option value="${k}">${n}</option>`).join("")}</select></label>
+      <label class="overseas-field" data-gf="nar ovs"><span>競馬場</span><input type="text" id="graded-f-track" placeholder="空欄ならどこでも" list="graded-f-track-list" autocomplete="off"></label>
+      <label class="overseas-field"><span>レース名<span class="overseas-req">*</span></span><input type="text" id="graded-f-name" placeholder="レース名"></label>
+      <label class="overseas-field"><span>格<span class="overseas-req">*</span></span><select id="graded-f-grade"></select></label>
+      <label class="overseas-field" data-gf="jra"><span>開催月日</span><input type="text" id="graded-f-schedule" placeholder="12-28" inputmode="numeric"></label>
+      <label class="overseas-field graded-form-check" data-gf="jra"><span>障害重賞</span><input type="checkbox" id="graded-f-jump"></label>
+      <label class="overseas-field" data-gf="nar ovs"><span>何年から</span><input type="number" id="graded-f-from" min="1990" max="2100"></label>
+      <label class="overseas-field" data-gf="nar ovs"><span>何年まで</span><input type="number" id="graded-f-to" min="1990" max="2100"></label>
     </div>
     <div class="overseas-actions">
-      <button type="button" class="stamp-btn" id="ovs-g-save">一覧を保存</button>
-      <button type="button" class="ghost-btn" id="ovs-g-cancel" hidden>直すのをやめる</button>
+      <button type="button" class="stamp-btn" id="graded-f-save">保存</button>
+      <button type="button" class="ghost-btn" id="graded-f-cancel" hidden>直すのをやめる</button>
     </div>
-    <p id="ovs-g-message" class="submit-message" aria-live="polite"></p>
-    <datalist id="ovs-g-track-list">${st.tracks.map((t) => `<option value="${escapeAttr(t)}"></option>`).join("")}</datalist>`;
-  box.querySelector("#ovs-g-save").addEventListener("click", saveOvsGradedFromForm);
-  box.querySelector("#ovs-g-cancel").addEventListener("click", () => setOvsGradedEditing(null));
-  box.querySelectorAll(".ovs-g-edit").forEach((b) => b.addEventListener("click", () => setOvsGradedEditing(Number(b.closest("tr").dataset.ovsI))));
-  box.querySelectorAll(".ovs-g-del").forEach((b) => b.addEventListener("click", () => deleteOvsGradedRow(Number(b.closest("tr").dataset.ovsI))));
+    <p id="graded-f-message" class="submit-message" aria-live="polite"></p>
+    <datalist id="graded-f-track-list"></datalist>`;
+
+  box.querySelectorAll("[data-graded-show]").forEach((c) => c.addEventListener("change", () => {
+    st.show[c.dataset.gradedShow] = c.checked;
+    try { localStorage.setItem(GRADED_SHOW_KEY, JSON.stringify(st.show)); } catch { /* 覚えられなくても切り替えはできる */ }
+    renderGradedList();
+  }));
+  const qEl = box.querySelector("#graded-list-q");
+  qEl.addEventListener("input", () => { st.q = qEl.value; renderGradedList(); });
+  if (focusSearch) { qEl.focus(); qEl.setSelectionRange(qEl.value.length, qEl.value.length); }
+  box.querySelector("#graded-f-sys").addEventListener("change", (e) => setGradedFormSys(e.target.value));
+  box.querySelector("#graded-f-save").addEventListener("click", saveGradedFromForm);
+  box.querySelector("#graded-f-cancel").addEventListener("click", () => setGradedEditing(null));
+  box.querySelectorAll(".graded-list-edit").forEach((b) => b.addEventListener("click", () => {
+    const tr = b.closest("tr");
+    setGradedEditing({ sys: tr.dataset.gSys, key: tr.dataset.gKey });
+  }));
+  box.querySelectorAll(".graded-list-del").forEach((b) => b.addEventListener("click", () => {
+    const tr = b.closest("tr");
+    deleteGradedRow(tr.dataset.gSys, tr.dataset.gKey);
+  }));
   box.querySelectorAll(".ovs-g-copy").forEach((b) => b.addEventListener("click", () => {
     const tr = b.closest("tr");
-    setOvsGradedEditing(null);
-    box.querySelector("#ovs-g-track").value = tr.dataset.ovsTrack || "";
-    box.querySelector("#ovs-g-name").value = tr.dataset.ovsName || "";
-    box.querySelector("#ovs-g-grade").value = tr.dataset.ovsGrade || "G1";
-    box.querySelector("#ovs-g-form-title").scrollIntoView({ behavior: "smooth", block: "start" });
+    setGradedEditing(null);
+    setGradedFormSys("ovs");
+    box.querySelector("#graded-f-track").value = tr.dataset.ovsTrack || "";
+    box.querySelector("#graded-f-name").value = tr.dataset.ovsName || "";
+    box.querySelector("#graded-f-grade").value = tr.dataset.ovsGrade || "G1";
+    box.querySelector("#graded-form-title").scrollIntoView?.({ behavior: "smooth", block: "start" });
   }));
-  setOvsGradedEditing(null);
+  setGradedEditing(st.editing, { scroll: false });
+  if (typed && !st.editing) writeGradedForm(box, typed);
 }
 
-function setOvsGradedEditing(i) {
-  const box = document.getElementById("ovs-graded-admin");
-  const r = Number.isInteger(i) ? ovsGradedState.rows[i] : null;
-  ovsGradedState.editing = r ? i : null;
-  box.querySelector("#ovs-g-form-title").textContent = r ? `直す: ${r.name}` : "一覧に足す";
-  box.querySelector("#ovs-g-cancel").hidden = !r;
-  box.querySelector("#ovs-g-track").value = r?.track || "";
-  box.querySelector("#ovs-g-name").value = r?.name || "";
-  box.querySelector("#ovs-g-grade").value = r?.grade || "G1";
-  box.querySelector("#ovs-g-from").value = r?.from ?? "";
-  box.querySelector("#ovs-g-to").value = r?.to ?? "";
-  if (r) box.querySelector("#ovs-g-form-title").scrollIntoView({ behavior: "smooth", block: "start" });
+function readGradedForm(box) {
+  const v = (id) => box.querySelector(id);
+  if (!v("#graded-f-name")) return null;
+  return { sys: v("#graded-f-sys").value, track: v("#graded-f-track").value, name: v("#graded-f-name").value, grade: v("#graded-f-grade").value,
+    schedule: v("#graded-f-schedule").value, jump: v("#graded-f-jump").checked, from: v("#graded-f-from").value, to: v("#graded-f-to").value };
+}
+function writeGradedForm(box, f) {
+  const v = (id) => box.querySelector(id);
+  setGradedFormSys(f.sys);
+  v("#graded-f-track").value = f.track;
+  v("#graded-f-name").value = f.name;
+  if ([...v("#graded-f-grade").options].some((o) => o.value === f.grade)) v("#graded-f-grade").value = f.grade;
+  v("#graded-f-schedule").value = f.schedule;
+  v("#graded-f-jump").checked = f.jump;
+  v("#graded-f-from").value = f.from;
+  v("#graded-f-to").value = f.to;
 }
 
-async function postOvsGradedRows(rows) {
-  const msg = document.getElementById("ovs-g-message");
-  if (msg) msg.textContent = "保存中…";
+// 入力欄の区分(区分ごとに出す欄と格の選択肢を変える)
+function setGradedFormSys(sys) {
+  const box = document.getElementById("graded-list-admin");
+  gradedListState.formSys = sys;
+  box.querySelector("#graded-f-sys").value = sys;
+  box.querySelectorAll("[data-gf]").forEach((el) => { el.hidden = !el.dataset.gf.split(" ").includes(sys); });
+  const sel = box.querySelector("#graded-f-grade");
+  const prev = sel.value;
+  sel.innerHTML = gradeOptionsOf(sys).map(([k, n]) => `<option value="${escapeAttr(k)}">${escapeHtml(n)}</option>`).join("");
+  if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  else sel.value = sys === "nar" ? "Jpn3" : "G1";
+  const tracks = sys === "ovs" ? gradedListState.ovsTracks : [...new Set((gradedListState.nar || []).map((r) => r.track).filter(Boolean))].sort();
+  box.querySelector("#graded-f-track-list").innerHTML = tracks.map((t) => `<option value="${escapeAttr(t)}"></option>`).join("");
+  box.querySelector("#graded-f-track").placeholder = sys === "ovs" ? "メイダン（UAE）・空欄ならどこでも" : "空欄ならどこでも";
+  box.querySelector("#graded-f-name").placeholder = sys === "jra" ? "紫苑S" : sys === "nar" ? "東京大賞典" : "ドバイワールドカップ";
+}
+
+const gradedSrcOf = (ed) => {
+  if (!ed) return null;
+  const st = gradedListState;
+  if (ed.sys === "jra") return (st.jra || []).find((g) => String(g.id) === String(ed.key)) || null;
+  return (st[ed.sys] || [])[Number(ed.key)] || null;
+};
+
+function setGradedEditing(ed, { scroll = true } = {}) {
+  const box = document.getElementById("graded-list-admin");
+  if (!box) return;
+  const v = (id) => box.querySelector(id);
+  const src = gradedSrcOf(ed);
+  gradedListState.editing = src ? ed : null;
+  setGradedFormSys(src ? ed.sys : gradedListState.formSys);
+  v("#graded-f-sys").disabled = Boolean(src); // 直している途中は区分を変えない(別の一覧へは移せない)
+  v("#graded-form-title").textContent = src ? `直す: ${src.name}` : "一覧に足す";
+  v("#graded-f-cancel").hidden = !src;
+  const r = src || {};
+  v("#graded-f-track").value = ed?.sys === "jra" ? "" : r.track || "";
+  v("#graded-f-name").value = r.name || "";
+  if (src) v("#graded-f-grade").value = r.grade;
+  v("#graded-f-schedule").value = r.schedule_md || "";
+  v("#graded-f-jump").checked = Boolean(r.is_jump);
+  v("#graded-f-from").value = r.from ?? "";
+  v("#graded-f-to").value = r.to ?? "";
+  if (src && scroll) v("#graded-form-title").scrollIntoView?.({ behavior: "smooth", block: "start" });
+}
+
+function gradedMsg(text) {
+  const m = document.getElementById("graded-f-message");
+  if (m) m.textContent = text;
+}
+
+async function postGradedJson(url, method, body) {
+  const res = await authedFetch(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+  return d;
+}
+
+// 地方・海外の一覧を丸ごと保存する
+async function saveGradedRows(sys, rows) {
+  const st = gradedListState;
+  if (sys === "nar") {
+    const d = await postGradedJson("/api/admin/nar-grades", "POST", { rows });
+    Object.assign(st, { nar: d.rows || rows, narSaved: true });
+    return "";
+  }
+  const d = await postGradedJson("/api/admin/overseas-graded-races", "POST", { rows });
+  Object.assign(st, { ovs: d.rows || rows, ovsRaces: d.races || st.ovsRaces });
+  if (d.updated && typeof refreshOverseasRuns === "function" && document.getElementById("overseas-list")) refreshOverseasRuns();
+  return d.updated ? `入れ済みの海外のレース ${d.updated}件の格を一覧に合わせて直しました。` : "";
+}
+
+async function saveGradedFromForm() {
+  const box = document.getElementById("graded-list-admin");
+  const st = gradedListState;
+  const ed = st.editing;
+  const sys = ed ? ed.sys : st.formSys;
+  const val = (id) => box.querySelector(id).value.trim();
+  const name = val("#graded-f-name");
+  if (!name) { gradedMsg("レース名を入れてください"); return; }
+  const btn = box.querySelector("#graded-f-save");
+  btn.disabled = true;
+  gradedMsg("保存中…");
   try {
-    const res = await authedFetch("/api/admin/overseas-graded-races", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows }) });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
-    Object.assign(ovsGradedState, { rows: d.rows || rows, races: d.races || ovsGradedState.races });
-    renderOvsGradedAdmin();
-    const m2 = document.getElementById("ovs-g-message");
-    if (m2) m2.textContent = `保存しました。${d.updated ? `入れ済みの海外のレース ${d.updated}件の格を一覧に合わせて直しました。` : ""}各レースの点数を次に計算するときから効きます。`;
-    if (d.updated && typeof refreshOverseasRuns === "function" && document.getElementById("overseas-list")) refreshOverseasRuns();
+    let note = "";
+    if (sys === "jra") {
+      const src = ed ? gradedSrcOf(ed) : null;
+      // 参考情報(競馬場・コース・距離・年齢条件。重賞一覧PDFで入る)は入力欄に無いので、直すときはそのまま送り返す(PUT は全部を上書きするため)
+      const ref = src ? { track: src.track, course_type: src.course_type, distance: src.distance, age_condition: src.age_condition } : {};
+      const body = { name, grade: val("#graded-f-grade"), is_jump: box.querySelector("#graded-f-jump").checked, schedule_md: val("#graded-f-schedule"), ...ref };
+      if (src) await postGradedJson(`/api/admin/graded-races/${encodeURIComponent(src.id)}`, "PUT", body);
+      else await postGradedJson("/api/admin/graded-races", "POST", body);
+    } else {
+      const row = { track: val("#graded-f-track"), name, grade: val("#graded-f-grade"), from: val("#graded-f-from"), to: val("#graded-f-to") };
+      const rows = (st[sys] || []).slice();
+      if (ed) rows[Number(ed.key)] = row;
+      else rows.push(row);
+      note = await saveGradedRows(sys, rows);
+    }
+    st.editing = null;
+    if (sys === "jra") await loadGradedRaces(); // 描き直す
+    else renderGradedList();
+    setGradedEditing(null);
+    gradedMsg(`「${name}」を保存しました。${note}${sys === "jra" ? "" : "各レースの点数を次に計算するときから効きます。"}`);
   } catch (e) {
-    if (msg) msg.textContent = `保存できませんでした: ${e.message}`;
+    gradedMsg(`保存できませんでした: ${e.message}`);
+  } finally {
+    const b2 = document.getElementById("graded-f-save");
+    if (b2) b2.disabled = false;
   }
 }
 
-function saveOvsGradedFromForm() {
-  const box = document.getElementById("ovs-graded-admin");
-  const row = {
-    track: box.querySelector("#ovs-g-track").value.trim(),
-    name: box.querySelector("#ovs-g-name").value.trim(),
-    grade: box.querySelector("#ovs-g-grade").value,
-    from: box.querySelector("#ovs-g-from").value.trim(),
-    to: box.querySelector("#ovs-g-to").value.trim(),
-  };
-  if (!row.name) {
-    document.getElementById("ovs-g-message").textContent = "レース名を入れてください";
-    return;
+async function deleteGradedRow(sys, key) {
+  const st = gradedListState;
+  const src = gradedSrcOf({ sys, key });
+  if (!src) return;
+  const extra = sys === "ovs" ? "(入れ済みのレースの格はそのまま残ります)" : "";
+  if (!confirm(`「${src.name}」を${Object.fromEntries(GRADED_SYS)[sys]}の一覧から消しますか?${extra}`)) return;
+  try {
+    if (sys === "jra") {
+      await postGradedJson(`/api/admin/graded-races/${encodeURIComponent(src.id)}`, "DELETE");
+      if (st.editing?.sys === "jra" && String(st.editing.key) === String(key)) st.editing = null;
+      await loadGradedRaces();
+    } else {
+      // 直している途中の行が前に詰まるので、直すのはやめる
+      if (st.editing?.sys === sys) st.editing = null;
+      await saveGradedRows(sys, (st[sys] || []).filter((_, i) => i !== Number(key)));
+      renderGradedList();
+    }
+    gradedMsg(`「${src.name}」を消しました。`);
+  } catch (e) {
+    gradedMsg(`消せませんでした: ${e.message}`);
   }
-  const rows = ovsGradedState.rows.slice();
-  if (Number.isInteger(ovsGradedState.editing)) rows[ovsGradedState.editing] = row;
-  else rows.push(row);
-  postOvsGradedRows(rows);
-}
-
-function deleteOvsGradedRow(i) {
-  const r = ovsGradedState.rows[i];
-  if (!r || !confirm(`「${r.name}」を一覧から消しますか?(入れ済みのレースの格はそのまま残ります)`)) return;
-  postOvsGradedRows(ovsGradedState.rows.filter((_, k) => k !== i));
 }

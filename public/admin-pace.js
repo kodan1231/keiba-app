@@ -7,62 +7,18 @@
 // JRA公式「N年 重賞レース一覧」ページ(PDF)からの一括インポート。
 // 詳細はdocs/design/graded-races.md参照。horse_aliases管理と同じ構図。
 
+// 2026-12-29〜 中央・地方・海外の重賞を1つの表で出す(public/admin-grades.js の renderGradedList。足す・直す・消すもそちら)。ここは中央の重賞一覧を読むだけ。
+// 以前は表 #graded-races-table と入力欄 #graded-race-form をここで描いていた
 async function loadGradedRaces() {
-  const table = document.getElementById("graded-races-table");
-  if (!table) return;
-  const res = await authedFetch("/api/admin/graded-races");
-  if (!res.ok) { table.innerHTML = "<tr><td>読み込みに失敗しました</td></tr>"; setCollapsibleCount("graded-races-table", null); return; }
-  const data = await res.json();
-  const items = data.items || [];
-  setCollapsibleCount("graded-races-table", items.length);
-  if (!items.length) {
-    table.innerHTML = "<tr><td>登録済みの重賞はありません</td></tr>";
-    return;
+  try {
+    const res = await authedFetch("/api/admin/graded-races");
+    const data = res.ok ? await res.json().catch(() => null) : null;
+    gradedListState.jra = data ? data.items || [] : null;
+  } catch (e) {
+    console.error("graded races load failed", e);
+    gradedListState.jra = null;
   }
-  table.innerHTML = `
-    <thead><tr><th>レース名</th><th>グレード</th><th>障害</th><th>開催月日</th><th>参考情報</th><th></th></tr></thead>
-    <tbody>
-      ${items.map((g) => {
-        const ref = [g.track, g.course_type, g.distance ? `${g.distance}m` : null, g.age_condition]
-          .filter(Boolean).join(" / ");
-        return `
-        <tr data-id="${g.id}">
-          <td>${escapeHtml(g.name)}</td>
-          <td>${escapeHtml(g.grade)}</td>
-          <td>${g.is_jump ? "○" : "—"}</td>
-          <td>${escapeHtml(g.schedule_md || "—")}</td>
-          <td>${escapeHtml(ref || "—")}</td>
-          <td>
-            <div class="row-actions">
-              <button type="button" class="ghost-btn graded-race-edit-btn">編集</button>
-              <button type="button" class="icon-btn delete graded-race-delete-btn" title="削除">×</button>
-            </div>
-          </td>
-        </tr>`;
-      }).join("")}
-    </tbody>
-  `;
-  table.querySelectorAll(".graded-race-edit-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.closest("tr")?.dataset.id;
-      const item = items.find((g) => String(g.id) === id);
-      if (item) prefillGradedRaceForm(item);
-    });
-  });
-  table.querySelectorAll(".graded-race-delete-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.closest("tr")?.dataset.id;
-      if (!id) return;
-      if (!confirm("この重賞マスタを削除しますか？")) return;
-      const res2 = await authedFetch(`/api/admin/graded-races/${encodeURIComponent(id)}`, { method: "DELETE" });
-      if (!res2.ok) {
-        const data2 = await res2.json().catch(() => ({}));
-        alert(data2.error || "削除に失敗しました。");
-        return;
-      }
-      await loadGradedRaces();
-    });
-  });
+  renderGradedList();
 }
 
 // 過去10年の登録状況(2026-11-13追加。docs/design/graded-races.md「登録状況」)。
@@ -158,86 +114,6 @@ function setupGradedCoverage() {
   details.addEventListener("toggle", () => { if (details.open) loadGradedCoverage(); });
   document.getElementById("graded-coverage-missing-only")?.addEventListener("change", renderGradedCoverage);
   document.getElementById("graded-coverage-sort")?.addEventListener("change", renderGradedCoverage);
-}
-
-// 編集中の行。手入力フォームに無い参考情報(競馬場・コース・距離・年齢条件)を
-// PUT時にそのまま送り返して保持するために使う(PUTは全項目を上書きするため、
-// 送らないとPDFインポートで入った参考情報が消える。2026-10-02に開催月日の項目を
-// 追加した際にあわせて修正)。
-let editingGradedRace = null;
-
-function prefillGradedRaceForm(item) {
-  editingGradedRace = item;
-  document.getElementById("graded-race-id").value = item.id;
-  document.getElementById("graded-race-schedule").value = item.schedule_md || "";
-  document.getElementById("graded-race-name").value = item.name;
-  document.getElementById("graded-race-grade").value = item.grade;
-  document.getElementById("graded-race-jump").checked = !!item.is_jump;
-  const cancelBtn = document.getElementById("graded-race-cancel-btn");
-  const submitBtn = document.getElementById("graded-race-submit-btn");
-  if (cancelBtn) cancelBtn.hidden = false;
-  if (submitBtn) submitBtn.textContent = "更新";
-  document.getElementById("graded-race-name").scrollIntoView({ behavior: "smooth", block: "center" });
-}
-
-function resetGradedRaceForm() {
-  editingGradedRace = null;
-  document.getElementById("graded-race-id").value = "";
-  document.getElementById("graded-race-schedule").value = "";
-  document.getElementById("graded-race-name").value = "";
-  document.getElementById("graded-race-grade").value = "G1";
-  document.getElementById("graded-race-jump").checked = false;
-  const cancelBtn = document.getElementById("graded-race-cancel-btn");
-  const submitBtn = document.getElementById("graded-race-submit-btn");
-  if (cancelBtn) cancelBtn.hidden = true;
-  if (submitBtn) submitBtn.textContent = "登録";
-}
-
-function setupGradedRaceForm() {
-  const form = document.getElementById("graded-race-form");
-  const messageEl = document.getElementById("graded-race-form-message");
-  const cancelBtn = document.getElementById("graded-race-cancel-btn");
-  if (!form) return;
-
-  cancelBtn?.addEventListener("click", () => resetGradedRaceForm());
-
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const id = document.getElementById("graded-race-id").value;
-    const name = document.getElementById("graded-race-name").value.trim();
-    const grade = document.getElementById("graded-race-grade").value;
-    const is_jump = document.getElementById("graded-race-jump").checked;
-    const schedule_md = document.getElementById("graded-race-schedule").value.trim();
-    if (!name) return;
-
-    const submitBtn = form.querySelector('button[type="submit"]');
-    submitBtn.disabled = true;
-    messageEl.hidden = true;
-
-    const ref = id && editingGradedRace ? {
-      track: editingGradedRace.track,
-      course_type: editingGradedRace.course_type,
-      distance: editingGradedRace.distance,
-      age_condition: editingGradedRace.age_condition,
-    } : {};
-    const body = JSON.stringify({ name, grade, is_jump, schedule_md, ...ref });
-    const res = id
-      ? await authedFetch(`/api/admin/graded-races/${encodeURIComponent(id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body })
-      : await authedFetch("/api/admin/graded-races", { method: "POST", headers: { "Content-Type": "application/json" }, body });
-    const data = await res.json().catch(() => ({}));
-
-    messageEl.hidden = false;
-    if (res.ok) {
-      messageEl.className = "submit-message success";
-      messageEl.textContent = id ? `「${name}」を更新しました。` : `「${name}」(${grade})を登録しました。`;
-      resetGradedRaceForm();
-      await loadGradedRaces();
-    } else {
-      messageEl.className = "submit-message error";
-      messageEl.textContent = data.error || "登録に失敗しました。";
-    }
-    submitBtn.disabled = false;
-  });
 }
 
 // JRA公式「N年 重賞レース一覧」ページ(PDF)を選択すると、その場でクライアント側解析
@@ -1106,7 +982,6 @@ async function onReady() {
   setupNetkeibaBookmarklet();
   setupD1UsageButton();
   setupServiceGuardForm();
-  setupGradedRaceForm();
   setupGradedRacesImport();
   setupGradedCoverage();
   setupTrainerAliasForm();
