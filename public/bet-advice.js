@@ -92,6 +92,7 @@ export function betAdviceOf({ local, graded = false, rough, confidence, table = 
       wide,
       races: Number(c.n) || 0,
       skip: c.skip || null,
+      pass: c.pass === true, // 見送り推奨(2026-12-29。選んだ配分でも前半・後半のどちらかが回収率100%未満)
       bets,
       // 予算の配分(2026-12-29〜 表が組ごとに選ぶ。無ければ 6:4)と、その配分で買ったときの過去の回収率・的中率(plan)
       shares: adviceSharesOf(c, bets.length),
@@ -106,6 +107,7 @@ export function betAdviceOf({ local, graded = false, rough, confidence, table = 
     wide: ADVICE_WIDE,
     races: a.n,
     skip: a.skip || null,
+    pass: false,
     bets: a.bets.map(([text, ret, points]) => ({ text, ret, points, kind: KIND_OF[text] || null })),
     shares: adviceSharesOf(null, a.bets.length),
     plan: null,
@@ -146,6 +148,12 @@ export function adviceBetText(kind, wide = ADVICE_WIDE) {
   return wide > ADVICE_WIDE ? t.replace("仮想2〜4位", `仮想2〜${wide + 1}位`) : t;
 }
 const SKIP_THIN = "人気どおりに収まりやすく妙味が薄い。見送りか少額";
+// 見送り推奨(2026-12-29 ユーザー要望「100%に届かない組は見送り推奨と強く出して」): 選んだ配分でも前半・後半のどちらかの回収率が ADVICE_PASS_RET% 未満の組。
+// 手元の試算(2026-12-26 まで約2.1万レース)では、両方の期間で100%を超える組み合わせがあるのは中央 荒・中・中央の重賞 無印・中/無印・高の3組だけ
+export const ADVICE_PASS_RET = 100;
+export function advicePassText(plan) {
+  return `見送り推奨: いちばんよい買い方でも過去の回収率が前半 ${plan.a}%・後半 ${plan.b}%で100%に届かず、買い続けると損になりやすい組です`;
+}
 const ORDERED_BETS = new Set(["umatan", "sanrentan"]);
 
 export function isAdviceTable(t) {
@@ -242,8 +250,9 @@ export function buildAdviceTable(rows) {
         share = pick.share;
         plan = { ret: pick.all, hit: pick.hit, a: pick.a, b: pick.b };
       }
-      const skip = c.n < ADVICE_MIN_RACES ? FEW : plan && plan.ret < ADVICE_SKIP_RET ? SKIP_THIN : null;
-      const cell = { n: c.n, skip, bets, share, plan, all };
+      const pass = Boolean(plan && (plan.a < ADVICE_PASS_RET || plan.b < ADVICE_PASS_RET)) || !plan;
+      const skip = pass && plan ? advicePassText(plan) + (c.n < ADVICE_MIN_RACES ? `(${FEW})` : "") : c.n < ADVICE_MIN_RACES ? FEW : plan && plan.ret < ADVICE_SKIP_RET ? SKIP_THIN : null;
+      const cell = { n: c.n, skip, pass, bets, share, plan, all };
       out[area][key] = isGraded ? { ...cell, wide: ADVICE_GRADED_WIDE, trim: ADVICE_TRIM } : cell;
       // 選び方の確かめ(中央・地方だけ): 前半で選んで後半で買ったときの、今までの選び方(回収率の高い2つ・6:4)と新しい選び方の比べ
       if (!isGraded && list.length >= 20) {
@@ -322,7 +331,7 @@ function chooseByReturn(list) {
 export function adviceTableForClient(t) {
   if (!isAdviceTable(t)) return null;
   // share・plan(2026-12-29。予算の配分と、その配分での過去の回収率・的中率)
-  const strip = (m) => Object.fromEntries(Object.entries(m).map(([k, c]) => { const o = { n: c.n, skip: c.skip || null, bets: c.bets }; if (c.wide) o.wide = c.wide; if (c.share) o.share = c.share; if (c.plan) o.plan = c.plan; return [k, o]; }));
+  const strip = (m) => Object.fromEntries(Object.entries(m).map(([k, c]) => { const o = { n: c.n, skip: c.skip || null, bets: c.bets }; if (c.pass) o.pass = true; if (c.wide) o.wide = c.wide; if (c.share) o.share = c.share; if (c.plan) o.plan = c.plan; return [k, o]; }));
   return { v: t.v, computed_at: t.computed_at || null, jra: strip(t.jra), nar: strip(t.nar), graded: t.graded && typeof t.graded === "object" ? strip(t.graded) : null };
 }
 

@@ -3862,6 +3862,12 @@ body.deep-link-purchase .buy-step { visibility: hidden; }
 .pace-advice-head .race-signal-badge { margin-left: 2px; }
 .pace-advice-plain { font-weight: 400; color: var(--ink-soft); }
 .pace-advice-skip { margin: 4px 0 0; color: #a0442c; }
+/* 見送り推奨(2026-12-29。過去の回収率が前半・後半のどちらかで100%未満の組) */
+.pace-advice-pass { margin: 6px 0 2px; padding: 6px 10px; border: 2px solid #c0392b; border-radius: 6px; background: #fdecea; color: #8e2a1f; }
+.pace-advice-pass b { font-size: 1.05em; margin-right: 8px; }
+.pace-advice-pass-ref { margin: 4px 0 0; }
+.pace-advice-bets.is-pass { opacity: 0.6; }
+.bet-advice-pass { color: #c0392b; font-weight: bold; }
 .pace-advice-bets { margin: 4px 0 0; padding-left: 1.2em; }
 .pace-advice-bets li { margin: 1px 0; }
 .pace-confidence-high { color: #2e7d4f; font-weight: 700; }

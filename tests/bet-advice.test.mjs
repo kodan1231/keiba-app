@@ -74,8 +74,8 @@ test("adviceReturnsOf: 払戻と突き合わせる(馬連は順不同・3連単�
   assert.equal(r.trio, undefined); // 3連複の払戻が無いレースは数えない
 });
 
-test("buildAdviceTable: 回収率の高い順に2つ・150件未満は「少ない」・1位85%未満は見送り", async () => {
-  const { buildAdviceTable, betAdviceOf } = await import("../public/bet-advice.js");
+test("buildAdviceTable: 150件未満は「少ない」・前半か後半が回収率100%未満なら見送り推奨(2026-12-29)", async () => {
+  const { buildAdviceTable, betAdviceOf, adviceTableForClient } = await import("../public/bet-advice.js");
   const rows = [];
   for (let i = 0; i < 200; i++) rows.push({ local: false, sig: "硬", conf: "高", returns: { tan: { pts: 1, ret: i % 2 ? 0 : 240 }, fuku: { pts: 1, ret: 110 }, st: { pts: 6, ret: i % 10 ? 0 : 6000 } } });
   for (let i = 0; i < 20; i++) rows.push({ local: true, sig: "", conf: "", returns: { fuku: { pts: 1, ret: 70 } } });
@@ -86,7 +86,10 @@ test("buildAdviceTable: 回収率の高い順に2つ・150件未満は「少な�
   assert.deepEqual(c.bets.map((b) => b[0]), ["tan", "fuku"]); // 単勝120%・複勝110%・3連単100%
   assert.equal(c.bets[0][1], 120);
   assert.equal(c.skip, null);
-  assert.equal(t.nar["|"].skip, "過去のレースが少ない");
+  // 2026-12-29〜 回収率70%(100%未満)の組は見送り推奨。レースが少ないことも添える
+  assert.match(t.nar["|"].skip, /^見送り推奨: .*過去のレースが少ない/);
+  assert.equal(t.nar["|"].pass, true);
+  assert.equal(c.pass, false);
   const a = betAdviceOf({ local: false, rough: { level: "硬" }, confidence: { level: "高" }, table: t });
   assert.equal(a.bets[0].text, "単勝 仮想1位");
   assert.equal(a.bets[0].kind, "tan");
@@ -95,7 +98,12 @@ test("buildAdviceTable: 回収率の高い順に2つ・150件未満は「少な�
   assert.equal(betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" }, table: t }), null);
   assert.ok(betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" } }).bets.length > 0);
   const thin = buildAdviceTable(Array.from({ length: 160 }, () => ({ local: false, sig: "", conf: "高", returns: { fuku: { pts: 1, ret: 80 } } })));
-  assert.match(thin.jra["|高"].skip, /見送り/);
+  assert.match(thin.jra["|高"].skip, /^見送り推奨: .*前半 80%・後半 80%/);
+  assert.equal(thin.jra["|高"].pass, true);
+  const tp = betAdviceOf({ local: false, rough: { level: "" }, confidence: { level: "高" }, table: thin });
+  assert.equal(tp.pass, true);
+  assert.equal(adviceTableForClient(thin).jra["|高"].pass, true);
+  assert.equal(adviceTableForClient(t).jra["硬|高"].pass, undefined);
 });
 
 test("adviceBetCombos: 10種類すべてが買い目の文どおりの軸・相手・券種になる(2026-12-23 確認)", async () => {

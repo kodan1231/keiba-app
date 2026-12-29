@@ -212,9 +212,9 @@ function paceAdviceHtml(a) {
   const minYen = canBuy ? adviceMinYen(a) : 0;
   return `<div class="pace-advice">
       <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(loadAdviceBudget())}"><span class="cart-yen-suffix">00円</span></span>${minYen ? `<span class="ticket-sub pace-advice-min">最低 ${minYen.toLocaleString()}円</span>` : ""}<button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
-      ${a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
+      ${a.pass ? `<p class="pace-advice-pass"><b>見送り推奨</b>${a.skip ? `<span>${escapeHtml(a.skip.replace(/^見送り推奨: /, ""))}</span>` : ""}</p>` : a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
       ${a.graded_note ? `<p class="ticket-sub">${escapeHtml(a.graded_note)}</p>` : ""}
-      ${bets ? `<ul class="pace-advice-bets">${bets}</ul>` : ""}${planNote}
+      ${bets ? `${a.pass ? `<p class="ticket-sub pace-advice-pass-ref">買うなら(参考)</p>` : ""}<ul class="pace-advice-bets${a.pass ? " is-pass" : ""}">${bets}</ul>` : ""}${planNote}
     </div>`;
 }
 
