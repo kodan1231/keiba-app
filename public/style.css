@@ -606,13 +606,16 @@ textarea { resize: vertical; }
 
 /* ---------- 個人成績の総括(2026-12-29。stats-summary.js) ---------- */
 .overall-value small { font-size: 12px; font-weight: 400; color: var(--ink-soft); margin-left: 2px; }
-#summary-period { margin-bottom: 6px; }
+#summary-period, #summary-region { margin-bottom: 6px; }
 .summary-block { margin-top: 22px; }
 .summary-list { margin: 0; padding-left: 1.3em; line-height: 1.8; font-size: 14px; }
 .summary-list b { font-family: var(--font-mono); }
 .summary-whatif { margin-bottom: 8px; }
 .summary-whatif td:nth-child(n+2), .summary-whatif th:nth-child(n+2) { text-align: right; font-family: var(--font-mono); }
 .summary-whatif .summary-actual td { color: var(--ink-soft); }
+.summary-mini { margin-bottom: 8px; }
+.summary-mini td:nth-child(n+2), .summary-mini th:nth-child(n+2) { text-align: right; font-family: var(--font-mono); }
+.summary-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 
 /* ---------- 総合成績: 購入比率バー ---------- */
 .ratio-block { margin-top: 28px; }

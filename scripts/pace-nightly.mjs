@@ -967,7 +967,8 @@ async function computeAndSaveUserRanking() {
 }
 
 // 総括の本体。買ったレースの結果(人気・着順・払戻レート)は写し(nightlyData)から。写しが無い回(ランキングだけの回)は、
-// 買ったレースだけを id で読む(90件ずつ。100バインド上限。races と race_results を買ったレースの数だけ。数千〜数万行)
+// 買ったレースだけを id で読む(90件ずつ。100バインド上限。races と race_results を買ったレースの数だけ。数千〜数万行)。
+// ◎との比較(2026-12-29)のため、結果登録の直前の推奨馬の印(race_pick_records。主キー)も買ったレースだけ 90件ずつ読む(買ったレースの数まで。数千行)
 async function computeAndSaveUserSummaries(tickets, imported, cancelled, today) {
   const { computeUserSummaries, buildSummaryRaceInfo } = await import("../functions/api/_lib/user-summary.js");
   const { loadGradedRaceMap } = await import("../functions/api/_lib/race-classification.js");
@@ -983,13 +984,19 @@ async function computeAndSaveUserSummaries(tickets, imported, cancelled, today) 
     for (let i = 0; i < ids.length; i += 90) {
       const part = ids.slice(i, i + 90);
       const q = part.map(() => "?").join(",");
-      const r1 = await d1.prepare(`SELECT id, race_date, track, race_name, class_flags, payouts FROM races WHERE id IN (${q})`).bind(...part).all();
+      const r1 = await d1.prepare(`SELECT id, race_date, track, race_name, class_flags, course_type, distance, payouts FROM races WHERE id IN (${q})`).bind(...part).all();
       for (const r of r1.results || []) races.set(Number(r.id), r);
-      const r2 = await d1.prepare(`SELECT race_id, horse_number, status, finish_position, win_popularity FROM race_results WHERE race_id IN (${q})`).bind(...part).all();
+      const r2 = await d1.prepare(`SELECT race_id, horse_number, status, finish_position, win_popularity, win_odds FROM race_results WHERE race_id IN (${q})`).bind(...part).all();
       results.push(...(r2.results || []));
     }
   }
-  const info = buildSummaryRaceInfo(races, results, await loadGradedRaceMap(d1));
+  const picks = new Map();
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const r = await d1.prepare(`SELECT race_id, marks FROM race_pick_records WHERE race_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    for (const x of r.results || []) { try { picks.set(Number(x.race_id), JSON.parse(x.marks)); } catch { /* 壊れた行は使わない */ } }
+  }
+  const info = buildSummaryRaceInfo(races, results, await loadGradedRaceMap(d1), picks);
   const map = computeUserSummaries({ tickets, imported, info, cancelled, today });
   const summaries = [...map].map(([user_id, summary]) => ({ user_id, summary }));
   await api("/api/cron/user-summary", { method: "POST", body: JSON.stringify({ summaries }) });

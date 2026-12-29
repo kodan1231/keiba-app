@@ -6,7 +6,7 @@ import { USER_SUMMARY_PREFIX, USER_SUMMARY_VERSION } from "../_lib/user-summary.
 //   { summaries: [{ user_id, summary: { v, from, to, recent_from, all, recent } }] } → { ok, saved, computed_at }
 // D1: 書き込みは利用者1人につき app_settings の1行(登録者の数。200件ずつまとめて)。読み取りは無し
 const MAX_USERS = 5000;
-const MAX_BYTES = 200000; // 1人分の上限(今は約7KB)
+const MAX_BYTES = 200000; // 1人分の上限(今は約20KB。全体・中央・地方 × 全期間・直近3か月)
 export async function onRequestPost(context) {
   const { data, error } = await readJsonBody(context.request);
   if (error) return error;
