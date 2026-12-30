@@ -16,6 +16,16 @@ import { timeTextToSeconds } from "../../functions/api/_lib/graded-race-search.j
 import * as jt from "../../functions/api/_lib/jra-transfer.js";
 import { pickRecommended } from "../../public/recommend-marks.js";
 
+// アプリのファイルの1か所だけを変えた写しを作って読み込む(試算だけに使い、終わったら消す)
+async function variantOf(file, pairs, tag) {
+  const src = new URL(`../../functions/api/_lib/${file}`, import.meta.url);
+  let s = fs.readFileSync(src, "utf8");
+  for (const [a, b] of pairs) { if (s.split(a).length !== 2) throw new Error(`${file}: 変える所が1つでない ${a}`); s = s.replace(a, b); }
+  const out = new URL(`../../functions/api/_lib/.eval-${tag}-${process.pid}.js`, import.meta.url);
+  fs.writeFileSync(out, s);
+  try { return await import(out.href); } finally { fs.unlinkSync(out); }
+}
+const ngFree = await variantOf("nar-grades.js", [["round1(Math.min(12, Math.max(2, 4 + uOf(k) / beta)))", "round1(4 + uOf(k) / beta)"]], "free");
 const [, , FILE, TMP = path.join(os.tmpdir(), "class-eval"), CHILD] = process.argv;
 fs.mkdirSync(TMP, { recursive: true });
 const { snap, reason } = readSnapshotFile(FILE, Date.parse(process.env.NOW || new Date().toISOString()) - 3 * 86400000);
@@ -115,20 +125,20 @@ function jointLevels(until, scoreOf) {
   return { beta, runs: N, n: nAll, level: beta > 0 ? Object.fromEntries([...keys].map((k) => [k, Math.round((4 + (pos.has(k) ? u[pos.get(k)] : 0) / beta) * 100) / 100])) : {} };
 }
 const RANK = (x) => x.rank;
-const TIME = (x) => (x.lose == null ? null : -Math.min(x.lose, 6)); // 6秒/1000m で頭打ち
 
 // ---- 段の組 ----
 const until = (d) => ({ races: new Map([...races].filter(([, r]) => String(r.race_date) < d)), results: results.filter((x) => String(races.get(Number(x.race_id))?.race_date) < d) });
 function levelSets(cut) {
   const tr = until(cut);
   const cur = ng.computeGradeLevels(tr.races, tr.results, NAR_ROWS, { raceClassOf });
-  const jr = jointLevels(cut, RANK), jtm = jointLevels(cut, TIME);
-  const base = ng.narGradesContext(null, cur, {}, null);
+  const jr = jointLevels(cut, RANK);
+  const base = ng.narGradesContext(null, cur, {}, null); // アプリの計算そのもの(条件戦は新しい計算・重賞は今のまま)
+  const free = ngFree.computeGradeLevels(tr.races, tr.results, NAR_ROWS, { raceClassOf });
   const over = (j) => {
     const f = (sys, o) => Object.fromEntries(Object.entries(o).map(([g, v]) => [g, j.level[`${sys}:${g}`] ?? v]));
     return { ...base, jra: f("jra", base.jra), levels: f("nar", base.levels), ovs: f("ovs", base.ovs), cond: Object.fromEntries(Object.entries(base.cond).map(([k, v]) => [k, j.level[k] ?? v])) };
   };
-  return { cur, jr, jtm, nar: { before: { ...base, cond: null }, placeholder: { ...base, cond: { ...COND_DEFAULTS } }, auto: base, joint: over(jr), time: over(jtm) } };
+  return { cur, free, jr, nar: { before: { ...base, cond: null }, joint: over(jr), auto: base, free: { ...ng.narGradesContext(null, free, {}, null), cond: base.cond } } };
 }
 const LV = (nar, k) => { if (!k) return null; const [s, g] = k.split(":"); if (s === "jra" && nar.jra[g] != null) return nar.jra[g]; if (s === "nar") return nar.levels[g] ?? null; if (s === "ovs") return nar.ovs[g] ?? null; return (nar.cond || {})[k] ?? null; };
 
@@ -175,7 +185,7 @@ if (CHILD) {
     weightsOf: await loadPaceWeightsResolver(D), gradedMap: new Map(), gradedPastOf: () => null, courseBiasFor: (r) => courseBiasOf(bias, {}, r), transferFor, onScored,
   });
   let auto = null;
-  if (variant !== "before" && variant !== "placeholder") {
+  if (variant !== "before") {
     await run((r) => { const t = jt.transferTargetOf(r, nar); return t ? { target: t, points: Object.fromEntries(jt.TRANSFER_PREVS.map(([p]) => [p, [0, 0]])) } : null; },
       (r, horses) => { const target = jt.transferTargetOf(r, nar); if (target && String(r.race_date) < cut) transferRows.push({ date: r.race_date, target, horses }); });
     auto = jt.computeTransfer(transferRows, { cond: nar.cond, jra: nar.jra });
@@ -205,13 +215,13 @@ const pct = (v) => (Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : "—");
 const f2 = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : "—");
 console.log(`写し: ${snap.saved_at} レース${races.size}件・着順${results.length}行・${dates[0]}〜${dates[dates.length - 1]}`);
 
-console.log("\n# 1. 全期間で試算した格の段(本番で使う形。OP=4・G1=8)\n格 | 仮の既定 | 今の自動 | 全部まとめて(着順) | 全部まとめて(タイム差) | 馬の数");
+console.log("\n# 1. 全期間で試算した格の段(本番で使う形。OP=4・G1=8)\n格 | 既定(試算値) | 新(アプリの計算) | 重賞の上下限なし | 前回の表の段 | 馬の数");
 {
   const L = levelSets("9999");
   const def = ng.narGradesContext(null, null, {}, null);
-  const autoLv = (k) => { const [s, g] = k.split(":"); return L.cur.cond.levels[k] ? L.cur.cond.levels[k].level : L.cur[s]?.[g]?.level; };
-  for (const k of ORDER) console.log([nameOf(k), LV(def, k), autoLv(k) ?? "—", L.jr.level[k] ?? "—", L.jtm.level[k] ?? "—", L.jr.n.get(k) || 0].join(" | "));
-  console.log(`傾き 重賞の組 ${L.cur.beta}・条件戦 ${L.cur.cond.beta}・着順 ${f2(L.jr.beta, 4)}・タイム差 ${f2(L.jtm.beta, 4)}`);
+  const autoLv = (k, c = L.cur) => { const [s, g] = k.split(":"); return c.cond.levels[k] ? c.cond.levels[k].level : c[s]?.[g]?.level; };
+  for (const k of ORDER) console.log([nameOf(k), LV(def, k), autoLv(k) ?? "—", autoLv(k, L.free) ?? "—", L.jr.level[k] ?? "—", L.jr.n.get(k) || 0].join(" | "));
+  console.log(`傾き 重賞の組 ${L.cur.beta}・条件戦 ${L.cur.cond.beta}・着順 ${f2(L.jr.beta, 4)}`);
 }
 
 console.log("\n# 2. 前走中央 → 今回の地方の級(実績)。前走の着順の上位半分・下位半分ごと。3着内の期待 = 頭数から見た平均\n前走 | 今回 | 上位半分: 頭数・3着内・1〜3番人気 | 下位半分: 頭数・3着内・1〜3番人気 | 期待");
@@ -225,7 +235,7 @@ for (const p of ["jra:maiden", "jra:1win", "jra:2win", "jra:3win", "jra:OP"]) fo
 console.log("\n# 3. 段の表そのものの検証: 前走の着順と段の差から、次走の着順の割合を当てる(試す期間。格が変わった走だけ。説明できた割合 R²。大きいほど良い)");
 {
   const CATS = { "全部": () => true, "中央の条件戦の中": (a, b) => /^jra:(maiden|\dwin)/.test(a) && /^jra:(maiden|\dwin)/.test(b), "中央の OP・重賞が絡む": (a, b) => /^jra:(G|L|OP)/.test(a) || /^jra:(G|L|OP)/.test(b), "地方の条件戦の中": (a, b) => /^[SO]:/.test(a) && /^[SO]:/.test(b), "地方の重賞が絡む": (a, b) => /^nar:/.test(a) || /^nar:/.test(b), "中央 → 地方": (a, b) => /^jra/.test(a) && !/^(jra|ovs)/.test(b), "地方 → 中央": (a, b) => !/^(jra|ovs)/.test(a) && /^jra/.test(b), "中央未勝利 → 地方C級": (a, b) => a === "jra:maiden" && /:C/.test(b) };
-  const sets = ["none", "placeholder", "auto", "joint", "time"], label = { none: "段なし", placeholder: "仮の既定", auto: "今の自動", joint: "全部(着順)", time: "全部(タイム差)" };
+  const sets = ["none", "joint", "auto", "free", "def"], label = { none: "段なし", joint: "前回の表の段", auto: "新(重賞は今のまま)", free: "新+重賞の上下限なし", def: "既定(試算値)" };
   const err = Object.fromEntries(Object.keys(CATS).map((c) => [c, Object.fromEntries(sets.map((s) => [s, { e: 0, t: [], n: 0 }]))]));
   for (const [cut, end] of FOLDS) {
     const S = levelSets(cut).nar;
@@ -234,7 +244,7 @@ console.log("\n# 3. 段の表そのものの検証: 前走の着順と段の差�
     // 仮の既定は、重賞も既定の段にする(表そのものを比べる)
     const def = ng.narGradesContext(null, null, {}, null);
     for (const s of sets) {
-      const nar = s === "placeholder" ? def : S[s];
+      const nar = s === "def" ? def : S[s];
       const X = (a, b) => (s === "none" ? [1, a.rank] : [1, a.rank, LV(nar, a.k) - LV(nar, b.k)]);
       const tr = pairs.filter(([, b]) => b.d < cut), te = pairs.filter(([a, b]) => b.d >= cut && a.k !== b.k);
       const m = s === "none" ? 2 : 3, A = Array.from({ length: m }, () => new Array(m).fill(0)), c = new Array(m).fill(0);
@@ -248,8 +258,8 @@ console.log("\n# 3. 段の表そのものの検証: 前走の着順と段の差�
 }
 
 // ---- レースの予想での比較 ----
-const VARS = ["before", "placeholder", "auto", "joint", "time"];
-const VL = { before: "変更前", placeholder: "仮の既定", auto: "今の自動", joint: "全部(着順)", time: "全部(タイム差)" };
+const VARS = ["before", "joint", "auto", "free"];
+const VL = { before: "変更前", joint: "前回の表の段", auto: "新(重賞は今のまま)", free: "新+重賞の上下限なし" };
 const jobs = VARS.flatMap((v) => FOLDS.map((_, i) => `${v},${i}`));
 const par = Number(process.env.PAR) || 3;
 console.log("");
@@ -276,7 +286,7 @@ const maps = Object.fromEntries(VARS.map((v) => [v, raceSet(v)]));
 const common = [...maps.before.keys()].filter((id) => VARS.every((v) => maps[v].has(id)));
 const kinds = new Map(common.map((id) => [id, maps.before.get(id)[3].map((h) => horseKind(id, h[0]))]));
 const movedAll = (id) => kinds.get(id).some(([a, b]) => a && b && a !== b);
-const SUB = { "全レース": () => true, "中央": (id) => !maps.before.get(id)[1], "地方": (id) => maps.before.get(id)[1], "地方で前走中央の馬がいるレース": (id) => maps.before.get(id)[1] && kinds.get(id).some(([a]) => a?.startsWith("jra:")), "格が変わった馬がいるレース": movedAll };
+const SUB = { "全レース": () => true, "中央": (id) => !maps.before.get(id)[1], "地方": (id) => maps.before.get(id)[1], "地方で前走中央の馬がいるレース": (id) => maps.before.get(id)[1] && kinds.get(id).some(([a]) => a?.startsWith("jra:")), "格が変わった馬がいるレース": movedAll, "地方の重賞が絡む馬がいるレース": (id) => kinds.get(id).some(([a, b]) => /^nar/.test(a || "") || /^nar/.test(b || "")) };
 const M = {
   "予想人気のずれ(番。小さいほど良い)": [(r) => mean(r[3].map((h) => Math.abs(h[1] - h[2]))), 1, 3],
   "1番人気の的中%": [(r) => (r[3].some((h) => h[1] === 1 && h[2] === 1) ? 1 : 0), 100, 2],
@@ -286,6 +296,7 @@ const M = {
 };
 for (const [sn, sf] of Object.entries(SUB)) {
   const ids = common.filter(sf);
+  if (ids.length >= 30) console.log(`\n### ${sn}: 前回の表の段との差(新 / 新+重賞の上下限なし)\n` + Object.entries(M).map(([mn, [mf, s, dg]]) => { const b = ids.map((id) => mf(maps.joint.get(id))); return `${mn}: ${["auto", "free"].map((v) => fmtCi(diffCi(ids.map((id) => mf(maps[v].get(id))), b), s, dg)).join(" / ")}`; }).join("\n"));
   console.log(`\n## ${sn}(${ids.length}レース)\n指標 | ${VARS.map((v) => VL[v]).join(" | ")}`);
   if (ids.length < 30) continue;
   for (const [mn, [mf, s, dg]] of Object.entries(M)) {
@@ -313,31 +324,33 @@ console.log("\n# 5. 馬ごとの予想のずれ(格の動きの種類ごと)。�
 
 console.log("\n# 6. ◎〇△★の指数への加点(試す期間・地方。加点は学ぶ期間だけから)");
 {
-  const V = { "加点なし": [], "仮の点(1段2点)": [], "自動": [], "自動を前走の着順の上下で分ける": [] };
+  const SHRINKS = [0, 30, 60, 120, 240];
+  const jtOf = Object.fromEntries(await Promise.all(SHRINKS.map(async (v) => [v, await variantOf("jra-transfer.js", [["export const SHRINK = 60;", `export const SHRINK = ${v};`]], `shrink${v}`)])));
+  const V = Object.fromEntries(["加点なし", "計算前の点(新しい既定の段で1段2点・上限6)", ...SHRINKS.map((v) => `自動・寄せる強さ${v}${v === 60 ? "(今)" : ""}`)].map((k) => [k, []]));
   const NV = Object.keys(V);
   const rowsAll = [];
   FOLDS.forEach(([cut, end], fi) => {
     const S = levelSets(cut).nar.auto;
     const all = data.before[fi].idx.filter((r) => r[1]).map(([id, target, hs]) => {
       const run = (runnersOf.get(id) || []).filter((x) => x.horse_number != null);
-      return { id, target, date: String(races.get(id).race_date), run, horses: hs.map(([ax, pa, prev, fin], i) => ({ ax, pa, prev, fin, bad: (prevRun.get(`${id}|${run[i]?.horse_key}`)?.rank ?? 0) < 0.5 })) };
+      return { id, target, date: String(races.get(id).race_date), run, horses: hs.map(([ax, pa, prev, fin]) => ({ ax, pa, prev, fin })) };
     });
     const tr = all.filter((r) => r.date < cut);
     const o = { cond: S.cond, jra: S.jra };
-    const only = (bad) => tr.map((r) => ({ ...r, horses: r.horses.map((h) => (h.prev && h.bad !== bad ? { ...h, prev: null } : h)) }));
-    const A = jt.computeTransfer(tr, o), up = jt.computeTransfer(only(false), o), lo = jt.computeTransfer(only(true), o);
+    const A = Object.fromEntries(SHRINKS.map((v) => [v, jtOf[v].computeTransfer(tr, o)]));
     if (fi === FOLDS.length - 1) {
-      console.log("組 | 頭数・実際/見込みの3着内 | 自動の点(軸/相手) | 上位半分だけ | 下位半分だけ");
-      for (const k of jt.TRANSFER_GROUPS) { const g = A.groups[k]; if (g.n >= 30) { const s = (x) => `${x.groups[k].n}頭 ${pct(x.groups[k].act)}/${pct(x.groups[k].exp)} ${x.groups[k].axis}/${x.groups[k].partner}(計算値 ${x.groups[k].raw_axis})`; console.log([k, `${g.n}・${pct(g.act)}/${pct(g.exp)}`, `${g.axis}/${g.partner}(計算値 ${g.raw_axis})`, s(up), s(lo)].join(" | ")); } }
-      console.log(`1段あたり: 全体 ${A.per_step.axis}・上位半分 ${up.per_step.axis}・下位半分 ${lo.per_step.axis}(軸の点)`);
+      console.log(`組 | 頭数・実際/見込みの3着内 | 計算値 | ${SHRINKS.map((v) => `強さ${v}`).join(" | ")}(軸の点)`);
+      for (const k of jt.TRANSFER_GROUPS) { const g = A[60].groups[k]; if (g.n >= 30) console.log([k, `${g.n}・${pct(g.act)}/${pct(g.exp)}`, g.raw_axis, ...SHRINKS.map((v) => A[v].groups[k].axis)].join(" | ")); }
+      console.log(`1段あたり(軸の点): ${A[60].per_step.axis}`);
     }
-    const bonus = [() => [0, 0], (k) => { const u = jt.transferUsedOf(k, null, null, COND_DEFAULTS, ng.JRA_LEVEL_DEFAULTS); return [u.axis, u.partner]; }, (k) => { const u = jt.transferUsedOf(k, A, null, S.cond, S.jra); return [u.axis, u.partner]; }, (k, bad) => { const u = jt.transferUsedOf(k, bad ? lo : up, null, S.cond, S.jra); return [u.axis, u.partner]; }];
+    const used = (k, au, cond, jra) => { const u = jt.transferUsedOf(k, au, null, cond, jra); return [u.axis, u.partner]; };
+    const bonus = [() => [0, 0], (k) => used(k, null, COND_DEFAULTS, ng.JRA_LEVEL_DEFAULTS), ...SHRINKS.map((v) => (k) => used(k, A[v], S.cond, S.jra))];
     for (const r of all.filter((x) => x.date >= cut && x.date < end && x.horses.some((h) => h.prev))) {
       let pay = {}; try { pay = JSON.parse(races.get(r.id).payouts) || {}; } catch { /* 払戻なし */ }
       const rate = (t, n) => (pay[t] || []).filter((p) => p.combo?.length === 1 && Number(p.combo[0]) === Number(n)).reduce((a, p) => a + (Number(p.rate) || 0), 0);
       rowsAll.push(r.id);
       bonus.forEach((bf, vi) => {
-        const hs = r.horses.map((h, i) => { const [a, p] = h.prev ? bf(`${r.target}|${h.prev}`, h.bad) : [0, 0]; return { horse_number: r.run[i].horse_number, axis: h.ax + a, partner: h.pa + p, fin: h.fin }; });
+        const hs = r.horses.map((h, i) => { const [a, p] = h.prev ? bf(`${r.target}|${h.prev}`) : [0, 0]; return { horse_number: r.run[i].horse_number, axis: h.ax + a, partner: h.pa + p, fin: h.fin }; });
         const top = pickRecommended(hs)[0].x, tot = hs.map((h) => h.axis + h.partner), a = 0.05, mx = Math.max(...tot), e = tot.map((t) => Math.exp((t - mx) * a)), Z = e.reduce((x, y) => x + y, 0), w = hs.findIndex((h) => h.fin === 1);
         V[NV[vi]].push([top.fin === 1 ? 1 : 0, top.fin >= 1 && top.fin <= 3 ? 1 : 0, rate("tan", top.horse_number) / 100, rate("fuku", top.horse_number) / 100, w >= 0 ? -Math.log(e[w] / Z) : 0]);
       });

@@ -1,0 +1,65 @@
+diff --git a/functions/api/_lib/class-levels.js b/functions/api/_lib/class-levels.js
+index 23b9c57..b82aed9 100644
+--- a/functions/api/_lib/class-levels.js
++++ b/functions/api/_lib/class-levels.js
+@@ -14,16 +14,18 @@ export const COND_GROUPS = [
+   { title: "南関東", grades: ["A1", "A2", "B1", "B2", "B3", "C1", "C2", "C3"].map((c) => [`S:${c}`, c]) },
+   { title: "地方のその他", grades: ["A", "B", "C"].map((c) => [`O:${c}`, c]) },
+ ];
++// 既定(2026-12-31〜): 本番の結果 約30.6万行での試算値(computeCondLevels と同じ計算)。A1 は15頭しかいないので A2 と同じ。
++// 2026-12-30 の仮の値(0.5刻み)は、試算で地方の予想を変更前より悪くした
+ export const COND_DEFAULTS = {
+-  "jra:3win": 3, "jra:2win": 2, "jra:1win": 1, "jra:maiden": 0,
+-  "S:A1": 3, "S:A2": 2.5, "S:B1": 2, "S:B2": 1.5, "S:B3": 1, "S:C1": 0.5, "S:C2": 0, "S:C3": -0.5,
+-  "O:A": 2, "O:B": 1, "O:C": -0.5,
++  "jra:3win": 3.2, "jra:2win": 1.1, "jra:1win": -1.1, "jra:maiden": -4.1,
++  "S:A1": 1.6, "S:A2": 1.6, "S:B1": 0.3, "S:B2": -1.5, "S:B3": -1.8, "S:C1": -4.3, "S:C2": -6.9, "S:C3": -8.9,
++  "O:A": -2.8, "O:B": -5.7, "O:C": -9.1,
+ };
+ export const COND_KEYS = Object.keys(COND_DEFAULTS);
+ export const COND_LABELS = Object.fromEntries(COND_GROUPS.flatMap((g) => g.grades));
+ export const COND_MIN_N = 30; // 自動の段を使う最低の馬の数(その格とほかの格の両方を走った馬)
+-export const COND_LEVEL_MIN = -3;
+-export const COND_LEVEL_MAX = 8;
++// 段に上下限は置かない(2026-12-31。以前の −3〜8 は根拠が無く、未勝利・C1〜C3・他地区の B・C が全部 −3 に張り付いて差が消えていた)。
++// 計算がおかしいときは値を丸めず、前の段を使う(keepCondIfBroken)
+ const NANKAN_LAST = { A: 2, B: 3, C: 3 };
+ const round1 = (v) => Math.round(v * 10) / 10;
+ 
+@@ -51,7 +53,7 @@ export function normalizeCondManual(input) {
+     if (!COND_KEYS.includes(k)) return { error: `条件戦に格「${k}」はありません` };
+     if (v === "" || v == null) continue;
+     const n = Number(v);
+-    if (!Number.isFinite(n) || n < COND_LEVEL_MIN || n > COND_LEVEL_MAX) return { error: `条件戦の ${COND_LABELS[k]} の段は${COND_LEVEL_MIN}〜${COND_LEVEL_MAX}の数で入れてください` };
++    if (!Number.isFinite(n)) return { error: `条件戦の ${COND_LABELS[k]} の段は数で入れてください` };
+     manual[k] = round1(n);
+   }
+   return { manual };
+@@ -179,11 +181,17 @@ export function computeCondLevels(runs, solve) {
+   const beta = u[pos.get("jra:G1")] / 4;
+   if (!(beta > 0.005)) return out; // 格が上がっても点が下がらない(データがおかしい)
+   out.beta = Math.round(beta * 10000) / 10000;
+-  for (const k of COND_KEYS) if (keys.has(k)) levels[k].level = round1(Math.min(COND_LEVEL_MAX, Math.max(COND_LEVEL_MIN, 4 + u[pos.get(k)] / beta)));
++  for (const k of COND_KEYS) if (keys.has(k)) levels[k].level = round1(4 + u[pos.get(k)] / beta);
+   smoothOrder(levels);
+   return out;
+ }
+ 
++// 計算がおかしい(格が上がっても着順の点が下がらない・数にならない)ときは、前の段を使う。→ { cond, kept }
++export function keepCondIfBroken(next, prev) {
++  const ok = (c) => Number.isFinite(c?.beta) && c.beta > 0 && Object.values(c.levels || {}).every((a) => a.level == null || Number.isFinite(a.level));
++  return !ok(next) && ok(prev) ? { cond: prev, kept: true } : { cond: next, kept: false };
++}
++
+ // 毎晩の揺れ止め: 前の段との差が step 未満の格は前の段のまま
+ export function stickyCondLevels(next, prev, step) {
+   const levels = Object.fromEntries(Object.entries(next.levels).map(([k, a]) => {
+@@ -199,7 +207,7 @@ export function cleanCondLevels(src) {
+   if (!src || typeof src !== "object" || !src.levels || typeof src.levels !== "object") return null;
+   const levels = Object.fromEntries(COND_KEYS.map((k) => {
+     const a = src.levels[k];
+-    const ok = a && Number.isInteger(a.n) && a.n >= 0 && (a.level == null || (Number.isFinite(a.level) && a.level >= COND_LEVEL_MIN && a.level <= COND_LEVEL_MAX));
++    const ok = a && Number.isInteger(a.n) && a.n >= 0 && (a.level == null || Number.isFinite(a.level));
+     return [k, ok ? { level: a.level ?? null, n: a.n } : { level: null, n: 0 }];
+   }));
+   return { beta: Number.isFinite(src.beta) ? src.beta : null, runs: Number.isInteger(src.runs) ? src.runs : 0, levels };

@@ -25,6 +25,8 @@ jobs:
           fail-on-cache-miss: false
       # 購入の写し(暗号)は使わないので、読む前に消す
       - run: rm -f .nightly-snapshot/tickets.bin
+      # まだ本体に入れていないアプリ側の変更を、この試算の中だけで当てる
+      - run: git apply scripts/analysis/next.patch
       - run: node scripts/analysis/class-levels-eval.mjs .nightly-snapshot/data.json.gz
         env:
           PAR: "3"
