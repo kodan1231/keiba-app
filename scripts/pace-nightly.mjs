@@ -254,6 +254,10 @@ async function computeAndSaveGradeLevels(races, results, gradedMap, { sticky = f
     const ovs = await d1.prepare("SELECT id, field_size FROM races WHERE field_size IS NOT NULL").all();
     const sizes = new Map((ovs.results || []).map((r) => [Number(r.id), Number(r.field_size)]));
     let next = ng.computeGradeLevels(races, results, loaded.rows, { gradedMap, gradedRaceOf, raceClassOf, fieldSizeOf: (id) => sizes.get(id) });
+    const { keepCondIfBroken } = await import("../functions/api/_lib/class-levels.js");
+    const { cond, kept } = keepCondIfBroken(next.cond, loaded.auto?.cond);
+    if (kept) console.error("条件戦の格: 計算がおかしいので前の段を使う");
+    next = { ...next, cond };
     if (sticky) next = ng.stickyGradeLevels(next, loaded.auto);
     if (!DRY_RUN) await api("/api/cron/nar-grade-levels", { method: "POST", body: JSON.stringify({ levels: next }) });
     auto = next;

@@ -1,6 +1,7 @@
 // 対照表(格の段)と前走中央の加点の試算(2026-12-31 ユーザー要望「試算した結果・精度の差・全ての格」)。
 // 夜間の計算の写し(.nightly-snapshot/data.json.gz。公開されているレースと全着順だけ)を読むだけで、D1・秘密情報・アプリの API は使わない。何も保存しない。
 // 段・点・式は「学ぶ期間」だけで作り、その後の「試す期間」で比べる(2回)。比率は標準のまま・調教師と父は無し(写しに無いため)。
+// GitHub Actions で動かすときは、写しのキャッシュ(nightly-snapshot-v1-)を持ち帰って読む(2026-12-31 の試算の実行設定は消した)。
 // 使い方: node scripts/analysis/class-levels-eval.mjs <写し> [出力の一時フォルダ]
 import fs from "node:fs";
 import os from "node:os";

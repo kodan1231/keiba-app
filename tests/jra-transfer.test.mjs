@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { condKeyOf, resolveCondLevels, normalizeCondManual, COND_DEFAULTS, COND_GROUPS, cleanCondLevels, stickyCondLevels } from "../functions/api/_lib/class-levels.js";
+import { condKeyOf, resolveCondLevels, normalizeCondManual, COND_DEFAULTS, COND_GROUPS, cleanCondLevels, stickyCondLevels, keepCondIfBroken } from "../functions/api/_lib/class-levels.js";
 import { computeGradeLevels, narGradesContext, normalizeGradeManual } from "../functions/api/_lib/nar-grades.js";
 import { raceClassOf } from "../functions/api/_lib/race-classification.js";
 import { createFactorContext, computeRaceFactors, FACTOR_KEYS } from "../functions/api/_lib/race-factors.js";
@@ -26,11 +26,12 @@ test("条件戦の区分: 南関東は数字まで、その他は A・B・C、�
 test("使う段は手動 → 自動(30頭以上)→ 既定。中央の OP を直すと一緒に動き、ほかの系統を保存しても消えない", () => {
   const auto = { v: 2, cond: { levels: { "S:C1": { level: 0.8, n: 30 }, "S:C2": { level: 0.3, n: 29 } } } };
   const c = narGradesContext(null, auto, {}, { jra: {}, ovs: {}, cond: { "O:C": -1 } }).cond;
-  assert.deepEqual([c["S:C1"], c["S:C2"], c["O:C"], c["jra:1win"]], [0.8, COND_DEFAULTS["S:C2"], -1, 1]);
-  assert.equal(narGradesContext(null, null, {}, { jra: { OP: 4.5 }, ovs: {} }).cond["jra:1win"], 1.5);
+  assert.deepEqual([c["S:C1"], c["S:C2"], c["O:C"], c["jra:1win"]], [0.8, COND_DEFAULTS["S:C2"], -1, COND_DEFAULTS["jra:1win"]]);
+  assert.equal(narGradesContext(null, null, {}, { jra: { OP: 4.5 }, ovs: {} }).cond["jra:1win"], Math.round((COND_DEFAULTS["jra:1win"] + 0.5) * 10) / 10);
   assert.deepEqual(resolveCondLevels(null, null), COND_DEFAULTS);
   assert.ok(normalizeCondManual({ "S:Z": 1 }).error);
-  assert.ok(normalizeCondManual({ "S:C1": 9 }).error);
+  assert.deepEqual(normalizeCondManual({ "S:C3": "-12.5" }).manual, { "S:C3": -12.5 }); // 上下限は無い(2026-12-31)
+  assert.ok(normalizeCondManual({ "S:C1": "x" }).error);
   assert.deepEqual(normalizeGradeManual({ jra: {}, ovs: {}, cond: { "S:C1": "0.75", "S:C2": "" } }).gm.cond, { "S:C1": 0.8 });
 });
 
@@ -73,7 +74,9 @@ test("自動の段: 勝って上がる・負けて下がるの偏りがあって
   assert.equal(stickyCondLevels(out.cond, near, 0.2).levels["O:C"].level, near.levels["O:C"].level);
 });
 
-const nar = narGradesContext(null, null, {}, null);
+// 段は手動で固定する(既定の値を変えても計算の規則だけを確かめられるように)
+const FIXED = { "jra:3win": 3, "jra:2win": 2, "jra:1win": 1, "jra:maiden": 0, "S:A1": 3, "S:A2": 2.5, "S:B1": 2, "S:B2": 1.5, "S:B3": 1, "S:C1": 0.5, "S:C2": 0, "S:C3": -0.5, "O:A": 2, "O:B": 1, "O:C": -0.5 };
+const nar = narGradesContext(null, null, {}, { jra: {}, ovs: {}, cond: FIXED });
 test("加点の対象と使う点(手動 → 自動 × 倍率 → 段の差から)", () => {
   assert.equal(transferTargetOf(race("大井", "一般 C1"), nar), "S:C1");
   assert.equal(transferTargetOf(race("大井", "3歳"), nar), "none");
@@ -172,9 +175,9 @@ test("管理API・夜間の保存: 手動の点と条件戦の手動の段が残
   assert.equal((await adm.onRequestGet(ctx({}, { userId: 2 }))).status, 403);
   let d = await (await adm.onRequestGet(ctx({}))).json();
   assert.equal(d.auto, null);
-  assert.deepEqual(d.used["O:C|1win"], { axis: 3, partner: 3, src: "default" });
+  assert.deepEqual(d.used["O:C|1win"], { axis: 6, partner: 6, src: "default" }); // 既定の段で8段差 → 上限の6点
   d = await (await adm.onRequestPost(ctx({ rate: 0.5, points: { "O:C|2win": 8 } }))).json();
-  assert.deepEqual([d.used["O:C|2win"].axis, d.used["O:C|1win"].axis], [8, 1.5]);
+  assert.deepEqual([d.used["O:C|2win"].axis, d.used["O:C|1win"].axis], [8, 3]);
   assert.equal((await adm.onRequestPost(ctx({ rate: 9 }))).status, 400);
   const auto = computeTransfer([], { cond: nar.cond, jra: nar.jra });
   auto.ok = true;
@@ -196,4 +199,13 @@ test("管理API・夜間の保存: 手動の点と条件戦の手動の段が残
   assert.equal((await glCron.onRequestPost(ctx({ levels }, { isCron: true }))).status, 200);
   g = await (await gl.onRequestGet(ctx({}))).json();
   assert.deepEqual([g.cond.levels["S:C1"], g.cond.levels["O:C"], g.cond.auto["S:C1"].n], [0.9, -1, 50]);
+});
+
+test("条件戦の段: 下に離れた格も丸めず、計算がおかしい晩は前の段を使う(2026-12-31)", () => {
+  const good = { beta: 0.03, runs: 9, levels: { "S:C3": { level: -8.9, n: 600 } } };
+  assert.equal(cleanCondLevels(good).levels["S:C3"].level, -8.9);
+  const broken = { beta: null, runs: 9, levels: { "S:C3": { level: null, n: 600 } } };
+  assert.deepEqual(keepCondIfBroken(broken, good), { cond: good, kept: true });
+  assert.equal(keepCondIfBroken(good, good).kept, false);
+  assert.deepEqual(keepCondIfBroken(broken, null), { cond: broken, kept: false });
 });

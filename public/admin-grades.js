@@ -85,7 +85,7 @@ function renderGradeLevelsAdmin() {
       ${i === 0 ? `<th rowspan="${g.grades.length}" scope="rowgroup">${escapeHtml(g.title)}</th>` : ""}
       <td>${escapeHtml(label)}</td><td>${fmt(c.defaults?.[k])}</td><td>${fmt(a.level)}</td>
       <td>${a.n || 0}頭${a.n && a.n < c.min_n ? ' <small class="ticket-sub">(少ない)</small>' : ""}</td>
-      <td><input type="number" class="gl-manual" min="-3" max="8" step="0.1" value="${Number.isFinite(m) ? m : ""}" placeholder="自動"></td>
+      <td><input type="number" class="gl-manual" step="0.1" value="${Number.isFinite(m) ? m : ""}" placeholder="自動"></td>
       <td><b>${fmt(c.levels?.[k])}</b> <small class="ticket-sub">${[src, escapeHtml(condLevelName(k, c.levels))].filter(Boolean).join("・")}</small></td></tr>`;
   }).join("")).join("");
   const info = d.auto_info;
