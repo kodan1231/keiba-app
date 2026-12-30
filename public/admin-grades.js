@@ -37,6 +37,18 @@ function gradeLevelName(v) {
   return hi && lo ? `${lo[1]}と${hi[1]}の間` : lo ? `${lo[1]}より上` : hi ? `${hi[1]}より下` : "";
 }
 
+// 地方の級の段 → いちばん近い中央の条件戦の名前(中央の行は空)
+function condLevelName(k, levels) {
+  const v = levels?.[k];
+  if (!Number.isFinite(v) || k.startsWith("jra:")) return ""; // 中央の行は出さない
+  const names = [["jra:maiden", "未勝利"], ["jra:1win", "1勝"], ["jra:2win", "2勝"], ["jra:3win", "3勝"]].map(([c, n]) => [levels[c], n]);
+  names.push([gradeLevelsState.data?.jra?.levels?.OP, "OP"]);
+  const near = names.filter(([l]) => Number.isFinite(l)).sort((a, b) => Math.abs(a[0] - v) - Math.abs(b[0] - v))[0];
+  if (!near) return "";
+  const diff = v - near[0];
+  return `中央の${near[1]}${Math.abs(diff) < 0.25 ? "くらい" : diff > 0 ? "より少し上" : "より下"}`;
+}
+
 function renderGradeLevelsAdmin() {
   const box = document.getElementById("grade-levels-admin");
   const d = gradeLevelsState.data;
@@ -63,6 +75,19 @@ function renderGradeLevelsAdmin() {
       </tr>`;
     }).join("");
   };
+  // 条件戦の格付け(中央の条件戦と地方の A・B・C級の対照表。2026-12-30 ユーザー要望・仕様確認済み。functions/api/_lib/class-levels.js)
+  const condRows = (d.cond?.groups || []).map((g) => g.grades.map(([k, label], i) => {
+    const c = d.cond;
+    const m = c.manual?.[k];
+    const a = c.auto?.[k] || {};
+    const src = Number.isFinite(m) ? "手動" : a.n >= c.min_n && Number.isFinite(a.level) ? "自動" : "既定";
+    return `<tr data-gl-sys="cond" data-gl-grade="${escapeAttr(k)}"${i === 0 ? ' class="grade-levels-first"' : ""}>
+      ${i === 0 ? `<th rowspan="${g.grades.length}" scope="rowgroup">${escapeHtml(g.title)}</th>` : ""}
+      <td>${escapeHtml(label)}</td><td>${fmt(c.defaults?.[k])}</td><td>${fmt(a.level)}</td>
+      <td>${a.n || 0}頭${a.n && a.n < c.min_n ? ' <small class="ticket-sub">(少ない)</small>' : ""}</td>
+      <td><input type="number" class="gl-manual" min="-3" max="8" step="0.1" value="${Number.isFinite(m) ? m : ""}" placeholder="自動"></td>
+      <td><b>${fmt(c.levels?.[k])}</b> <small class="ticket-sub">${[src, escapeHtml(condLevelName(k, c.levels))].filter(Boolean).join("・")}</small></td></tr>`;
+  }).join("")).join("");
   const info = d.auto_info;
   const when = info?.computed_at ? String(info.computed_at).slice(0, 16).replace("T", " ") : "";
   box.innerHTML = `
@@ -74,6 +99,12 @@ function renderGradeLevelsAdmin() {
     <div class="table-wrap"><table class="stats-table grade-levels-table">
       <thead><tr><th></th><th>格</th><th>既定</th><th>自動の段</th><th>組</th><th>手動</th><th>使う段</th></tr></thead>
       <tbody>${rowsOf("jra", "中央")}${rowsOf("nar", "地方")}${rowsOf("ovs", "海外")}</tbody></table></div>
+    <h3>条件戦の格付け(中央と地方の対照表)</h3>
+    <p class="ticket-sub">上と同じ物差し(中央の OP が4)で、中央の条件戦と地方の A・B・C級を並べます。段が同じなら同じくらいの格です。中央から地方へ来た馬の「降級」を、予想人気・仮想着順と「前走中央の加点」に効かせます。馬柱の印は変えません。<br>
+      <b>自動の段</b>: 複数の格を走った馬の全部の着順から、馬の力と格の高さを同時に推し量ります。その馬が${d.cond?.min_n || 30}頭に届かない格は既定の段です。上の級が下の級を下回らないようにならします。2歳・3歳の限定戦など級の無いレースとばんえいは対象外です。</p>
+    <div class="table-wrap"><table class="stats-table grade-levels-table">
+      <thead><tr><th></th><th>格</th><th>既定</th><th>自動の段</th><th>馬</th><th>手動</th><th>使う段</th></tr></thead>
+      <tbody>${condRows}</tbody></table></div>
     <div class="overseas-actions">
       <button type="button" class="stamp-btn" id="grade-levels-save">格付けを保存</button>
       <button type="button" class="ghost-btn" id="grade-levels-auto"${gradeLevelsState.polling ? " disabled" : ""}>自動で計算し直す</button>
@@ -125,7 +156,7 @@ async function recomputeGradeLevels() {
 }
 
 async function saveGradeLevelsFromForm() {
-  const body = { jra: {}, nar: {}, ovs: {} };
+  const body = { jra: {}, nar: {}, ovs: {}, cond: {} };
   document.querySelectorAll("#grade-levels-admin tr[data-gl-sys]").forEach((tr) => {
     body[tr.dataset.glSys][tr.dataset.glGrade] = tr.querySelector(".gl-manual").value.trim();
   });
@@ -137,7 +168,80 @@ async function saveGradeLevelsFromForm() {
     if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
     gradeLevelsState.data = d;
     renderGradeLevelsAdmin();
+    loadJraTransferAdmin(); // 段の差が変わる(2026-12-30)
     document.getElementById("grade-levels-message").textContent = "保存しました。各レースの点数を次に計算するときから効きます(予想人気・仮想着順の式は次の夜間の計算・今すぐ計算で作り直します)。";
+  } catch (e) {
+    msg.textContent = `保存できませんでした: ${e.message}`;
+  }
+}
+
+// ---- 前走中央の加点(2026-12-30 ユーザー要望・仕様確認済み。functions/api/admin/jra-transfer.js) ----
+let jraTransferData = null;
+async function loadJraTransferAdmin() {
+  const box = document.getElementById("jra-transfer-admin");
+  if (!box) return;
+  if (!jraTransferData) box.innerHTML = '<p class="ticket-sub">読み込み中…</p>';
+  try {
+    const res = await authedFetch("/api/admin/jra-transfer");
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+    jraTransferData = d;
+  } catch (e) {
+    box.innerHTML = `<p class="error-text">読み込めませんでした: ${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  renderJraTransferAdmin();
+}
+
+function renderJraTransferAdmin() {
+  const box = document.getElementById("jra-transfer-admin");
+  const d = jraTransferData;
+  if (!box || !d) return;
+  const pt = (a, b) => (!Number.isFinite(a) ? "—" : a === b ? `${a}` : `軸${a}・相手${b}`);
+  const pct = (v) => (Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : "—");
+  const SRC = { manual: "手動", auto: "自動", default: "段の差から" };
+  const rows = d.targets.map(([t, title]) => d.prevs.map(([p, label], i) => {
+    const k = `${t}|${p}`;
+    const g = d.auto?.groups?.[k] || {};
+    const m = d.manual?.points?.[k];
+    const u = d.used[k];
+    const cut = Number.isFinite(g.raw_axis) && (g.raw_axis < 0 || g.raw_partner < 0) ? ` <small class="ticket-sub" title="計算ではマイナスだったので0にした(軸${g.raw_axis}・相手${g.raw_partner})">計算値 ${pt(g.raw_axis, g.raw_partner)}</small>` : "";
+    return `<tr data-jt-key="${escapeAttr(k)}"${i === 0 ? ' class="grade-levels-first"' : ""}>
+      ${i === 0 ? `<th rowspan="${d.prevs.length}" scope="rowgroup">${escapeHtml(title)}</th>` : ""}
+      <td>${escapeHtml(label)}</td><td>${Number.isFinite(d.steps[k]) ? d.steps[k] : "—"}</td>
+      <td>${g.n || 0}頭${g.n && g.n < d.min_n ? ' <small class="ticket-sub">(少ない)</small>' : ""}</td>
+      <td>${pct(g.act)} / ${pct(g.exp)}</td><td>${pt(g.axis, g.partner)}${cut}</td>
+      <td><input type="number" class="gl-manual" min="0" max="${d.manual_max}" step="0.1" value="${Number.isFinite(m) ? m : ""}" placeholder="自動"></td>
+      <td><b>${pt(u.axis, u.partner)}</b> <small class="ticket-sub">${SRC[u.src]}</small></td></tr>`;
+  }).join("")).join("");
+  const a = d.auto;
+  const when = a?.computed_at ? String(a.computed_at).slice(0, 16).replace("T", " ") : "";
+  box.innerHTML = `
+    <p class="ticket-sub">地方のレースで、<b>前走が中央だった馬</b>の軸指数・相手指数に足す点です(着順は問いません。大敗でも足します)。今回が重賞・オープンのレース、前走が障害のとき、ばんえいは対象外です。<br>
+      <b>自動の点</b>: 過去の地方のレースを加点なしの指数で採点し、指数が同じ馬よりどれだけよく3着以内に来たかを「指数で何点分か」に直します(0〜10点)。${d.min_n}頭に届かない組は「1段下がるごとの点」× 段の差、級なしの組は0点です。毎晩の計算で作り直し、差が0.5点未満なら前の点のままにします。<br>
+      <b>使う点</b> = 手動の点(倍率は掛けない)→ 自動の点 × 全体の倍率。<br>
+      ${a ? `自動の計算: ${escapeHtml(when)}(${escapeHtml(a.from)}〜${escapeHtml(a.to)}・地方 ${a.races}レース・前走中央 ${a.horses}頭)${a.ok ? `・1段下がるごとに 軸${a.per_step.axis}点・相手${a.per_step.partner}点` : "・材料が足りないため、1段につき2点(上限6点)を使っています"}` : "自動の点はまだ計算していません。1段につき2点(上限6点)を使っています。次の夜間の計算・今すぐ計算で作ります。"}</p>
+    <p><label>全体の倍率 <input type="number" id="jra-transfer-rate" class="jra-transfer-rate" min="0" max="${d.rate_max}" step="0.1" value="${d.manual?.rate ?? 1}"></label> <small class="ticket-sub">0 にすると、手動の点を入れた組のほかは加点なし</small></p>
+    <div class="table-wrap"><table class="stats-table grade-levels-table">
+      <thead><tr><th>今回の級</th><th>前走(中央)</th><th>何段下がるか</th><th>馬</th><th>3着内率 実際 / 見込み</th><th>自動の点</th><th>手動の点</th><th>使う点</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <div class="overseas-actions"><button type="button" class="stamp-btn" id="jra-transfer-save">加点を保存</button></div>
+    <p id="jra-transfer-message" class="submit-message" aria-live="polite"></p>`;
+  box.querySelector("#jra-transfer-save").addEventListener("click", saveJraTransferFromForm);
+}
+
+async function saveJraTransferFromForm() {
+  const points = {};
+  document.querySelectorAll("#jra-transfer-admin tr[data-jt-key]").forEach((tr) => {
+    const v = tr.querySelector(".gl-manual").value.trim();
+    if (v !== "") points[tr.dataset.jtKey] = v;
+  });
+  const msg = document.getElementById("jra-transfer-message");
+  msg.textContent = "保存中…";
+  try {
+    jraTransferData = await postGradedJson("/api/admin/jra-transfer", "POST", { rate: document.getElementById("jra-transfer-rate").value.trim(), points });
+    renderJraTransferAdmin();
+    document.getElementById("jra-transfer-message").textContent = "保存しました。各レースの点数を次に計算するときから効きます(最大2分ほど遅れます)。";
   } catch (e) {
     msg.textContent = `保存できませんでした: ${e.message}`;
   }

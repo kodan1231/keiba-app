@@ -19,6 +19,7 @@ import { runBatchInChunks } from "./http.js";
 import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, predictPopularity, predictFinish, loadPopularityModel } from "./popularity.js";
 import { storedConfOf } from "./bet-advice-marks.js";
 import { loadNarGrades } from "./nar-grades.js";
+import { loadTransfer, loadTransferManual, transferOf } from "./jra-transfer.js";
 
 // 呼び出し側が読む races の列(race-factors・race-signal・race-signals で同じ)
 // track_condition(2026-12-07)は仮想着順のゴールタイム用(同じ行。読みは増えない。目印の指紋には入れない)
@@ -61,11 +62,11 @@ export async function getRaceFactorsBody(db, race) {
 // 4: 2026-12-07 予想人気の材料(馬ごとの prev〈近3走の人気・着順・頭数〉と騎手の parts〈格・腕〉)を応答に入れた
 // 5: 2026-12-07 同日 予想人気の材料を増やした(prev の代わりに hist〈近走・時計差・クラス・間隔・替わり・乗り替わり〉と ped〈調教師・父〉)
 // 6: 2026-12-07 同日 馬ごとの脚質 style(「逃げ」「先行」「差し」「追込」| null)を入れた(予想登録画面の「その日の傾向で調整」)
-const FACTOR_BODY_VERSION = 15; // 15: 地方の重賞の一覧で途中で切れたレース名も当てる(2026-12-28)。 // 14: 海外のレースの勝ちタイムで予想人気の材料の時計差を出す(2026-12-28)。 // 13: 地方の重賞の格を管理画面の一覧と段で当てる(2026-12-28。_lib/nar-grades.js)。 // 12: 予想人気の式の版4(近走でいちばん高い格)・地方の大きな交流重賞の格(2026-12-28)。 // 11: 海外の走を補正タイムから外し、海外の格を読む(2026-12-28。docs/design/overseas-runs.md)。7: 各馬に pos_ratio(2026-12-22)。8: 予想人気の材料のクラスで牝馬限定のオープン以上を下げる(2026-12-23)。
+const FACTOR_BODY_VERSION = 16; // 16: 条件戦の対照表(予想人気の材料のクラス)・前走中央の加点・C級等のレースに重賞名の格を当てない(2026-12-30)。 // 15: 地方の重賞の一覧で途中で切れたレース名も当てる(2026-12-28)。 // 14: 海外のレースの勝ちタイムで予想人気の材料の時計差を出す(2026-12-28)。 // 13: 地方の重賞の格を管理画面の一覧と段で当てる(2026-12-28。_lib/nar-grades.js)。 // 12: 予想人気の式の版4(近走でいちばん高い格)・地方の大きな交流重賞の格(2026-12-28)。 // 11: 海外の走を補正タイムから外し、海外の格を読む(2026-12-28。docs/design/overseas-runs.md)。7: 各馬に pos_ratio(2026-12-22)。8: 予想人気の材料のクラスで牝馬限定のオープン以上を下げる(2026-12-23)。
 // 9: 予想人気の材料のクラスにオープンの中の格の段(OP〜G1。2026-12-24)。10: コースの傾向の点を total_adjust に足す(2026-12-25。_lib/course-bias.js)
 
 async function factorInputs(db, race) {
-  const [scoreSettings, gradedMap, distanceRatios, courseHistory, versions, biasAuto, biasManual, nar] = await Promise.all([
+  const [scoreSettings, gradedMap, distanceRatios, courseHistory, versions, biasAuto, biasManual, nar, transferAuto, transferManual] = await Promise.all([
     getPaceScoreSettings(db), // データ無しの点・評価点の既定値(2026-10-14。app_settings 1行。2分使い回し)
     loadGradedRaceMapCached(db),
     getDistanceRatios(db), // 同じ馬の組から出した距離の比(2026-10-16。app_settings 1行。10分使い回し)
@@ -76,7 +77,11 @@ async function factorInputs(db, race) {
     loadCourseBiasManual(db).catch(() => ({})),
     // 地方の重賞の一覧と格の段(2026-12-28。app_settings 3行・2分使い回し。_lib/nar-grades.js)
     loadNarGrades(db).catch(() => null),
+    // 前走中央の加点(2026-12-30。自動〈夜間〉と手動〈管理画面〉。app_settings 各1行・2分使い回し。地方のレースだけ)
+    isLocalRace(race) ? loadTransfer(db).catch(() => null) : null,
+    isLocalRace(race) ? loadTransferManual(db).catch(() => null) : null,
   ]);
+  const transfer = transferOf(race, transferAuto, transferManual, nar);
   const courseBias = courseBiasOf(biasAuto, biasManual, race);
   const graded = gradedRaceOf(gradedMap, race);
   const [weights, past] = await Promise.all([
@@ -86,10 +91,10 @@ async function factorInputs(db, race) {
   const key = JSON.stringify([
     FACTOR_BODY_VERSION, scoreSettings, graded ? graded.id : 0, weights, past,
     distanceRatios?.computedAt || null, courseHistory?.computedAt || null,
-    versions.map((v) => `${v.name}=${v.version}`).sort(), courseBias, nar?.sig || null,
+    versions.map((v) => `${v.name}=${v.version}`).sort(), courseBias, nar?.sig || null, transfer,
   ]);
   // graded(2026-12-24): 今回のレースの重賞一覧で当たった格(予想人気の材料のクラスの段。条件に G の語が無いレース用)
-  return { scoreSettings, distanceRatios, courseHistory, weights, past, key, graded: graded ? { grade: graded.grade, is_jump: !!graded.is_jump } : null, courseBias, nar };
+  return { scoreSettings, distanceRatios, courseHistory, weights, past, key, graded: graded ? { grade: graded.grade, is_jump: !!graded.is_jump } : null, courseBias, nar, transfer };
 }
 
 export function raceFactorsFingerprint(race, inputsKey) {
@@ -150,7 +155,7 @@ async function computeRaceFactorsBody(db, race, entries, inputs) {
     getRaceLineups(db),
     getRaceTimes(db),
   ]);
-  const { scoreSettings, distanceRatios, courseHistory, weights, past, courseBias, nar } = inputs;
+  const { scoreSettings, distanceRatios, courseHistory, weights, past, courseBias, nar, transfer } = inputs;
   const prevRaceId = past?.prevId ?? null;
   // 重賞・コースの評価点に無い項目(後から足した前年の同レース等)は設定の既定値
   // 間隔(2026-10-15)など全レース共通の項目は、いつも設定の既定値
@@ -196,7 +201,7 @@ async function computeRaceFactorsBody(db, race, entries, inputs) {
       console.error("horses for popularity failed (ignored)", e?.message || e);
     }
   }
-  const rf = computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore: scoreSettings.missing_score, adjust, prevRaceId, gradedPastIds: past?.pastIds || null, weightSecPerKg: scoreSettings.weight_sec_per_kg, distanceRatios, courseHistory, jockeyMix: weights.jockey_mix, courseBias });
+  const rf = computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore: scoreSettings.missing_score, adjust, prevRaceId, gradedPastIds: past?.pastIds || null, weightSecPerKg: scoreSettings.weight_sec_per_kg, distanceRatios, courseHistory, jockeyMix: weights.jockey_mix, courseBias, transfer });
 
   const raceForHist = { ...race, graded: inputs.graded || null }; // 格の段の当て先(2026-12-24)
   const horses = entries.map((e, i) => {
@@ -264,7 +269,7 @@ function indexedHorses(body, weights) {
   return body.horses.map((h) => ({
     horse_number: h.horse_number,
     horse_name: h.horse_name,
-    ...indexedHorse(h.factors, h.total_adjust?.value, wa, wp),
+    ...indexedHorse(h.factors, h.total_adjust, wa, wp),
   }));
 }
 

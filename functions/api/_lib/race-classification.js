@@ -320,5 +320,5 @@ function raceClassOfText(text) {
 }
 export function raceClassOf(race) {
   // 地方の大きな交流重賞(東京大賞典等)は条件・レース名に格の語が無くてもオープン(2026-12-28。public/race-class.js の narGradeByName)
-  return raceClassOfText(race?.class_flags) || raceClassOfText(race?.race_name) || (narGradeByName(race?.race_name) ? "open" : null);
+  return raceClassOfText(race?.class_flags) || raceClassOfText(race?.race_name) || (narGradeByName(race?.race_name, race?.class_flags) ? "open" : null);
 }

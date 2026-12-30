@@ -26,11 +26,14 @@ export function paceIndexOf(factors, w) {
 
 // 1頭の軸指数・相手指数と、印を選ぶのに使う点。extra = 総合点へ直接足す評価点(間隔。2026-10-15)、
 // wa・wp = このレースのペース予想の軸・相手の比率
+// extra は数、または { value: 軸指数へ足す点, partner_value: 相手指数へ足す点(無ければ value と同じ) }(2026-12-30。前走中央の加点は軸・相手で別)
 export function indexedHorse(factors, extra, wa, wp) {
-  const add = Number(extra) || 0;
+  const ta = extra && typeof extra === "object" ? extra : { value: extra };
+  const add = Number(ta.value) || 0;
+  const addPartner = ta.partner_value == null ? add : Number(ta.partner_value) || 0;
   return {
     axis: paceIndexOf(factors, wa) + add,
-    partner: paceIndexOf(factors, wp) + add,
+    partner: paceIndexOf(factors, wp) + addPartner,
     pace: factors.pace?.score,
     time: factors.time?.score,
     timeMissing: Boolean(factors.time?.missing),

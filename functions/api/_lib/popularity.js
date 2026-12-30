@@ -18,7 +18,7 @@ import { memoized } from "./memo-cache.js";
 import { finishFromScores } from "../../../public/finish-calc.js";
 import { FACTOR_KEYS } from "./race-factors.js";
 import { RACE_CLASSES, raceClassOf } from "./race-classification.js";
-import { isFillyOnlyRace, FILLY_LEVEL_DOWN, openGradeStepOf } from "../../../public/race-class.js";
+import { JRA_TRACKS, isFillyOnlyRace, FILLY_LEVEL_DOWN, openGradeStepOf } from "../../../public/race-class.js";
 import { timeTextToSeconds } from "./graded-race-search.js";
 import { trainerAliasKeyOf } from "./trainer-alias.js";
 
@@ -27,7 +27,11 @@ export const POPULARITY_KEY = "popularity_model";
 // 上げると式を作り直すまで予想人気・仮想着順が出なくなる(今すぐ計算で作り直す)。2026-12-23 の牝馬限定の変更では上げなかった
 // 4(2026-12-28): 近3走でいちばん高い格を足す(海外の「国内G1より上」は 10)。
 // 5(2026-12-28 同日): 「前走の着順 ÷ 頭数 × 前走の格が今回より何段上か(2段で1)」を足す(格の高いレースでの負けを軽く見る。重みは学ぶ)
-export const POPULARITY_VERSION = 6;
+// 7(2026-12-30): 条件戦の段を対照表(_lib/class-levels.js)から。地方の A・B・C級も分かるようになり、中央 → 地方が「降級」として効く
+export const POPULARITY_VERSION = 7;
+// クラスの段が分からない印(2026-12-30 までは −1。地方の C級等の段がマイナスになりうるため変えた)
+export const CLS_UNKNOWN = -99;
+const clsKnownOf = (v) => Number.isFinite(v) && v > CLS_UNKNOWN + 1;
 const PL_DEPTH = 3; // 何番人気まで並びを学ぶか(1〜6で試し、ほぼ同じ。3にした)
 const PREV_RUNS = 3;
 const MIN_RACES = 1000;
@@ -41,20 +45,24 @@ const ENC_MAX_KEYS = 3000; // 保存する調教師・父の数の上限(多い�
 // og = オープンの中の格の段 0〜4〈海外の「国内G1より上」は 6 → 段 10〉。public/race-class.js の openGradeStepOf)、分からなければ -1。
 // 牝馬限定のオープン以上は FILLY_LEVEL_DOWN(0.5)下げる(2026-12-23 ユーザー要望。前走 牝馬限定の重賞 → 今回 混合の重賞は少し「昇級」。
 // docs/design/race-class.md「牝馬限定の重賞」)
-const clsLevel = (c, filly = false, og = 0) => {
+// lv(2026-12-30): 条件戦の段(ctx.condLevelOf・ctx.condLevelOfRun。_lib/class-levels.js の対照表)。あればそれを使う
+const clsLevel = (c, filly = false, og = 0, lv = null) => {
+  if (Number.isFinite(lv)) return lv;
   const i = RACE_CLASSES.indexOf(c);
+  if (i < 0) return CLS_UNKNOWN;
   if (c !== "open") return i;
   return i + (Number(og) > 0 ? Number(og) : 0) - (filly ? FILLY_LEVEL_DOWN : 0);
 };
 // 仮想着順の勝ちタイムのクラスの物差しのキー(2026-12-24〜 クラスの段 hist.cls〈牝馬限定は .5〉。分からなければ ""。
 // 以前は "open"・"open_f"(牝馬限定のオープン以上)などのクラス名だった)
-const clsKeyOfLevel = (level) => (Number.isFinite(level) && level >= 0 ? `L${level}` : "");
+// 地方の条件戦(OP より下)は中央と分けて "NL"(2026-12-30。物差しはその競馬場の平均との差なので、同じ段でも中央と地方では意味が違う)
+const clsKeyOfLevel = (level, race) => (clsKnownOf(level) ? `${level < 4 && race && !JRA_TRACKS.includes(String(race.track || "").trim()) ? "N" : ""}L${level}` : "");
 // 物差しの無い段は、牝馬限定 → 混合の同じ格 → (オープン以上なら)OP の順で代わりを使う
-function clsSecOf(fin, courseType, level) {
+function clsSecOf(fin, race, level) {
   const tries = [level];
-  if (Number.isFinite(level) && level >= 0) { tries.push(Math.ceil(level)); if (level >= 4) tries.push(4); }
+  if (clsKnownOf(level)) { tries.push(Math.ceil(level)); if (level >= 4) tries.push(4); }
   for (const l of tries) {
-    const v = fin.cls?.[`${courseType}|${clsKeyOfLevel(l)}`];
+    const v = fin.cls?.[`${race.course_type}|${clsKeyOfLevel(l, race)}`];
     if (v != null) return v;
   }
   return 0;
@@ -64,7 +72,7 @@ const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.pa
 // 近走の材料(2026-12-07)。runs: その馬の戦績 [{ race_id, race_date, race_number, status, finish_position, win_popularity, time_text,
 //   distance, course_type, track, jockey }]、race: 今回のレース(race_date・distance・course_type・track・race_name・class_flags)、
 //   jockey: 今回の騎手、ctx: createFactorContext の戻り値(頭数・勝ちタイム・クラス・騎手名のキー)。
-// → { prev: [[人気, 着順, 頭数, 勝ち馬との時計差(秒。分からなければ -1), クラス(-1 は不明)], ...新しい順に3走], days: 前走からの日数(-1 は無し),
+// → { prev: [[人気, 着順, 頭数, 勝ち馬との時計差(秒。分からなければ -1), クラス(CLS_UNKNOWN は不明)], ...新しい順に3走], days: 前走からの日数(-1 は無し),
 //     dd: 前走との距離の差(m), ctc: 芝ダが替わった, tc: 競馬場が替わった, sj: 前走と同じ騎手(1)・替わった(0)・前走無し(-1), cls: 今回のクラス }
 // サーバー(_lib/race-signals.js)と夜間の計算(_lib/pick-stats.js)で共用
 export function popularityHistoryOf(runs, race, jockey, ctx) {
@@ -79,7 +87,7 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
     // 勝ちタイム: 結果の勝ち馬の時計、無ければ海外のレースの勝ちタイム(races.win_time_text。2026-12-28。勝ち馬が外国の馬で結果が無いため)
     const win = info?.win > 0 ? info.win : timeTextToSeconds(x.win_time_text);
     const diff = t > 0 && win > 0 ? Math.round(Math.min(Math.max(t - win, 0), 5) * 10) / 10 : -1;
-    return [Number(x.win_popularity) || 0, Number(x.finish_position) || 0, Number(ctx.fieldSizeByRace.get(Number(x.race_id))) || 0, diff, clsLevel(info?.cls, Boolean(info?.fo), info?.og)];
+    return [Number(x.win_popularity) || 0, Number(x.finish_position) || 0, Number(ctx.fieldSizeByRace.get(Number(x.race_id))) || 0, diff, clsLevel(info?.cls, Boolean(info?.fo), info?.og, ctx.condLevelOfRun ? ctx.condLevelOfRun(info) : null)];
   });
   const last = list[0];
   const jkNow = jockey ? ctx.keyOf(jockey) : "";
@@ -97,7 +105,8 @@ export function popularityHistoryOf(runs, race, jockey, ctx) {
     // 地方の重賞(2026-12-28)は管理画面の一覧と段(ctx.narStepOf。_lib/nar-grades.js)が先。
     // 中央・海外の段は管理画面で直した段(2026-12-29。集計用キャッシュの値は ctx.flatById で直し済み、無ければ ctx.remapOg で直す)
     cls: narStep != null ? clsLevel("open", isFillyOnlyRace(race), narStep)
-      : clsLevel(raceClassOf(race), isFillyOnlyRace(race), ctx.flatById.get(Number(race.id))?.og ?? (raceClassOf(race) === "open" ? (ctx.remapOg ? ctx.remapOg(race.track, openGradeStepOf(race)) : openGradeStepOf(race)) : 0)),
+      : clsLevel(raceClassOf(race), isFillyOnlyRace(race), ctx.flatById.get(Number(race.id))?.og ?? (raceClassOf(race) === "open" ? (ctx.remapOg ? ctx.remapOg(race.track, openGradeStepOf(race)) : openGradeStepOf(race)) : 0),
+        ctx.condLevelOf ? ctx.condLevelOf(race) : null),
     rt: rts.length ? Math.max(...rts) : null,
   };
 }
@@ -117,7 +126,7 @@ export function popularityInputOf(factors, axis, partner, hist, pedigree = null)
     pa: Math.round(partner * 10) / 10,
     f: FACTOR_KEYS.map((k) => (factors[k] && !factors[k].missing ? factors[k].score : null)),
     jk: Array.isArray(factors.jockey?.parts) && !factors.jockey?.missing ? factors.jockey.parts : null,
-    hist: hist || { prev: [], days: -1, dd: 0, ctc: 0, tc: 0, sj: -1, cls: -1 },
+    hist: hist || { prev: [], days: -1, dd: 0, ctc: 0, tc: 0, sj: -1, cls: CLS_UNKNOWN },
     tr: pedigree?.tr || null,
     sr: pedigree?.sr || null,
   };
@@ -139,7 +148,7 @@ export const CLASS_FINISH_STEP = 0.3;
 export function classAdjustedFinish(x, curCls) {
   if (!x || !(x[1] > 0) || !(x[2] > 0)) return x && x[1] > 0 ? x[1] : 0;
   const fin = Math.min(x[1], x[2]);
-  if (!(curCls >= 0) || !(x[4] >= 0)) return fin;
+  if (!clsKnownOf(curCls) || !clsKnownOf(x[4])) return fin;
   const ratio = fin / x[2] - CLASS_FINISH_STEP * (x[4] - curCls);
   return Math.min(x[2], Math.max(1, ratio * x[2]));
 }
@@ -157,13 +166,13 @@ export function popularityFeatures(h, enc = null) {
   const dm = (x) => (x && x[3] >= 0 ? 0 : 1);
   const f = h.f || [];
   const jkClass = h.jk ? z(h.jk[0]) : 0;
-  const clsKnown = hist.cls >= 0 && p1 && p1[4] >= 0;
+  const clsKnown = clsKnownOf(hist.cls) && p1 && clsKnownOf(p1[4]);
   const clsUp = clsKnown ? hist.cls - p1[4] : 0; // 正 = 昇級、負 = 降級
   const days = hist.days >= 0 ? hist.days : null;
   const debut = !p1;
   const trV = h.tr && enc?.tr?.[h.tr] != null ? enc.tr[h.tr] : null;
   const srV = h.sr && enc?.sr?.[h.sr] != null ? enc.sr[h.sr] : null;
-  const clsList = (hist.prev || []).map((x) => (x ? x[4] : -1)).filter((v) => v >= 0);
+  const clsList = (hist.prev || []).map((x) => (x ? x[4] : CLS_UNKNOWN)).filter(clsKnownOf);
   const bestCls = clsList.length ? Math.max(...clsList) : null;
   return [
     // 版1
@@ -469,7 +478,7 @@ export function buildFinishModel(rows, popModel, { raceOf, timesOf }) {
   const gmD = new Map();
   for (const { r, i, race, times, dist, wt } of timed) {
     const k = base[finBaseKey(race.track, race.course_type, dist, race.track_condition || null)] ? finBaseKey(race.track, race.course_type, dist, race.track_condition || null) : finBaseKey(race.track, race.course_type, dist, null);
-    if (base[k]) add(cls, `${race.course_type}|${clsKeyOfLevel(r.horses[0]?.input?.hist?.cls)}`, (wt - base[k][0]) / (dist / 1000));
+    if (base[k]) add(cls, `${race.course_type}|${clsKeyOfLevel(r.horses[0]?.input?.hist?.cls, race)}`, (wt - base[k][0]) / (dist / 1000));
     const s = X[i].map((x) => dotW(x, w));
     const order = s.map((v, j) => [v, j]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
     const band = finBand(r.horses.length);
@@ -531,7 +540,7 @@ function winTimeOf(fin, race, cond, level) {
   const dist = Number(race?.distance);
   if (!(dist > 0)) return null;
   const b = fin.base?.[finBaseKey(race.track, race.course_type, dist, cond)] || fin.base?.[finBaseKey(race.track, race.course_type, dist, null)];
-  return b ? b[0] + clsSecOf(fin, race.course_type, level) * (dist / 1000) : null;
+  return b ? b[0] + clsSecOf(fin, race, level) * (dist / 1000) : null;
 }
 
 // 出走馬の補正タイムの点(データのある馬)の上位3頭の平均−50。1頭も無ければ null
@@ -627,7 +636,7 @@ function reviewFactText(key, h) {
     case "prev": return p1 ? [pr(p1, "前走"), pr(p2, "2走前")].filter(Boolean).join("・") : "前走無し";
     case "timediff": return p1 && p1[3] >= 0 ? `前走${p1[3].toFixed(1)}秒差` : "前走の時計差不明";
     case "class": {
-      if (!(hist.cls >= 0 && p1 && p1[4] >= 0)) return "クラス不明";
+      if (!(clsKnownOf(hist.cls) && p1 && clsKnownOf(p1[4]))) return "クラス不明";
       const d = hist.cls - p1[4];
       return d > 0 ? "昇級" : d < 0 ? "降級" : "同クラス";
     }
@@ -638,7 +647,7 @@ function reviewFactText(key, h) {
     }
     case "rider": return hist.sj === 0 ? "乗り替わり" : hist.sj === 1 ? "継続騎乗" : "前走無し";
     case "best_class": {
-      const c = (hist.prev || []).map((x) => (x ? x[4] : -1)).filter((v) => v >= 0);
+      const c = (hist.prev || []).map((x) => (x ? x[4] : CLS_UNKNOWN)).filter(clsKnownOf);
       if (!c.length) return "近走の格不明";
       const b = Math.max(...c);
       return `近走の最高 ${b >= 10 ? "国内G1より上" : b >= 8 ? "G1" : b >= 7 ? "G2" : b >= 6 ? "G3" : b >= 5 ? "L" : b >= 4 ? "OP" : "条件戦"}`;
@@ -665,9 +674,9 @@ const REVIEW_CATEGORIES = [
   ["rider_same", "継続騎乗", (x) => x.h.hist?.sj === 1],
   ["layoff", "休み明け(180日以上)", (x) => x.h.hist?.days >= 180],
   ["short", "間隔2週以内", (x) => x.h.hist?.days >= 0 && x.h.hist.days <= 14],
-  ["class_up", "昇級", (x) => x.h.hist?.cls >= 0 && x.h.hist.prev?.[0]?.[4] >= 0 && x.h.hist.cls > x.h.hist.prev[0][4]],
-  ["class_down", "降級", (x) => x.h.hist?.cls >= 0 && x.h.hist.prev?.[0]?.[4] >= 0 && x.h.hist.cls < x.h.hist.prev[0][4]],
-  ["class_unknown", "クラス不明(地方など)", (x) => x.h.hist?.prev?.[0] && !(x.h.hist.cls >= 0 && x.h.hist.prev[0][4] >= 0)],
+  ["class_up", "昇級", (x) => clsKnownOf(x.h.hist?.cls) && clsKnownOf(x.h.hist.prev?.[0]?.[4]) && x.h.hist.cls > x.h.hist.prev[0][4]],
+  ["class_down", "降級", (x) => clsKnownOf(x.h.hist?.cls) && clsKnownOf(x.h.hist.prev?.[0]?.[4]) && x.h.hist.cls < x.h.hist.prev[0][4]],
+  ["class_unknown", "クラス不明(地方の2・3歳戦など)", (x) => x.h.hist?.prev?.[0] && !(clsKnownOf(x.h.hist.cls) && clsKnownOf(x.h.hist.prev[0][4]))],
   ["ct_change", "芝ダ替わり", (x) => x.h.hist?.ctc === 1],
   ["dist_change", "距離400m以上の替わり", (x) => x.h.hist?.dd >= 400],
   ["track_change", "競馬場替わり", (x) => x.h.hist?.tc === 1],

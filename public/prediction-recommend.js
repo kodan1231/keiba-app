@@ -614,7 +614,8 @@ function paceTotalSectionHtml(entries) {
   const tuneNum = paceTuneNum(tune, selectedRace, maxNum);
   const rows = rf.horses.map(h => {
     const b = paceTuneBonusOf(h, tune, tuneNum);
-    return { e: h, f: h.factors, extra: h.total_adjust, tune: b, horse_number: h.horse_number, ...indexedHorse(h.factors, (Number(h.total_adjust?.value) || 0) + b.v, kw.axis, kw.partner) };
+    const adj = Number(h.total_adjust?.value) || 0; // 相手指数だけ別の点(partner_value)は前走中央の加点(2026-12-30)
+    return { e: h, f: h.factors, extra: h.total_adjust, tune: b, horse_number: h.horse_number, ...indexedHorse(h.factors, { value: adj + b.v, partner_value: (Number(h.total_adjust?.partner_value ?? adj) || 0) + b.v }, kw.axis, kw.partner) };
   });
   rows.forEach(x => { x.total = x.axis + x.partner; });
   const marks = new Map(pickRecommended(rows).map(({ mark, x }) => [x, mark])); // 行 -> 印(◎〇△★の順。2026-12-22〜)
@@ -674,7 +675,7 @@ function paceTotalSectionHtml(entries) {
     <tr class="${markOf(x) ? "pace-total-top" : ""}">
       <td class="pace-total-mark">${markOf(x)}</td>
       <td>${x.rank}</td>
-      <td class="pace-time-horse">${paceHorseLabelHtml(x.e)}${x.extra?.note ? ` <small class="pace-none" title="軸指数・相手指数から直接引いた点">${escapeHtml(x.extra.note)}</small>` : ""}</td>
+      <td class="pace-time-horse">${paceHorseLabelHtml(x.e)}${x.extra?.note ? ` <small class="pace-none" title="軸指数・相手指数へ直接足し引きした点">${escapeHtml(x.extra.note)}</small>` : ""}</td>
       ${popCol ? `<td class="pace-pred-pop">${predictedPopularityText(popOf.get(x.e))}</td>` : ""}
       <td>${sortKey === "total" ? `<strong>${x.total.toFixed(1)}</strong>` : x.total.toFixed(1)}${x.tune?.v ? ` <small class="pace-tune-plus" title="その日の傾向で調整した点(軸指数・相手指数にそれぞれ足した)">${escapeHtml(x.tune.note)}</small>` : ""}</td>
       <td>${sortKey === "axis" ? `<strong>${x.axis.toFixed(1)}</strong>` : x.axis.toFixed(1)}</td>

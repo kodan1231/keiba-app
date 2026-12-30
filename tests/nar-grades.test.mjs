@@ -122,3 +122,21 @@ test("自動の段: 物差しの両端(中央の OP・G1)の組が無ければ�
   assert.equal(out.beta, null);
   assert.equal(out.jra.G3.level, null);
 });
+
+test("名前の照合は末尾の一致で、A・B・C の級があるレースには当てない(2026-12-30)", async () => {
+  const { raceClassInfo } = await import("../public/race-class.js");
+  const rows = narGradeRowsOf(null);
+  const r = (race_name, class_flags, track = "門別") => ({ track, race_date: "2026-11-01", race_name, class_flags });
+  for (const x of [r("来年も門別でJBC2歳優駿(C1)", null), r("来年も門別でJBC2歳優駿(C1)", "3歳以上 C1"), r("来年も門別でJBC2(C1)", null), r("来年も門別でJBC2歳優駿", "3歳以上 C1")]) {
+    assert.equal(raceClassInfo(x).label, "C1");
+    assert.equal(narGradeKeyOf(x, rows), null);
+    assert.equal(raceClassOf(x), null);
+  }
+  assert.equal(narGradeKeyOf(r("帝王賞ウィーク特別", "3歳以上"), rows), null);
+  assert.equal(narGradeKeyOf(r("東京盃(JBCスプリント指定競走)", "", "大井"), rows), null);
+  for (const [n, g] of [["第49回農林水産大臣賞典 帝王賞", "Jpn1"], ["帝王賞農林水産大臣賞典", "Jpn1"], ["第38回マイルチャンピオンシップ南部杯(Jpn1)", "Jpn1"], ["第71回東京大賞典競走(GI)", "G1"], ["第23回JBCクラシック競走", "Jpn1"]]) {
+    assert.equal(narGradeKeyOf(r(n, "3歳以上 オープン", "大井"), rows), g, n);
+    assert.ok(raceClassInfo(r(n, "3歳以上 オープン", "大井")).level >= 53, n);
+  }
+  assert.equal(narGradeKeyOf(r("JBC2歳優駿", "2歳 オープン"), rows), "Jpn1");
+});

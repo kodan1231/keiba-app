@@ -123,8 +123,9 @@ function recordedPicks(marksJson, runners) {
 // 戻り値: { v: 2, races, recorded, cells: { "年|競馬場|芝ダ|r or c": [PICK_CELL_LEN 個の数] }, combo_cells: { 同じキー: [PICK_COMBO_CELL_LEN 個の数] } }
 // onRace(省略可。手元の確かめ用): (race, src, 印ごとの馬番) を数えたレースごとに呼ぶ
 // horseInfo(2026-12-07。省略可): Map(horse_key -> { sire, trainer })(馬情報 horses。予想人気の式の調教師・父)
+// transferFor(2026-12-30): (race) → 前走中央の加点(_lib/jra-transfer.js の transferOf)。onScored: 採点した全レースで呼ぶ
 // courseBiasFor(2026-12-25): (race) → そのレースのコースの傾向(_lib/course-bias.js の courseBiasOf)。予想登録画面と同じく totalAdjust に足す
-export function computePickStats({ races, results, records = new Map(), horseInfo = null, ctx, scoreSettings, distanceRatios = null, courseHistory = null, weightsOf, gradedMap, gradedPastOf, onProgress = null, onRace = null, courseBiasFor = null }) {
+export function computePickStats({ races, results, records = new Map(), horseInfo = null, ctx, scoreSettings, distanceRatios = null, courseHistory = null, weightsOf, gradedMap, gradedPastOf, onProgress = null, onRace = null, courseBiasFor = null, transferFor = null, onScored = null }) {
   // 各馬の全戦績(採点の材料。採点はそのレースより前の走だけを使う)と、レースごとの出走馬
   const runsByHorse = new Map();
   const runnersByRace = new Map();
@@ -159,14 +160,20 @@ export function computePickStats({ races, results, records = new Map(), horseInf
       missingScore: scoreSettings.missing_score, adjust, prevRaceId: past?.prevId ?? null, gradedPastIds: past?.pastIds || null,
       weightSecPerKg: scoreSettings.weight_sec_per_kg, distanceRatios, courseHistory, jockeyMix: weights.jockey_mix,
       courseBias: courseBiasFor ? courseBiasFor(race) : null,
+      transfer: transferFor ? transferFor(race) : null,
     });
     if (!rf.pace_type) return null;
     const pick = (d) => d.paces?.[rf.pace_type] || d;
     const wa = pick(weights), wp = pick(weights.partner || weights);
     const horses = runners.map((h) => {
       const factors = Object.fromEntries(FACTOR_KEYS.map((f) => [f, rf.factors[f].get(h.key)]));
-      return { horse_number: h.horse_number, ...indexedHorse(factors, rf.totalAdjust.get(h.key)?.value, wa, wp) };
+      return { horse_number: h.horse_number, ...indexedHorse(factors, rf.totalAdjust.get(h.key), wa, wp) };
     });
+    // 前走中央の加点の自動算出の材料(2026-12-30。_lib/jra-transfer.js): 加点を抜いた指数と、前走の中央の格
+    if (onScored) onScored(race, runners.map((h, i) => {
+      const b = rf.transfers?.get(h.key);
+      return { ax: horses[i].axis - (b?.axis || 0), pa: horses[i].partner - (b?.partner || 0), prev: b?.prev || null, fin: Number(runnersAll[i].finish_position) || 0 };
+    }));
     const picked = pickRecommended(horses);
     // 予想人気の式の材料(2026-12-07。_lib/popularity.js)。全頭の実際の人気があるレースだけ
     let popularity = null;

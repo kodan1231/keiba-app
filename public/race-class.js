@@ -38,11 +38,49 @@ export const NAR_GRADE_BY_NAME = [
   ["ジャパンダートクラシック", "Jpn1"], ["ジャパンダートダービー", "Jpn1"], ["かしわ記念", "Jpn1"], ["川崎記念", "Jpn1"], ["南部杯", "Jpn1"],
   ["全日本2歳優駿", "Jpn1"], ["羽田盃", "Jpn1"], ["東京ダービー", "Jpn1"], ["さきたま杯", "Jpn1"],
 ];
-export function narGradeByName(name) {
-  const s = String(name ?? "").normalize("NFKC").replace(/\s/g, "").replace(/^第\d+回/, "");
-  if (!s || /トライアル/.test(s)) return null;
-  const hit = NAR_GRADE_BY_NAME.find(([k]) => s.includes(k));
-  return hit ? { label: hit[1], level: 53 } : null;
+// classFlags(2026-12-30): 条件。A・B・C の級があるレース(「来年も門別でJBC2歳優駿(C1)」)は重賞名を含んでいても当てない
+export function narGradeByName(name, classFlags = "") {
+  const hit = NAR_GRADE_BY_NAME.find(([k]) => narRaceNameMatches(name, k, classFlags));
+  if (!hit || hasNarLetterClass({ race_name: name, class_flags: classFlags })) return null;
+  return { label: hit[1], level: 53 };
+}
+
+// 地方のレース名が重賞の一覧の名前に当たるか(2026-12-30 ユーザー指摘「C1クラスなのに Jpn1 のバッジが付く」で「含む」から変更)。
+// 回次・空白と、末尾の括弧・格の語・「競走」・年を除いた名前の**末尾が一致**するときだけ当てる(「農林水産大臣賞典 帝王賞」は当たり、
+// 「帝王賞ウィーク特別」「東京盃(JBCスプリント指定競走)」は当たらない)。
+//   - 「トライアル」の付くレースは当てない
+//   - 名前が2歳の重賞なのに、条件が3歳以上・4歳以上・3歳ならば当てない
+//   - truncated: 地方の取り込みで途中で切れた名前(「第26回名古屋グラン」)が、一覧の名前の頭と同じ(4文字以上)ときも当てる
+export function narRaceNameKey(name) {
+  let s = String(name ?? "").normalize("NFKC").replace(/\s/g, "").replace(/^第\d+回/, "");
+  for (let prev = null; prev !== s && s;) {
+    prev = s;
+    s = s.replace(/[(〔【][^()〔〕【】]*[)〕】]?$/, "").replace(/(?:Jpn|J・?G|G)(?:[1-3]|I{1,3})$/i, "").replace(/競走$/, "").replace(/20\d\d$/, "")
+      .replace(/(.)(?:農林水産|総務|経済産業)大臣賞典?$/, "$1");
+  }
+  return s;
+}
+export function narRaceNameMatches(raceName, listName, classFlags = "", { truncated = false } = {}) {
+  if (/トライアル/.test(String(raceName ?? "").normalize("NFKC"))) return false;
+  const nk = narRaceNameKey(raceName);
+  const rk = narRaceNameKey(listName);
+  if (!nk || !rk) return false;
+  if (/2歳/.test(rk) && /[34]歳/.test(String(classFlags ?? "").normalize("NFKC"))) return false;
+  return nk.endsWith(rk) || (truncated && nk.length >= 4 && rk.startsWith(nk));
+}
+
+// 地方のレースの A・B・C の級(2026-12-30。条件が先、無ければレース名の括弧の中・頭)→ { letter: "A"|"B"|"C", num: 1〜4 | null } | null。
+// Jpn・G・S1 等の格の語があれば null(級ではなく重賞として扱う)
+export function narLetterClassOf(race) {
+  const flags = String(race?.class_flags ?? "").normalize("NFKC");
+  const name = String(race?.race_name ?? "").normalize("NFKC");
+  if (narGradeInfo(flags) || narGradeInfo(name)) return null;
+  const l = narLetterInfo(flags) || narLetterInfo(narNameText(name));
+  return l ? { letter: l.label[0], num: l.label[1] ? Number(l.label[1]) : null } : null;
+}
+// 重賞の一覧の名前より級を優先するレースか。条件に「オープン」があれば重賞のことがあるので優先しない
+export function hasNarLetterClass(race) {
+  return !/オープン|\bOP\b/.test(String(race?.class_flags ?? "").normalize("NFKC")) && narLetterClassOf(race) !== null;
 }
 
 const romanToNum = (s) => (/^\d$/.test(s) ? Number(s) : String(s).length);
@@ -95,7 +133,8 @@ function narClassInfo(s) {
 
 function narNameText(name) {
   // 「かわさきジャズ2026開催記念(B1B2)」の括弧の中・「C1六 七」「Bー3」のように頭にある格・「〔H1(重賞)」
-  const s = String(name || "");
+  // 括弧の中の英字の並び(「(ABC杯)」)は級と読まない(2026-12-30)
+  const s = String(name || "").replace(/[A-Za-z]{3,}/g, " ");
   const paren = [...s.matchAll(/[(（〔]([^)）〕]*)[)）〕]?/g)].map((m) => m[1]).join(" ");
   const head = (s.match(/^\s*([ABC][ー\-－]?[1-4]?)/) || [])[1] || "";
   return `${paren} ${head}`;
@@ -133,7 +172,7 @@ function raceClassInfoBase(race) {
   }
   if (!track) return null;
   // 大きな交流重賞はレース名から格を補う(条件に Jpn・G の語があればそちらを使う)
-  const byName = narGradeByName(name);
+  const byName = narGradeByName(name, flags);
   if (byName && !narGradeInfo(flags)) return { sys: "nar", fine: null, ...byName };
   // 条件の文字が先、無い・年齢だけのときはレース名も見る
   const a = narClassInfo(flags);

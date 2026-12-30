@@ -4236,4 +4236,4 @@ label.inline-check { flex-direction: row; align-items: center; gap: 6px; }
 .grade-levels-table th[scope="rowgroup"] { vertical-align: top; white-space: nowrap; }
 .grade-levels-table tr.grade-levels-first td,
 .grade-levels-table tr.grade-levels-first th { border-top: 2px solid var(--rule); }
-.grade-levels-table .gl-manual { width: 5.5em; }
+.grade-levels-table .gl-manual, .jra-transfer-rate { width: 5.5em; }

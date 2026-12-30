@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { finishFromScores, tunedFinishScores } from "../public/finish-calc.js";
-import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, buildPopularityModel, predictPopularity, buildFinishModel, predictFinish, POPULARITY_VERSION } from "../functions/api/_lib/popularity.js";
+import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, buildPopularityModel, predictPopularity, buildFinishModel, predictFinish, POPULARITY_VERSION, CLS_UNKNOWN } from "../functions/api/_lib/popularity.js";
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -22,7 +22,7 @@ function races(n = 1200, seed = 1) {
     return {
       local: i % 2 === 0, n: size, tan: pop[winner] === 1 ? 250 : pop[winner] * 300,
       horses: prevPops.map((pp, k) => ({
-        input: { ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[pp, pp, size, -1, -1]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: -1 }, tr: null, sr: null },
+        input: { ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[pp, pp, size, -1, CLS_UNKNOWN]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: CLS_UNKNOWN }, tr: null, sr: null },
         pop: pop[k], fin: k === winner ? 1 : 2,
       })),
     };
@@ -114,7 +114,7 @@ test("仮想着順: 強い馬を上に並べ、1着のタイムは同じ条件�
   const timesOf = (id) => new Map(rs[id - 1].horses.map((h) => [h.hn, 72 + 0.2 * (h.fin - 1)]));
   pm.fin = buildFinishModel(rs, pm, { raceOf, timesOf });
   assert.ok(pm.fin && pm.fin.base["中山|ダート|1200|良"][0] === 72);
-  const inputs = [3, 1, 6, 2].map((pp) => ({ ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[pp, pp, 8, -1, -1]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: -1 }, tr: null, sr: null }));
+  const inputs = [3, 1, 6, 2].map((pp) => ({ ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[pp, pp, 8, -1, CLS_UNKNOWN]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: CLS_UNKNOWN }, tr: null, sr: null }));
   const out = predictFinish(pm, inputs, { track: "中山", course_type: "ダート", distance: 1200, track_condition: null, race_name: "", class_flags: "" });
   assert.deepEqual(out.horses.map((h) => h.rank), [3, 1, 4, 2]);
   assert.ok(Math.abs(out.horses.reduce((t, h) => t + h.win, 0) - 1) < 0.01);
@@ -155,7 +155,7 @@ test("仮想着順: 強い馬を上に並べ、1着のタイムは同じ条件�
 test("オッズの目安: 点の差から出すので、人気の順とオッズの順が逆転せず、拮抗したレースは近いオッズになる", () => {
   const m = buildPopularityModel(races(1200, 5));
   assert.ok(m.ob && m.ob[0] > 0 && m.ob[1] > 0);
-  const horse = (pp) => ({ ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[pp, pp, 12, -1, -1]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: -1 }, tr: null, sr: null });
+  const horse = (pp) => ({ ax: 50, pa: 50, f: [50, 50, 50, 50, 50, 50, 50, 50], jk: [50, 50], hist: { prev: [[pp, pp, 12, -1, CLS_UNKNOWN]], days: 28, dd: 0, ctc: 0, tc: 0, sj: 1, cls: CLS_UNKNOWN }, tr: null, sr: null });
   const spread = predictPopularity(m, [1, 3, 5, 7, 9, 11, 12, 10, 8, 6, 4, 2].map(horse));
   const byRank = spread.slice().sort((a, b) => a.rank - b.rank).map((p) => p.odds);
   byRank.slice(1).forEach((o, i) => assert.ok(o >= byRank[i], `${i + 2}番人気 ${o} < ${i + 1}番人気 ${byRank[i]}`));
@@ -250,7 +250,7 @@ test("格を考えた着順(2026-12-29): 今回 G1 で、前走 G1+ の5着(7頭
   assert.ok(fa[24] < fb[24]);
   assert.ok(fa[25] < fb[25]);
   // 格が分からなければそのまま・中止(着順 0)は 0
-  assert.equal(classAdjustedFinish([1, 5, 7, 0, -1], 8), 5);
+  assert.equal(classAdjustedFinish([1, 5, 7, 0, CLS_UNKNOWN], 8), 5);
   assert.equal(classAdjustedFinish([1, 0, 7, 0, 10], 8), 0);
   // 同じ格なら変わらない・頭数より悪くはしない
   assert.equal(classAdjustedFinish([1, 3, 10, 0, 8], 8), 3);

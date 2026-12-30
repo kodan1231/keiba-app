@@ -15,7 +15,8 @@
 // DB を読む関数は loadNarGrades だけ(app_settings 4行。2分使い回し)。ほかは DB 不使用(夜間の Node でも使う)。
 import { readSetting, writeSetting, saveComputedSetting } from "./app-settings.js";
 import { memoized, invalidateMemo } from "./memo-cache.js";
-import { JRA_TRACKS, isOverseasTrack, NAR_GRADE_BY_NAME, openGradeStepOf, isFillyOnlyRace } from "../../../public/race-class.js";
+import { JRA_TRACKS, isOverseasTrack, NAR_GRADE_BY_NAME, openGradeStepOf, isFillyOnlyRace, hasNarLetterClass, narRaceNameMatches } from "../../../public/race-class.js";
+import { COND_KEYS, COND_DEFAULTS, condKeyOf, computeCondLevels, resolveCondLevels, stickyCondLevels, normalizeCondManual } from "./class-levels.js";
 
 export const NAR_GRADES_KEY = "nar_graded_races";
 export const NAR_LEVELS_KEY = "nar_grade_levels";
@@ -117,6 +118,12 @@ export function normalizeGradeManual(input) {
       gm[sys][k] = round1(n);
     }
   }
+  // 条件戦の手動の段(2026-12-30。_lib/class-levels.js)
+  if (input.cond !== undefined) {
+    const c = normalizeCondManual(input.cond);
+    if (c.error) return c;
+    gm.cond = c.manual;
+  }
   return { gm };
 }
 
@@ -201,18 +208,15 @@ export function narGradeKeyOf(race, rows) {
   if (!race || !isNarTrack(race.track)) return null;
   const byText = gradeKeyOfText(race.class_flags) || gradeKeyOfText(race.race_name);
   if (byText) return byText;
-  const nk = nameKeyOf(race.race_name);
-  if (!nk || /トライアル/.test(nk)) return null;
   const year = Number(String(race.race_date || "").slice(0, 4));
   const track = String(race.track || "").trim();
   for (const r of rows || []) {
     if (r.track && r.track !== track) continue;
     if (r.from != null && year < r.from) continue;
     if (r.to != null && year > r.to) continue;
-    // 含む、または途中で切れた名前(地方の取り込みはレース名が切れることがある。「第26回名古屋グラン」。2026-12-28)が一覧の名前の頭と同じ。
-    // 切れた名前は4文字以上のときだけ(短い名前でほかのレースに当てないため)
-    const rk = nameKeyOf(r.name);
-    if (nk.includes(rk) || (nk.length >= 4 && rk.startsWith(nk))) return r.grade;
+    // 名前の末尾が一致、または途中で切れた名前(「第26回名古屋グラン」。2026-12-28)が一覧の名前の頭と同じ。
+    // A・B・C の級があるレースは当てない(2026-12-30。以前は「含む」で、C1 の「来年も門別でJBC2歳優駿(C1)」が Jpn1 になっていた)
+    if (narRaceNameMatches(race.race_name, r.name, race.class_flags, { truncated: true })) return hasNarLetterClass(race) ? null : r.grade;
   }
   return /重賞/.test(String(race.class_flags || "")) ? "R" : null;
 }
@@ -230,13 +234,15 @@ export function resolveNarLevels(auto, manual, jra = null) {
   return out;
 }
 
-// 採点で使う形 { rows, levels, jra, ovs, sig }(sig: 点数の使い回しのキーに入れる。中央・海外が既定のままなら前と同じ形にして、保存済みの点数を使い続ける)
+// 採点で使う形 { rows, levels, jra, ovs, cond, sig }(cond: 条件戦の段。2026-12-30。_lib/class-levels.js。sig: 点数の使い回しのキーに入れる。中央・海外が既定のままなら前と同じ形にして、保存済みの点数を使い続ける)
 // gm: 中央・海外の手動の段(GRADE_MANUAL_KEY。2026-12-29)
 export function narGradesContext(saved, auto, manual, gm = null) {
   const rows = narGradeRowsOf(saved);
   const jo = resolveJraOvsLevels(gm, auto);
   const levels = resolveNarLevels(auto, manual, jo.jra);
-  return { rows, levels, jra: jo.jra, ovs: jo.ovs, sig: JSON.stringify(isDefaultJraOvs(jo) ? [rows, levels] : [rows, levels, jo.jra, jo.ovs]) };
+  const base = autoBaseJra(auto);
+  const cond = resolveCondLevels(auto?.cond, gm?.cond, (v, isAuto) => toCentralScale(v, jo.jra, isAuto ? base : JRA_LEVEL_DEFAULTS));
+  return { rows, levels, jra: jo.jra, ovs: jo.ovs, cond, sig: JSON.stringify([...(isDefaultJraOvs(jo) ? [rows, levels] : [rows, levels, jo.jra, jo.ovs]), ...(COND_KEYS.some((k) => cond[k] !== COND_DEFAULTS[k]) ? [cond] : [])]) };
 }
 
 // 地方の重賞のレースのオープンの中の格の段(クラスの段 − 4。当たらなければ null)
@@ -319,16 +325,26 @@ export function computeGradeLevels(races, results, rows, { gradedMap = null, gra
     keyCache.set(id, k);
     return k;
   };
+  const condCache = new Map();
+  const condKeyCached = (r) => {
+    const id = Number(r.id);
+    if (!condCache.has(id)) condCache.set(id, condKeyOf(r));
+    return condCache.get(id);
+  };
   // 馬ごとの格のある走(着順の点つき)
   const runs = new Map();
+  const condRuns = []; // 条件戦の段の推し量りの材料(2026-12-30。[馬, 格のキー, 着順の点, 日付])
   for (const x of results) {
     if (x.status !== "finished" || !(Number(x.finish_position) > 0) || !x.horse_key) continue;
     const r = races.get(Number(x.race_id));
     if (!r) continue;
     const k = keyOfRace(r);
-    if (!k) continue;
+    const ck = k || condKeyCached(r);
+    if (!ck) continue;
     const n = sizeOf(Number(r.id));
     if (n < 2 || Number(x.finish_position) > n) continue;
+    condRuns.push([x.horse_key, ck, 1 - (Number(x.finish_position) - 1) / (n - 1), r.race_date]);
+    if (!k) continue;
     if (!runs.has(x.horse_key)) runs.set(x.horse_key, []);
     runs.get(x.horse_key).push({ date: String(r.race_date), k, s: 1 - (Number(x.finish_position) - 1) / (n - 1) });
   }
@@ -364,7 +380,7 @@ export function computeGradeLevels(races, results, rows, { gradedMap = null, gra
     if (next.size === keys.size) break;
     keys = next;
   }
-  const out = { v: NAR_LEVELS_VERSION, from, to, pairs: use.length, beta: null, jra: {}, nar: {}, ovs: {} };
+  const out = { v: NAR_LEVELS_VERSION, from, to, pairs: use.length, beta: null, jra: {}, nar: {}, ovs: {}, cond: computeCondLevels(condRuns, solveLinear) };
   const put = (k, level) => {
     const [sys, g] = k.split(":");
     out[sys][g] = { level, n: nAll.get(k) || 0 };
@@ -429,5 +445,6 @@ export function stickyGradeLevels(next, prev) {
       if (Number.isFinite(a.level) && Number.isFinite(p?.level) && Math.abs(a.level - p.level) < GRADE_STICKY) out[sys][k] = { ...a, level: p.level };
     }
   }
+  if (next.cond) out.cond = stickyCondLevels(next.cond, prev.cond, GRADE_STICKY);
   return out;
 }

@@ -55,6 +55,8 @@ import { PACE_FACTOR_KEYS } from "../../../public/recommend-marks.js";
 import { courseBiasBonusOf } from "./course-bias.js";
 import { isOverseasTrack } from "../../../public/race-class.js";
 import { narOpenStepOf, remapOpenStep } from "./nar-grades.js";
+import { condKeyOf } from "./class-levels.js";
+import { transferPointsOf } from "./jra-transfer.js";
 
 // 2026-10-14: sexage(性齢)・weight(馬体重)・course(同コース)を追加。2026-10-15: week(週目)を追加
 // 2026-11-24〜 一覧は画面と共用の public/recommend-marks.js に1か所
@@ -383,6 +385,16 @@ export function createFactorContext(lineups, raceTimes, aliasMap, nar = null) {
   if (hit && hit.raceTimes === raceTimes && hit.aliasMap === aliasMap && hit.nar === nar) return hit.ctx;
   const narStepOf = (race) => narOpenStepOf(race, nar);
   const remapOg = (track, og) => remapOpenStep(track, og, nar);
+  // 条件戦の段(2026-12-30。_lib/class-levels.js の対照表)。分からない・重賞は null
+  const condLevelOf = (race) => { const k = nar?.cond ? condKeyOf(race) : null; return k ? nar.cond[k] ?? null : null; };
+  // 過去の走(flatById の値)の段。必要な走だけ読み取り、覚えておく(全レースで先に読むと CPU時間がかかる)
+  const condLevelOfRun = (info) => {
+    if (!info || !nar?.cond) return null;
+    if (info.lv !== undefined) return info.lv;
+    if (info.ng) return (info.lv = null);
+    if (JRA_TRACKS.includes(String(info.track || "").trim())) return (info.lv = info.cls && info.cls !== "open" ? nar.cond[`jra:${info.cls}`] ?? null : null);
+    return (info.lv = condLevelOf({ track: info.track, course_type: info.course_type, race_name: info.nm, class_flags: info.cf }));
+  };
   const jockeyKeyOf = (name) => jockeyAliasKeyOf(applyJockeyAliasMap(aliasMap, name));
 
   // 2026-10-14 CPU時間対策: lineup を展開せず、集計用キャッシュの平らな配列(flat。LINEUP_STRIDE ずつ)のまま数える。
@@ -447,7 +459,8 @@ export function createFactorContext(lineups, raceTimes, aliasMap, nar = null) {
     const win = Number(r.win_time) > 0 ? Number(r.win_time) : null;
     // cls(2026-12-07): クラス(raceClassOf。予想人気の昇級・降級の材料。_lib/popularity.js)。og(2026-12-24): オープンの中の格の段(OP 0〜G1 4)
     const ns = nar && r.race_name ? narStepOf(r) : null; // 地方の重賞(2026-12-28)
-    flatById.set(Number(r.id), { race_date: String(r.race_date), flat: r.flat, track: r.track, course_type: r.course_type, distance: Number(r.distance), win, cond: r.track_condition, cls: ns != null ? "open" : r.race_class ?? null, fo: r.filly ? 1 : 0, og: ns != null ? ns : remapOg(r.track, r.og ?? null) });
+    flatById.set(Number(r.id), { race_date: String(r.race_date), flat: r.flat, track: r.track, course_type: r.course_type, distance: Number(r.distance), win, cond: r.track_condition, cls: ns != null ? "open" : r.race_class ?? null, fo: r.filly ? 1 : 0, og: ns != null ? ns : remapOg(r.track, r.og ?? null),
+      ng: ns != null ? 1 : 0, nm: r.race_name ?? null, cf: r.class_flags ?? null }); // ng: 地方の重賞、nm・cf: 地方のレース名・条件(2026-12-30。条件戦の段)
     const g = `${r.track}|${r.course_type}`;
     if (!byTrackCt.has(g)) byTrackCt.set(g, []);
     byTrackCt.get(g).push({ race_date: String(r.race_date), distance: Number(r.distance), flat: r.flat, jk: keysOfDict(r.dict), week: weekBandOf(r.track, String(r.race_date)), win, cond: r.track_condition, jra: JRA_TRACKS.includes(String(r.track || "").trim()) });
@@ -549,7 +562,7 @@ export function createFactorContext(lineups, raceTimes, aliasMap, nar = null) {
   // 芝ダ障・距離ごとの勝ちタイム(補正値と平均)
   const courseOf = makeCourseOf(raceTimes);
 
-  const ctx = { fieldSizeByRace, byTrackCt, flatById, allOf, keyOf, courseOf, weekBandOf, jockeyHomeOf, expectedShowOf, narStepOf, remapOg };
+  const ctx = { fieldSizeByRace, byTrackCt, flatById, allOf, keyOf, courseOf, weekBandOf, jockeyHomeOf, expectedShowOf, narStepOf, remapOg, condLevelOf, condLevelOfRun };
   contextCache.set(lineups, { raceTimes, aliasMap, nar, ctx });
   return ctx;
 }
@@ -639,8 +652,10 @@ function convertTimeRaw(ctx, sec, run, race, distanceRatios) {
 // opts.distanceRatios: 同じ馬の組から出した距離の比(2026-10-16。_lib/distance-ratios.js の getDistanceRatios。省略可)
 // opts.gradedPastIds: 重賞のレースなら、その重賞の過去の年のレースID(最大10年。2026-11-07。帯の要素の元の成績。そのレースより前の年だけ数える)
 // opts.courseHistory: 夜間に数えた展開・同コースの物差し(2026-11-07。_lib/course-history.js の getCourseHistory。無ければ以前の方式)
+// opts.transfer(2026-12-30): 前走が中央の馬の加点(_lib/jra-transfer.js の transferOf。地方の級のあるレース等だけ)。戻り値の totalAdjust は
+//   { value(軸指数へ足す点), partner_value(相手指数へ足す点), note }、transfers: Map(key -> { prev: 前走の中央の格, axis, partner })
 // opts.courseBias(2026-12-25): このレースのコースの傾向(_lib/course-bias.js の courseBiasOf)。当てはまる馬の totalAdjust に足す
-export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore = DEFAULT_MISSING_SCORE, adjust = null, prevRaceId = null, gradedPastIds = null, weightSecPerKg = DEFAULT_WEIGHT_SEC_PER_KG, distanceRatios = null, courseHistory = null, jockeyMix = DEFAULT_JOCKEY_MIX, courseBias = null } = {}) {
+export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingScore = DEFAULT_MISSING_SCORE, adjust = null, prevRaceId = null, gradedPastIds = null, weightSecPerKg = DEFAULT_WEIGHT_SEC_PER_KG, distanceRatios = null, courseHistory = null, jockeyMix = DEFAULT_JOCKEY_MIX, courseBias = null, transfer = null } = {}) {
   const date = String(race.race_date);
   const n = runners.length;
   const localRace = isLocalRace(race);
@@ -727,7 +742,7 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
     else if (lastSel) { timeMode = "last"; sel = lastSel; }
     else { timeMode = "course"; sel = pickTimeRuns(timeCands, date); }
     if (sel) ({ time, tier: timeTier, run: timeRun, kgAdj: timeKgAdj, used: timeUsed, total: timeTotal } = sel);
-    return { key: h.key, h, posRatio, time, timeTier, timeRun, l3, l3Tier, bodyWeight: weightRun ? Number(weightRun.body_weight) : null, boardIn, boardOut, ranDistance, ranTrack, rodeBefore, jraJockey, homeJockey, prevPos, paceStyle, layoff, timeKgAdj, timeUsed, timeTotal, timeMode, timeMix };
+    return { key: h.key, h, posRatio, time, timeTier, timeRun, l3, l3Tier, bodyWeight: weightRun ? Number(weightRun.body_weight) : null, boardIn, boardOut, ranDistance, ranTrack, rodeBefore, jraJockey, homeJockey, prevPos, paceStyle, layoff, last, timeKgAdj, timeUsed, timeTotal, timeMode, timeMix };
   });
   let nige = 0, senko = 0, unknown = 0;
   for (const s of styles) {
@@ -1164,15 +1179,23 @@ export function computeRaceFactors(ctx, race, runners, runsByHorse, { missingSco
   // 総合点から直接足し引きする評価点(間隔。2026-10-15)。adjust が無ければ空。
   // 2026-12-25〜 コースの傾向(脚質・馬番。_lib/course-bias.js)の点も足す(予想登録画面の「その日の傾向で調整」と同じ形をコースごとに自動で)
   const totalAdjust = new Map();
-  if (adjust || courseBias) {
+  const transfers = new Map();
+  if (transfer) {
+    for (const x of horses) {
+      const t = x.last ? transferPointsOf(transfer, x.last, ctx.flatById.get(Number(x.last.race_id))) : null;
+      if (t) transfers.set(x.key, t);
+    }
+  }
+  if (adjust || courseBias || transfers.size) {
     for (const x of horses) {
       const a = adjust ? totalAdjustOf(flags.get(x.key), adjust) : { value: 0, note: "" };
+      const t = transfers.get(x.key);
       const b = courseBiasBonusOf(courseBias, x.paceStyle, x.h?.horse_number);
-      totalAdjust.set(x.key, { value: a.value + b.value, note: [a.note, b.note].filter(Boolean).join("・") });
+      totalAdjust.set(x.key, { value: a.value + b.value + (t?.axis || 0), partner_value: a.value + b.value + (t?.partner || 0), note: [a.note, b.note, t?.note].filter(Boolean).join("・") });
     }
   }
   // 脚質(前走の位置取り。2026-12-07。予想登録画面の「その日の傾向で調整」が逃げ・先行/差し・追込に加点する)
   const styleByKey = new Map(horses.map((x) => [x.key, x.paceStyle || null]));
   const posRatioByKey = new Map(horses.map((x) => [x.key, x.posRatio]));
-  return { pace_type: paceType, counts: { nige, senko, unknown, n }, factors, flags, totalAdjust, styles: styleByKey, posRatios: posRatioByKey };
+  return { pace_type: paceType, counts: { nige, senko, unknown, n }, factors, flags, totalAdjust, transfers, styles: styleByKey, posRatios: posRatioByKey };
 }

@@ -263,6 +263,8 @@ async function computeAndSaveGradeLevels(races, results, gradedMap, { sticky = f
   const nar = ng.narGradesContext(loaded.saved, auto, loaded.manual, loaded.gm);
   const fmt = (sys, used) => Object.entries(used).map(([k, v]) => `${k} ${v}(自動 ${auto?.[sys]?.[k]?.level ?? (sys === "nar" ? auto?.auto?.[k]?.level : null) ?? "—"}・${auto?.[sys]?.[k]?.n ?? 0}組)`).join(" / ");
   console.log(`重賞の格(傾き ${auto?.beta ?? "—"}・${auto?.pairs ?? 0}組): 中央 ${fmt("jra", nar.jra)} | 地方 ${fmt("nar", nar.levels)} | 海外 ${fmt("ovs", nar.ovs)}`);
+  const cl = auto?.cond;
+  console.log(`条件戦の格(傾き ${cl?.beta ?? "—"}・${cl?.runs ?? 0}走): ${Object.entries(nar.cond).map(([k, v]) => `${k} ${v}(自動 ${cl?.levels?.[k]?.level ?? "—"}・${cl?.levels?.[k]?.n ?? 0}頭)`).join(" / ")}`);
   return { nar, auto };
 }
 
@@ -440,7 +442,10 @@ async function nightly2aNeeds() {
   // コースの傾向(2026-12-25。_lib/course-bias.js)がまだ無い・形が古い晩も作り直す(推奨馬比較の採点がこれを使うため同じ段で)
   const { loadCourseBias } = await import("../functions/api/_lib/course-bias.js");
   const courseBiasMissing = !(await loadCourseBias(d1, { fresh: true }).catch(() => null));
-  const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals || forcePickStats || betAdviceMissing || courseBiasMissing;
+  // 前走中央の加点(2026-12-30。_lib/jra-transfer.js)がまだ無い晩も作る(推奨馬比較の採点から出すため同じ段で)
+  const { loadTransfer } = await import("../functions/api/_lib/jra-transfer.js");
+  const transferMissing = !(await loadTransfer(d1, { fresh: true }).catch(() => null));
+  const pickStatsMissing = savedPickStats?.v !== PICK_STATS_VERSION || !savedPickStats?.combo_cells || confidenceMissing || popularityMissing || backfillSignals || forcePickStats || betAdviceMissing || courseBiasMissing || transferMissing;
   // データ点検(2026-12-12。_lib/data-audit.js)も同じ読み取りのついでに数える(換算の比を計算する晩と、まだ保存していない晩)
   const { loadDataAudit } = await import("../functions/api/_lib/data-audit.js");
   const auditMissing = !(await loadDataAudit(d1).catch(() => null))?.races;
@@ -541,10 +546,29 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
     } catch (e) {
       console.error(`重賞の格: 読めなかった(格なしで採点する) ${e.message}`);
     }
+    // 前走中央の加点(2026-12-30。_lib/jra-transfer.js): 採点には保存済みの点(前の晩まで。無ければ段の差から)を使い、
+    // 同じ採点の「加点を抜いた指数」から今夜の点を出して保存する(次の採点から使う)。追加の読みは app_settings の2行だけ
+    const jt = await import("../functions/api/_lib/jra-transfer.js");
+    const [transferAuto, transferManual] = await Promise.all([jt.loadTransfer(d1, { fresh: true }).catch(() => null), jt.loadTransferManual(d1, { fresh: true }).catch(() => null)]);
+    const transferRows = [];
     const stats = computePickStats({
+      transferFor: (race) => jt.transferOf(race, transferAuto, transferManual, nar),
+      onScored: (race, horses) => {
+        const target = jt.transferTargetOf(race, nar);
+        if (target) transferRows.push({ date: String(race.race_date), target, horses });
+      },
       races, results, records, horseInfo: new Map(horseRows.map((h) => [h.horse_key, h])), ctx: createFactorContext(lineups, raceTimes, aliasMap, nar), scoreSettings, distanceRatios, courseHistory, weightsOf, gradedMap,
       gradedPastOf: ps.gradedPastResolver([...races.values()], masters), courseBiasFor,
     });
+    try {
+      const tt = Date.now();
+      const transfer = jt.computeTransfer(transferRows, { cond: nar?.cond, jra: nar?.jra, prevAuto: transferAuto });
+      await api("/api/cron/jra-transfer", { method: "POST", body: JSON.stringify({ transfer }) });
+      const big = Object.entries(transfer.groups).filter(([, g]) => g.n >= jt.MIN_GROUP).map(([k, g]) => `${k} ${g.axis}/${g.partner}(${g.n}頭・3着内 ${g.act}・見込み ${g.exp})`);
+      console.log(`前走中央の加点: 地方${transfer.races}レース・前走中央${transfer.horses}頭${transfer.ok ? ` 1段につき 軸${transfer.per_step.axis}・相手${transfer.per_step.partner}点 ${big.join(" / ")}` : "(足りないので段の差から)"}を保存(${((Date.now() - tt) / 1000).toFixed(1)}秒)`);
+    } catch (e) {
+      console.error(`前走中央の加点: 作れなかった(前の点のまま) ${e.message}`);
+    }
     // 自信度の式(2026-12-01)も同じ採点から作り、一緒に送る(_lib/race-confidence.js)。作れなければ送らない(前の式のまま)
     const { buildRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
     const confidence = buildRaceConfidence(stats.confidence_rows);

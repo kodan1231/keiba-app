@@ -612,7 +612,7 @@ const ADMIN_TAB_LOADERS = {
   alias: () => [loadJockeyAliases(), loadHorseAliases(), setupHorseIndex(), loadTrainerAliases()],
   // 2026-12-29 ユーザー要望: 「重賞・予想」→ 予想管理(比率・買い目・予想人気・コースの傾向)と重賞管理(中央・地方・海外の重賞・格付け・海外の成績。admin-grades.js)に分け、「競馬場」タブは無くした
   predict: () => [loadPaceWeights(), loadBetAdviceList(), loadPopularityReview(), loadCourseBiasAdmin()],
-  graded: () => [loadGradedRaces(), loadNarGradedList(), loadOvsGradedAdmin(), loadGradeLevelsAdmin(), loadOverseasAdmin()], // 重賞の一覧は中央・地方・海外を1つの表(admin-grades.js)
+  graded: () => [loadGradedRaces(), loadNarGradedList(), loadOvsGradedAdmin(), loadGradeLevelsAdmin(), loadJraTransferAdmin(), loadOverseasAdmin()], // 重賞の一覧は中央・地方・海外を1つの表(admin-grades.js)
   users: () => [loadUsers(), loadRankingAdmin(), loadGuestAdmin()], // ゲスト閲覧もユーザータブ(2026-10-14。当初は「ゲスト」タブ)
 };
 // 以前のタブ名(ブックマーク・前回のタブの復元用)
