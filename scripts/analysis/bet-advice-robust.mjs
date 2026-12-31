@@ -77,23 +77,23 @@ if (process.argv[4] === "santan") {
   const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
   const vals = (l, c) => l.map((r) => value(r, c)).filter((v) => v != null);
   const trimmed = (v, n) => { const t = [...v].sort((a, b) => b - a).slice(n); return t.reduce((a, b) => a + b, 0) / v.length; };
-  const halfMin = (v) => { const h = Math.floor(v.length / 2); return Math.min(avg(v.slice(0, h)), avg(v.slice(h))); };
-  // 1つの組で、条件ごとの「三連系の値」と「土台の値」
-  const STATS = {
-    "回収率そのまま": (v) => avg(v), "前半・後半の低い方": halfMin, "高額払戻の上位3件を除く": (v) => trimmed(v, 3),
-    "引き直しの下から25%": (v) => quant(Array.from({ length: BOOT }, () => { let t = 0; for (let i = 0; i < v.length; i++) t += v[Math.floor(rnd() * v.length)]; return t / v.length; }), 0.25),
-    "引き直しの下から10%": (v) => quant(Array.from({ length: BOOT }, () => { let t = 0; for (let i = 0; i < v.length; i++) t += v[Math.floor(rnd() * v.length)]; return t / v.length; }), 0.1),
-  };
   const RULES = [];
-  for (const st of Object.keys(STATS)) RULES.push([`${st} > 土台`, st, (t, b) => t > b]);
-  RULES.push(["回収率そのまま ≧100%", "回収率そのまま", (t) => t >= 1], ["前半・後半とも ≧100%", "前半・後半の低い方", (t) => t >= 1], ["上位3件を除いて ≧100%", "高額払戻の上位3件を除く", (t) => t >= 1]);
+  // 過去を日付順に n 個に分けて比べる条件(2026-12-31 ユーザー要望「4期間の方がバランスが取れそう」)。[名前, 三連系と土台の値の列 → 採用なら並べる点・不採用なら null]
+  const parts = (v, n) => Array.from({ length: n }, (_, i) => avg(v.slice(Math.floor((v.length * i) / n), Math.floor((v.length * (i + 1)) / n))));
+  const low = (a, k) => avg([...a].sort((x, y) => x - y).slice(0, k)), wins = (t, b) => t.filter((x, i) => x > b[i]).length;
+  const SPLIT = [["2分割: 低い方 > 土台の低い方(前回)", 2, (t, b) => low(t, 1) > low(b, 1)], ["2分割: どちらの期間も土台より上", 2, (t, b) => wins(t, b) === 2]];
+  for (const n of [3, 4, 5, 6]) {
+    SPLIT.push([`${n}分割: 最低 > 土台の最低`, n, (t, b) => low(t, 1) > low(b, 1)], [`${n}分割: ${n - 1}期間以上で土台より上`, n, (t, b) => wins(t, b) >= n - 1], [`${n}分割: 全期間で土台より上`, n, (t, b) => wins(t, b) === n]);
+    if (n >= 4) SPLIT.push([`${n}分割: 低い半分の平均 > 土台の同じもの`, n, (t, b) => low(t, Math.floor(n / 2)) > low(b, Math.floor(n / 2))]);
+  }
+  SPLIT.push(["4分割: 中央2つの平均 > 土台の同じもの(最高と最低を除く)", 4, (t, b) => { const m = (a) => avg([...a].sort((x, y) => x - y).slice(1, 3)); return m(t) > m(b); }]);
+  for (const [n] of SPLIT) RULES.push([n]);
   const choose = (rows) => { // 組 → 条件 → 選んだ三連系(無ければ null)
     const out = new Map();
     for (const [cell, l] of group(rows, (r) => r.cell)) {
       if (l.length < 150) { out.set(cell, RULES.map(() => null)); continue; } // 「過去のレースが少ない」組は土台のまま(今の ADVICE_MIN_RACES)
       const bv = vals(l, BASEC[cell.slice(0, 2)]), tv = T3.map((k) => vals(l, [[k, 1]]));
-      const m = Object.fromEntries(Object.entries(STATS).map(([n, f]) => [n, [f(bv), tv.map(f)]]));
-      out.set(cell, RULES.map(([, st, ok]) => { const [b, ts] = m[st]; let j = -1; ts.forEach((t, i) => { if (Number.isFinite(t) && ok(t, b) && (j < 0 || t > ts[j])) j = i; }); return j < 0 ? null : T3[j]; }));
+      out.set(cell, SPLIT.map(([, n, ok]) => { const b = parts(bv, n); let j = -1, bs = -Infinity; tv.forEach((v, i) => { if (v.length < n) return; const t = parts(v, n), sc = low(t, Math.max(1, Math.floor(n / 2))); if (ok(t, b) && sc > bs) { j = i; bs = sc; } }); return j < 0 ? null : T3[j]; }));
     }
     return out;
   };
@@ -106,7 +106,7 @@ if (process.argv[4] === "santan") {
   const baseAll = all.map(([r]) => value(r, BASEC[r.area]));
   console.log(`土台(中央 ワイド60+複勝40・地方 単勝60+複勝40): 回収率 | 上位10件を除く | 的中% → ${line(baseAll)}(${all.length}レース)`);
   console.log("\n条件 | 三連系の割合 | 全体の回収率 | 上位10件を除く | 的中% | 期間ごと | 土台との差[95%] || 三連系にしたレースだけ: レース数 | 学ぶ期間での回収率 | 三連系の回収率 | 上位10件を除く | 的中% | 同じレースで土台なら | 期間ごと");
-  for (const [share, name] of [[1, "三連系だけ"], [0.6, "三連系60+土台40"], [0.4, "三連系40+土台60"]]) RULES.forEach(([rule], ri) => {
+  for (const [share, name] of [[1, "三連系だけ"], [0.6, "三連系60+土台40"]]) RULES.forEach(([rule], ri) => {
     const mix = [], on = [], onB = [], diff = [], per = F.map(() => []), perOn = F.map(() => []);
     all.forEach(([r, i], j) => {
       const k = picks[i].get(r.cell)?.[ri] ?? null, b = baseAll[j], t = k == null ? null : r.v[k], v = t == null ? b : share * t + (1 - share) * b;
@@ -121,6 +121,8 @@ if (process.argv[4] === "santan") {
   console.log("\n# 今のデータ全部で選ぶと三連系になる組(条件ごと)");
   const now = choose(NEW), old = OLD ? choose(OLD) : null, N = group(NEW, (r) => r.cell);
   RULES.forEach(([rule], ri) => console.log(`${rule}: ${[...now].filter(([, x]) => x[ri] != null).sort().map(([c, x]) => { const v = vals(N.get(c), [[x[ri], 1]]); return `${c}(${v.length}) ${KINDS[x[ri]]} ${(avg(v) * 100).toFixed(0)}%/${(avg(v.map((y) => (y > 0 ? 1 : 0))) * 100).toFixed(0)}%`; }).join("、") || "なし"}${old ? ` ‖ 式の変更前なら: ${[...old].filter(([, x]) => x[ri] != null).sort().map(([c, x]) => `${c} ${KINDS[x[ri]]}`).join("、") || "なし"}` : ""}`));
+  console.log("\n# 4分割の回収率(全期間。古い順): 組 | 土台 | 三連複 | 三連単→2〜4位 | 三連単+◎〇△ | 三連単+推奨馬");
+  for (const [c, l] of [...N].sort()) if (l.length >= 150) console.log([`${c}(${l.length})`, ...[BASEC[c.slice(0, 2)], ...T3.map((k) => [[k, 1]])].map((x) => parts(vals(l, x), 4).map((v) => (v * 100).toFixed(0)).join("/"))].join(" | "));
   console.log("\n# 組ごと(全期間): 組 | レース | 土台 | 三連複 | 三連単→2〜4位 | 三連単+◎〇△ | 三連単+推奨馬(回収率% そのまま/上位3件を除く)");
   for (const [c, l] of [...N].sort()) console.log([c, l.length, ...[BASEC[c.slice(0, 2)], ...T3.map((k) => [[k, 1]])].map((x) => { const v = vals(l, x); return v.length ? `${(avg(v) * 100).toFixed(0)}/${(trimmed(v, 3) * 100).toFixed(0)}` : "—"; })].join(" | "));
   process.exit(0);
