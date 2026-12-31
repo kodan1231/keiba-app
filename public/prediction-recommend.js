@@ -211,7 +211,7 @@ function paceAdviceHtml(a) {
     : a.races == null ? `<p class="ticket-sub pace-advice-plan-note">過去の成績は、次の夜間の計算の後に出ます</p>` : "";
   // 実際の購入の回収率(2026-12-29〜。管理画面で選んだ利用者がおすすめの買い目どおりに買った結果を組ごとに数えた値)。90%以上は「推」、80%未満は「非推奨」(赤い枠)
   const act = a.actual;
-  const actText = act ? `この組でおすすめの買い目どおりに買った実際の回収率 ${act.ret}%(${act.n}レース・的中 ${act.hit}%)` : "";
+  const actText = act ? `この組でおすすめの買い目どおりに買った実際の回収率 ${act.ret}%(${act.n}レース・的中 ${act.hit}%${act.few ? "。レースが少ないため推・非推奨は付けない" : ""})` : "";
   const actualHtml = a.pass && act ? `<p class="pace-advice-pass"><b>非推奨</b><span>${escapeHtml(actText)}。${betAdviceModule?.ADVICE_NG_RET ?? 80}%を下回っています</span></p>`
     : act ? `<p class="ticket-sub pace-advice-actual">${a.push ? `<span class="race-signal-badge race-signal-advice">推</span> ` : ""}${escapeHtml(actText)}</p>` : "";
   const canBuy = !GUEST_VIEW && typeof window.addToCart === "function" && adviceBuyItems(a).length > 0;

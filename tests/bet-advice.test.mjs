@@ -291,11 +291,15 @@ test("adviceActualOf・betAdviceOf: 実際の購入の回収率が90%以上は�
   const cell = { n: 500, skip: null, bets: [["fuku", 90, 1]] };
   const actual = { cells: { "jra|荒|": { n: 34, a: 154000, p: 300100, hit: 5 }, "jra||": { n: 374, a: 1122000, p: 890000, hit: 37 }, "nar||": { n: 364, a: 1092000, p: 920000, hit: 233 } } };
   const table = { v: ba.BET_ADVICE_VERSION, races: 1, jra: { "荒|": cell, "|": cell, "硬|": cell }, nar: { "|": cell }, graded: { "荒|": { ...cell, wide: 5 } }, actual };
-  assert.deepEqual(ba.adviceActualOf(actual, "jra", "荒", ""), { n: 34, ret: 194.9, hit: 14.7, status: "push" });
+  assert.deepEqual(ba.adviceActualOf(actual, "jra", "荒", ""), { n: 34, ret: 194.9, hit: 14.7, few: false, status: "push" });
   assert.equal(ba.adviceActualOf(actual, "jra", "", "").status, "ng"); // 79.3%
   assert.equal(ba.adviceActualOf(actual, "nar", "", "").status, null); // 84.2%
   assert.equal(ba.adviceActualOf(actual, "jra", "硬", ""), null);
   assert.equal(ba.adviceActualOf(null, "jra", "荒", ""), null);
+  // 30レース未満は回収率にかかわらず無印(2026-12-31)
+  const one = (n, p) => ba.adviceActualOf({ cells: { "nar|荒|": { n, a: 1000, p, hit: 1 } } }, "nar", "荒", "");
+  assert.deepEqual([one(29, 3000).status, one(29, 100).status, one(29, 3000).few], [null, null, true]);
+  assert.deepEqual([one(30, 3000).status, one(30, 100).status, one(30, 3000).few], ["push", "ng", false]);
   const of = (local, sig, graded = false) => ba.betAdviceOf({ local, graded, rough: { level: sig }, confidence: { level: "" }, table });
   assert.equal(of(false, "荒").push, true);
   assert.equal(of(false, "荒").pass, false);

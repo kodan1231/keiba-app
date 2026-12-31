@@ -4,7 +4,7 @@ import { ADVICE_SIGS, ADVICE_CONFS } from "../../../public/bet-advice.js";
 // おすすめの買い目の「実際の購入の回収率」(2026-12-29 ユーザー要望「ここまで推が出るようにする」「80%未満の場合は非推奨となるように表示する」・
 // 仕様確認済み「実際の購入の回収率」。docs/design/screens.md「推・非推奨は実際の購入の回収率で」)。
 // 管理画面で選んだ利用者(おすすめの買い目どおりに買っている利用者。既定は aitestuser)の購入を、目印(硬・無印・荒)× 自信度(高・中・低)×
-// 中央・地方の組ごとに数える。回収率が ADVICE_PUSH_RET(90)%以上の組は「推」、ADVICE_NG_RET(80)%未満の組は「非推奨」(public/bet-advice.js の adviceActualOf)。
+// 中央・地方の組ごとに数える。回収率が ADVICE_PUSH_RET(90)%以上の組は「推」、ADVICE_NG_RET(80)%未満の組は「非推奨」、30レース(ADVICE_ACTUAL_MIN_RACES)未満の組は無印(public/bet-advice.js の adviceActualOf)。
 // 夜間の計算(scripts/pace-nightly.mjs の 3.。ランキングと同じ購入の読み取り)が数えて POST /api/cron/bet-advice-actual で app_settings の1行に保存し、
 // おすすめの買い目の表を読むときに一緒に読む(functions/api/_lib/bet-advice-table.js。2分使い回し)。
 // 組はレースの今の目印・自信度(表 race_signals。過去のレースも夜間に今の式で書き直している)。中央の重賞も中央の組で数える。

@@ -150,12 +150,15 @@ export function adviceBetText(kind, wide = ADVICE_WIDE) {
 // 以前(同じ日の午前)は表の試算で前半・後半のどちらかが100%未満の組を「見送り推奨」にしていたが、「推」が全体の約2%しか出ないためやめた
 export const ADVICE_PUSH_RET = 90;
 export const ADVICE_NG_RET = 80;
-// actual: { cells: { "jra|荒|": { n, a, p, hit } } } | null、area: "jra"|"nar" → { n, ret, hit, status: "push"|"ng"|null } | null
+// 組のレースがこれより少なければ回収率にかかわらず無印(2026-12-31 ユーザー承認。17〜25レースの組が大きな的中1本で「推」になっていた)
+export const ADVICE_ACTUAL_MIN_RACES = 30;
+// actual: { cells: { "jra|荒|": { n, a, p, hit } } } | null、area: "jra"|"nar" → { n, ret, hit, few, status: "push"|"ng"|null } | null(few: レースが少なく判定しない)
 export function adviceActualOf(actual, area, sig, conf) {
   const c = actual?.cells?.[`${area}|${sig}|${conf}`];
   if (!c || !(Number(c.a) > 0) || !(Number(c.n) > 0)) return null;
   const ret = Math.round((Number(c.p) / Number(c.a)) * 1000) / 10;
-  return { n: Number(c.n), ret, hit: Math.round((Number(c.hit) / Number(c.n)) * 1000) / 10, status: ret >= ADVICE_PUSH_RET ? "push" : ret < ADVICE_NG_RET ? "ng" : null };
+  const few = Number(c.n) < ADVICE_ACTUAL_MIN_RACES;
+  return { n: Number(c.n), ret, few, hit: Math.round((Number(c.hit) / Number(c.n)) * 1000) / 10, status: few ? null : ret >= ADVICE_PUSH_RET ? "push" : ret < ADVICE_NG_RET ? "ng" : null };
 }
 const ORDERED_BETS = new Set(["umatan", "sanrentan"]);
 

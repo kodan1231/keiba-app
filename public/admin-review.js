@@ -150,7 +150,7 @@ async function loadBetAdviceList() {
       const wide = mod.adviceWideOf(cell);
       // 実際の購入の回収率と「推」「非推奨」(2026-12-29〜。管理画面のオンオフの代わり)。中央の重賞は中央の組で数える
       const act = mod.adviceActualOf(table.actual, isGraded ? "jra" : area, s, c);
-      const markTd = `<td class="bet-advice-mark">${act ? `${act.status === "push" ? `<span class="race-signal-badge race-signal-advice">推</span> ` : act.status === "ng" ? `<span class="bet-advice-pass">非推奨</span> ` : ""}${act.ret}%<br><span class="ticket-sub">${act.n}R・的中 ${act.hit}%${isGraded ? "・中央の組" : ""}</span>` : `<span class="ticket-sub">購入なし</span>`}</td>`;
+      const markTd = `<td class="bet-advice-mark">${act ? `${act.status === "push" ? `<span class="race-signal-badge race-signal-advice">推</span> ` : act.status === "ng" ? `<span class="bet-advice-pass">非推奨</span> ` : ""}${act.ret}%<br><span class="ticket-sub">${act.n}R・的中 ${act.hit}%${isGraded ? "・中央の組" : ""}${act.few ? "・レースが少ない" : ""}</span>` : `<span class="ticket-sub">購入なし</span>`}</td>`;
       // 予算の配分(2026-12-29。cell.share)を頭に出す
       const shares = mod.adviceSharesOf(cell, cell?.bets?.length || 0);
       const betText = (b, i) => `${shares.length > 1 ? `<span class="ticket-sub">${Math.round(shares[i] * 10)}割</span> ` : ""}${escapeHtml(mod.adviceBetText(b[0], wide) || b[0])} <span class="ticket-sub">${b[1] == null ? "—" : `${b[1]}%`}・約${Math.max(1, Math.round(b[2]))}点</span>`;
@@ -169,7 +169,7 @@ async function loadBetAdviceList() {
     中央・地方は、どの組も同じ買い目(2026-12-31〜。中央は「単勝 ◎ 7割+3連単 ◎1着→仮想上位4頭 3割」、地方は「単勝 ◎ 7割+馬単 ◎→指数上位3頭 3割」)。中央の重賞だけは仮想1位を軸に、1つか2つの買い目と予算の配分を、過去のレースを日付で前半・後半に分けた回収率の小さい方+的中率×${mod.ADVICE_HIT_WEIGHT}で選ぶ。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」。
     ${table.check?.new?.ret != null ? `<br>確かめ(日付の後半 ${table.check.races}レースで買ったとき): 前の選び方(仮想1位を軸に、前半で組ごとに選ぶ) 回収率 ${table.check.old.ret}%・的中率 ${table.check.old.hit}% / 今の買い目(◎が軸) 回収率 ${table.check.new.ret}%・的中率 ${table.check.new.hit}%${table.check.axis?.pick != null ? `<br>軸だけの比べ(同じ期間の単勝。${table.check.axis.races}レース): 仮想1位 回収率 ${table.check.axis.v}% / ◎ 回収率 ${table.check.axis.pick}%` : ""}<br>式を作るのに同じレースの結果も使っているので、どれも実際より高めに出ます(特に仮想着順を使う前の選び方)` : ""}</p>
     <p class="ticket-sub">「推」「非推奨」は、下の利用者(おすすめの買い目どおりに買っている利用者)の実際の購入を組ごとに数えた回収率で決めます(2026-12-29〜)。
-      ${mod.ADVICE_PUSH_RET}%以上は「推」(馬券購入画面のレース一覧・予想登録画面)、${mod.ADVICE_NG_RET}%未満は「非推奨」(予想登録画面で強く出す)、その間は無印。
+      ${mod.ADVICE_PUSH_RET}%以上は「推」(馬券購入画面のレース一覧・予想登録画面)、${mod.ADVICE_NG_RET}%未満は「非推奨」(予想登録画面で強く出す)、その間と${mod.ADVICE_ACTUAL_MIN_RACES}レース未満の組は無印。
       夜間の計算(ランキングと同じ回)で数え直します${table.actual?.computed_at ? `(最後に数えた日時 ${escapeHtml(String(table.actual.computed_at).slice(0, 16).replace("T", " "))}・${Number(table.actual.races) || 0}レース)` : "(まだ数えていません)"}。</p>
     <p class="ticket-sub">数える利用者(名前を「,」で区切る): <input type="text" class="bet-advice-actual-users" value="${escapeAttr(actualUsers.join(","))}" size="30"> <button type="button" class="ghost-btn bet-advice-actual-save">保存</button> <span class="bet-advice-mark-msg"></span></p>
     ${areaHtml("jra", "中央")}${table.graded ? areaHtml("graded", `中央の重賞(G1〜G3。${Number(table.graded_races) || 0}レース。中央にも含む。${mod.ADVICE_MIN_RACES}件未満の組は中央の表を使う。相手は仮想2〜6位、選ぶ順は大きい払戻の上位2件を除いた回収率)`) : ""}${areaHtml("nar", "地方")}`;
