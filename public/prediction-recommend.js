@@ -648,7 +648,7 @@ function paceTotalSectionHtml(entries) {
   const roles = pickRoles(pickIdx[0], rows.map((x, i) => ({
     horse_number: x.horse_number, pace: x.f.pace?.missing ? null : x.f.pace?.score, rank: finishHorses?.[i]?.rank, pop: rf.popularity?.[i]?.rank, odds: rf.popularity?.[i]?.odds,
   }))).map((i) => (i == null ? null : rows[i]));
-  const markOf = (x) => ROLE_MARKS[roles.indexOf(x)] || "";
+  const markOf = (x) => ROLE_MARKS[roles.findIndex((r) => r?.e === x.e)] || ""; // 表の行は paceRanked が複製したものなので、元の馬(e)で比べる
   // 予想を反映(2026-12-31〜): 推奨馬の4つの役割と、残りの仮想着順の1〜4位
   const byRank6 = finishHorses ? rows.map((x, i) => ({ x, r: finishHorses[i]?.rank })).filter(o => o.r >= 1 && o.r <= 6).sort((a, b) => a.r - b.r) : [];
   const byRank = byRank6.filter(o => o.r <= 4);
