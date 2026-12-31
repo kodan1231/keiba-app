@@ -269,6 +269,67 @@ if (process.argv[4] === "mix") {
   process.exit(0);
 }
 
+// ---- 複勝を使わない配分の試算(2026-12-31 ユーザー要望): 複勝以外の2つの組み合わせごとに、当たりやすい側(保険)の割合を「回収率(引き直しの下から25%)が最高の割合より T ポイントを超えて下がらない、いちばん小さい割合」にする(10〜90%・10%刻み) ----
+if (process.argv[4] === "nofuku") {
+  const ix = (k) => KINDS.indexOf(k), avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
+  const ds = NEW.map((r) => r.date), q = (p) => ds[Math.floor((ds.length - 1) * p)];
+  const F = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [q(a), b === 1 ? "9999" : q(b)]);
+  const tests = F.map(([a, b]) => NEW.filter((r) => r.date >= a && r.date < b)), trains = F.map(([a]) => NEW.filter((r) => r.date < a));
+  const HEAD = "回収率% | 上位10件を除く | 的中% | 予算以上 | 2倍以上 | 3倍以上 | 5倍以上 | 10倍以上 | 期間ごと";
+  const met = (v) => [avg(v), [...v].sort((a, b) => b - a).slice(10).reduce((a, b) => a + b, 0) / v.length, avg(v.map((x) => (x > 0 ? 1 : 0))), ...[1, 2, 3, 5, 10].map((t) => avg(v.map((x) => (x >= t - 1e-4 ? 1 : 0))))].map((x) => (x * 100).toFixed(1)).join(" | ");
+  const GRID = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], TOL = [0, 0.5, 1], MIN = 150;
+  const UN = { "中央・地方": (r) => r.area, "自信度": (r) => `${r.area} 自信度${r.cell.split("×")[1]}` };
+  const ORDER = ["wide", "umarenPicks", "tan", "umaren", "trio", "umatan", "stPicks", "st3", "st"].map(ix); // 当たりやすい順(どちらを保険にするか)
+  const mixOf = (a, b, f) => [[a, f], [b, 1 - f]];
+  const fitUnits = (rows) => Object.fromEntries(Object.entries(UN).map(([n, f]) => [n, new Map([...group(rows, f)].map(([u, l]) => [u, { n: l.length, boot: bootMeans(l) }]))]));
+  const tr = trains.map(fitUnits), nowF = fitUnits(NEW), oldF = OLD ? fitUnits(OLD) : null;
+  const roiQ = (boot, c) => quant(boot.map((b) => c.reduce((t, [k, s]) => t + s * b[k], 0)), 0.25);
+  const ratio = (fit, unit, u, a, b, t) => { const x = fit[unit].get(u); if (!x || x.n < MIN) return 0.5; const g = GRID.map((f) => roiQ(x.boot, mixOf(a, b, f))), top = Math.max(...g); return GRID.find((_, i) => g[i] >= top - t / 100 - 1e-9); };
+  const run = (area, pick) => { const per = tests.map((l, i) => l.filter((r) => r.area === area).map((r) => value(r, pick(r, i))).filter((v) => v != null)); return { v: per.flat(), pf: per.map((l) => Math.round(avg(l) * 100)).join("/") }; };
+  const line = (n, o) => console.log(`${n} | ${met(o.v)} | ${o.pf}`);
+  // 前に出した案(複勝あり・自信度ごと・0.5ポイント)と、固定の比較
+  const MAIN = { 中央: ix("wide"), 地方: ix("tan") }, FG = [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4];
+  const fukuShare = (fit, r) => { const u = UN["自信度"](r), x = fit["自信度"].get(u), k = MAIN[r.area]; if (!x || x.n < MIN) return 0.4; const roi = (f) => roiQ(x.boot, mixOf(FUKU, k, f)), b0 = roi(0.4); return FG.find((f) => roi(f) >= b0 - 0.005 - 1e-9); };
+  const totals = {};
+  for (const area of ["中央", "地方"]) {
+    console.log(`\n# ${area}。買い方 | ${HEAD}`);
+    const memo = new Map(), fs = (r, i) => { const k = `${i}|${r.cell}`; if (!memo.has(k)) memo.set(k, fukuShare(tr[i], r)); return memo.get(k); };
+    const prev = run(area, (r, i) => mixOf(FUKU, MAIN[area], fs(r, i)));
+    line("前の案(複勝あり・自信度ごと)", prev); (totals["前の案(複勝あり)"] ||= []).push(...prev.v);
+    for (const k of ORDER) line(`固定 ${KINDS[k]}100`, run(area, () => [[k, 1]]));
+    for (let i = 0; i < ORDER.length; i++) for (let j = i + 1; j < ORDER.length; j++) {
+      const a = ORDER[i], b = ORDER[j], nm = `${KINDS[a]}+${KINDS[b]}`;
+      if (["stPicks", "st3", "st"].includes(KINDS[a])) continue;
+      line(`${nm} 固定50:50`, run(area, () => mixOf(a, b, 0.5)));
+      for (const unit of Object.keys(UN)) for (const t of TOL) {
+        if (unit === "中央・地方" && t !== 0.5) continue;
+        const m = new Map(), f = (r, p) => { const u = UN[unit](r), k = `${p}|${u}`; if (!m.has(k)) m.set(k, ratio(tr[p], unit, u, a, b, t)); return m.get(k); };
+        const o = run(area, (r, p) => mixOf(a, b, f(r, p)));
+        const us = [...nowF[unit].keys()].filter((u) => u.startsWith(area)).sort();
+        line(`${nm} ${unit}・${t}`, o);
+        if (t === 0.5) console.log(`   ${KINDS[a]}の割合: ${us.map((u) => `${u} ${tr.map((x) => Math.round(ratio(x, unit, u, a, b, t) * 100)).join("/")}→${Math.round(ratio(nowF, unit, u, a, b, t) * 100)}‖${oldF ? Math.round(ratio(oldF, unit, u, a, b, t) * 100) : "—"}`).join("、")}`);
+        if (t === 0.5 && unit === "自信度") (totals[`${area}|${nm}`] = o.v);
+      }
+    }
+  }
+  // 中央・地方の組み合わせを合わせた全体
+  console.log(`\n# 全体(自信度ごと・0.5ポイント)。中央 × 地方 | ${HEAD.replace(" | 期間ごと", "")}`);
+  console.log(`前の案(複勝あり) | ${met(totals["前の案(複勝あり)"])}`);
+  const J = Object.keys(totals).filter((k) => k.startsWith("中央|")), L = Object.keys(totals).filter((k) => k.startsWith("地方|")), roi = (k) => avg(totals[k]);
+  for (const j of J.sort((x, y) => roi(y) - roi(x)).slice(0, 5)) for (const l of L.sort((x, y) => roi(y) - roi(x)).slice(0, 5)) console.log(`${j.slice(3)} × ${l.slice(3)} | ${met([...totals[j], ...totals[l]])}`);
+  // 組み合わせも過去だけから選ぶ(引き直しの下から25%が最高の組み合わせ。割合は自信度ごと)
+  console.log("\n# 組み合わせも過去だけから選んだとき");
+  const sel = [], names = [];
+  for (const area of ["中央", "地方"]) {
+    const best2 = (fit) => { let w = null, ws = -Infinity; const x = fit["中央・地方"].get(area); for (let i = 0; i < ORDER.length; i++) for (let j = i + 1; j < ORDER.length; j++) { const s2 = Math.max(...GRID.map((f) => roiQ(x.boot, mixOf(ORDER[i], ORDER[j], f)))); if (s2 > ws) { ws = s2; w = [ORDER[i], ORDER[j]]; } } return w; };
+    const bs = tr.map(best2), m = new Map(), f = (r, p) => { const u = UN["自信度"](r), k = `${p}|${u}`; if (!m.has(k)) m.set(k, ratio(tr[p], "自信度", u, bs[p][0], bs[p][1], 0.5)); return m.get(k); };
+    const o = run(area, (r, p) => mixOf(bs[p][0], bs[p][1], f(r, p)));
+    line(area, o); sel.push(...o.v); names.push(`${area}: ${bs.map((b) => b.map((k) => KINDS[k]).join("+")).join(" / ")} → 今 ${best2(nowF).map((k) => KINDS[k]).join("+")}${oldF ? ` ‖ ${best2(oldF).map((k) => KINDS[k]).join("+")}` : ""}`);
+  }
+  console.log(`全体 | ${met(sel)}\n${names.join("\n")}`);
+  process.exit(0);
+}
+
 const dates = NEW.map((r) => r.date), at = (p) => dates[Math.floor((dates.length - 1) * p)];
 const FOLDS = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [at(a), b === 1 ? "9999" : at(b)]);
 console.log(`レース ${NEW.length}・${dates[0]}〜${dates[dates.length - 1]}・試す期間 ${FOLDS.map((f) => f.join("〜")).join(" / ")}`);
