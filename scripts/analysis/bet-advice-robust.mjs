@@ -185,6 +185,62 @@ if (process.argv[4] === "share") {
   process.exit(0);
 }
 
+// ---- 上振れを残す配分の試算(2026-12-31 ユーザー要望「複勝は安定するが上振れに期待できない。多少上振れの可能性は残したい」): node … <後.json> <前.json> upside ----
+if (process.argv[4] === "upside") {
+  const ix = (k) => KINDS.indexOf(k), avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN), BIG = [3, 5, 10];
+  const BASEC = { 中央: [[ix("wide"), 0.6], [FUKU, 0.4]], 地方: [[ix("tan"), 0.6], [FUKU, 0.4]] };
+  const ds = NEW.map((r) => r.date), q = (p) => ds[Math.floor((ds.length - 1) * p)];
+  const F = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [q(a), b === 1 ? "9999" : q(b)]);
+  const tests = F.map(([a, b]) => NEW.filter((r) => r.date >= a && r.date < b)), all = tests.flat();
+  const HEAD = "回収率% | 上位10件を除く | 的中% | 予算以上 | 3倍以上 | 5倍以上 | 10倍以上戻った%";
+  const met = (v) => [avg(v), [...v].sort((a, b) => b - a).slice(10).reduce((a, b) => a + b, 0) / v.length, avg(v.map((x) => (x > 0 ? 1 : 0))), ...[1, ...BIG].map((t) => avg(v.map((x) => (x >= t - 1e-4 ? 1 : 0))))].map((x) => (x * 100).toFixed(1)).join(" | ");
+  const vals = (l, c) => l.map((r) => value(r, c)).filter((v) => v != null);
+  // 候補: 1〜3つの買い目、10%刻み
+  const C3 = [];
+  for (let i = 0; i < K; i++) { C3.push([[i, 1]]); for (let j = i + 1; j < K; j++) for (let a = 1; a < 10; a++) { C3.push([[i, a / 10], [j, 1 - a / 10]]); for (let k = j + 1; k < K; k++) for (let b = 1; a + b < 10; b++) C3.push([[i, a / 10], [j, b / 10], [k, (10 - a - b) / 10]]); } }
+  const T3 = new Set(["trio", "st", "st3", "stPicks"].map(ix)), fukuOf = (c) => c.find(([k]) => k === FUKU)?.[1] || 0, t3Of = (c) => c.reduce((t, [k, s]) => t + (T3.has(k) ? s : 0), 0);
+  const label = (c) => [...c].sort((a, b) => b[1] - a[1]).map(([k, s]) => `${KINDS[k]}${Math.round(s * 100)}`).join("+");
+  console.log(`# 1. 配分を固定したとき(試す4期間)。買い方 → ${HEAD}`);
+  const mk = (o) => Object.entries(o).map(([k, s]) => [ix(k), s / 100]);
+  const FIX = { 中央: [{ wide: 60, fuku: 40 }, { tan: 60, fuku: 40 }, { wide: 50, fuku: 40, umaren: 10 }, { wide: 50, fuku: 30, umaren: 20 }, { wide: 40, fuku: 40, trio: 20 }, { wide: 50, fuku: 30, trio: 20 }, { wide: 60, trio: 40 }, { wide: 80, trio: 20 }, { fuku: 50, trio: 50 }, { fuku: 70, trio: 30 }, { fuku: 80, trio: 20 }, { fuku: 80, umaren: 20 }, { fuku: 80, stPicks: 20 }, { tan: 40, fuku: 40, trio: 20 }, { wide: 100 }, { trio: 100 }],
+    地方: [{ tan: 60, fuku: 40 }, { wide: 60, fuku: 40 }, { tan: 50, fuku: 40, umaren: 10 }, { tan: 50, fuku: 30, umatan: 20 }, { tan: 40, fuku: 40, umatan: 20 }, { tan: 30, fuku: 40, umatan: 30 }, { tan: 80, fuku: 20 }, { tan: 80, umatan: 20 }, { fuku: 50, umatan: 50 }, { fuku: 70, umatan: 30 }, { fuku: 80, umatan: 20 }, { fuku: 80, stPicks: 20 }, { tan: 40, fuku: 40, trio: 20 }, { tan: 40, fuku: 40, stPicks: 20 }, { tan: 100 }, { umatan: 100 }] };
+  for (const [area, l] of Object.entries(FIX)) for (const o of l) { const c = mk(o); console.log(`${area} ${label(c)} | ${met(vals(all.filter((r) => r.area === area), c))}`); }
+
+  const UNIT = { "中央・地方": (r) => r.area, "自信度": (r) => `${r.area} 自信度${r.cell.split("×")[1]}`, "18組": (r) => r.cell };
+  const NAMES = [];
+  for (const u of Object.keys(UNIT)) for (const g of [3, 5]) for (const cap of ["複勝50%まで", "複勝50%まで・三連系なし", "複勝30%まで"]) NAMES.push([u, g, cap]);
+  const okCap = { "複勝50%まで": (c) => fukuOf(c) <= 0.5001, "複勝50%まで・三連系なし": (c) => fukuOf(c) <= 0.5001 && t3Of(c) === 0, "複勝30%まで": (c) => fukuOf(c) <= 0.3001 };
+  const plan = (rows) => {
+    const out = new Map(NAMES.map((n) => [n.join(" | "), new Map()]));
+    for (const [un, uf] of Object.entries(UNIT)) for (const [u, l] of group(rows, uf)) {
+      const base = BASEC[u.slice(0, 2)], full = l.filter((r) => r.v.every((x) => x != null)), boot = bootMeans(l);
+      const roi = (c) => quant(boot.map((b) => c.reduce((t, [k, s]) => t + s * b[k], 0)), 0.25), need = roi(base);
+      const good = l.length >= 150 ? C3.filter((c) => fukuOf(c) <= 0.5001 && roi(c) >= need - 1e-9) : [];
+      const flat = Float64Array.from(full.flatMap((r) => r.v)), n = full.length;
+      const big = good.map((c) => { let a = 0, b = 0, h = 0; for (let i = 0; i < n; i++) { let v = 0; for (const [k, s] of c) v += s * flat[i * K + k]; if (v > 0) h++; if (v >= 3 - 1e-4) a++; if (v >= 5 - 1e-4) b++; } return { c, h, 3: a, 5: b }; });
+      for (const [nu, g, cap] of NAMES) if (nu === un) { let w = null; for (const x of big) if (okCap[cap](x.c) && (!w || x[g] > w[g] || (x[g] === w[g] && x.h > w.h))) w = x; out.get([nu, g, cap].join(" | ")).set(u, w ? w.c : base); }
+    }
+    return out;
+  };
+  const plans = F.map(([a]) => plan(NEW.filter((r) => r.date < a))), now = plan(NEW), old = OLD ? plan(OLD) : null;
+  const base = tests.map((t) => t.map((r) => value(r, BASEC[r.area])));
+  const show = (name, per, sel) => {
+    const v = [], d = [], pf = [];
+    per.forEach((l, i) => { const p = []; l.forEach((x, j) => { if (x == null || !sel(tests[i][j])) return; v.push(x); p.push(x); if (base[i][j] != null) d.push(x - base[i][j]); }); pf.push(Math.round(avg(p) * 100)); });
+    const b = Array.from({ length: 300 }, () => { let t = 0; for (let i = 0; i < d.length; i++) t += d[Math.floor(rnd() * d.length)]; return (t / d.length) * 100; });
+    console.log(`${name} | ${met(v)} | ${pf.join("/")} | ${(avg(d) * 100).toFixed(1)}[${quant(b, 0.025).toFixed(1)}〜${quant(b, 0.975).toFixed(1)}]`);
+  };
+  for (const area of ["全体", "中央", "地方"]) {
+    const sel = (r) => area === "全体" || r.area === area;
+    console.log(`\n# 2. 回収率(引き直しの下から25%)を60:40以上に保ち、何倍以上戻る率を最高にするか(${area})。単位 | 何倍 | 条件 | ${HEAD} | 期間ごと | 60:40との差[95%]`);
+    show("固定 60:40 | — | —", base, sel);
+    for (const n of now.keys()) { const uf = UNIT[n.split(" | ")[0]]; show(n, tests.map((t, i) => t.map((r) => value(r, plans[i].get(n).get(uf(r)) || BASEC[r.area]))), sel); }
+  }
+  console.log("\n# 3. 選ばれた配分(期間を進めたとき → 今 ‖ 式の変更前)");
+  for (const [n, m2] of now) if (!n.startsWith("18組")) for (const [u, c] of [...m2].sort()) console.log(`${n} | ${u}: ${plans.map((p) => (p.get(n).has(u) ? label(p.get(n).get(u)) : "—")).join(" / ")} → ${label(c)} ‖ ${old?.get(n).has(u) ? label(old.get(n).get(u)) : "—"}`);
+  process.exit(0);
+}
+
 const dates = NEW.map((r) => r.date), at = (p) => dates[Math.floor((dates.length - 1) * p)];
 const FOLDS = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [at(a), b === 1 ? "9999" : at(b)]);
 console.log(`レース ${NEW.length}・${dates[0]}〜${dates[dates.length - 1]}・試す期間 ${FOLDS.map((f) => f.join("〜")).join(" / ")}`);
