@@ -41,6 +41,7 @@ if (MODE === "rows") {
   const pop = await lib("popularity.js");
   const ng = await lib("nar-grades.js");
   const ba = await imp("public/bet-advice.js");
+  const { isJraGradedRace } = await lib("bet-advice-table.js");
   const jt = fs.existsSync(path.join(root, "functions/api/_lib/jra-transfer.js")) ? await lib("jra-transfer.js") : null;
   // marks <日付>(axis-marks.mjs 用): 格の段・コースの傾向・展開の物差し・式を、その日付より前の結果だけで作る(後の結果を混ぜない)
   const CUT = process.argv[6] === "marks" ? process.argv[7] : "9999";
@@ -75,7 +76,7 @@ if (MODE === "rows") {
       if (!f || r.pick_idx.length < 4) continue;
       const pp = pop.predictPopularity(m, r.horses.map((h) => h.input), { local: Boolean(r.local) }); // 予想人気・予想オッズ(value-bets.mjs)
       const v = f.map((h, i) => [h.rank, i]).sort((a, b) => a[0] - b[0]).map((x) => r.horses[x[1]].hn);
-      out.push({ date: r.date, local: Boolean(r.local), conf: confOf.get(r.id) ?? null, f: X && r.horses.map((h) => h.input.f), ap: X && r.horses.map((h) => [h.input.ax, h.input.pa]), v, p: r.pick_idx.map((i) => r.horses[i].hn), pop: Object.fromEntries(r.horses.map((h) => [h.hn, h.pop])), pay, X, fin: X && r.horses.map((h) => h.fin),
+      out.push({ date: r.date, local: Boolean(r.local), conf: confOf.get(r.id) ?? null, g: X && !r.local && isJraGradedRace(races.get(r.id), null), f: X && r.horses.map((h) => h.input.f), ap: X && r.horses.map((h) => [h.input.ax, h.input.pa]), v, p: r.pick_idx.map((i) => r.horses[i].hn), pop: Object.fromEntries(r.horses.map((h) => [h.hn, h.pop])), pay, X, fin: X && r.horses.map((h) => h.fin),
         h: r.horses.map((h, i) => [h.hn, h.fin, ff.calc.s[i], h.input.ax + h.input.pa, pp?.[i]?.rank ?? null, pp?.[i]?.odds ?? null]) });
     }
     fs.writeFileSync(A3, JSON.stringify(out));
