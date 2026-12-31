@@ -471,7 +471,7 @@ async function tryStep(label, fn) {
 // ---- 2a の段: 推奨馬比較・自信度の式・予想人気と仮想着順の式・おすすめの買い目・過去の目印(2026-12-23 リファクタリングで 2a から関数に切り出し) ----
 // races・results は写し、history はこの回に作った展開・同コースの物差し(無ければ保存済み)。戻り値: 失敗の説明(成功なら null)
 async function runPickStats({ races, results, marker, history, savedPopularity, backfillSignals }) {
-  const { computePickStats, loadPickRecords } = await import("../functions/api/_lib/pick-stats.js");
+  const { computePickStats, finishPickStats, loadPickRecords } = await import("../functions/api/_lib/pick-stats.js");
   const { loadRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
   const { buildPopularityModel, buildFinishModel, analyzePopularity } = await import("../functions/api/_lib/popularity.js");
   const { getCourseHistory } = await import("../functions/api/_lib/course-history.js");
@@ -555,7 +555,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
     const jt = await import("../functions/api/_lib/jra-transfer.js");
     const [transferAuto, transferManual] = await Promise.all([jt.loadTransfer(d1, { fresh: true }).catch(() => null), jt.loadTransferManual(d1, { fresh: true }).catch(() => null)]);
     const transferRows = [];
-    const stats = computePickStats({
+    const scored = computePickStats({
       transferFor: (race) => jt.transferOf(race, transferAuto, transferManual, nar),
       onScored: (race, horses) => {
         const target = jt.transferTargetOf(race, nar);
@@ -575,14 +575,12 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
     }
     // 自信度の式(2026-12-01)も同じ採点から作り、一緒に送る(_lib/race-confidence.js)。作れなければ送らない(前の式のまま)
     const { buildRaceConfidence } = await import("../functions/api/_lib/race-confidence.js");
-    const confidence = buildRaceConfidence(stats.confidence_rows);
-    const confidenceRowsAll = stats.confidence_rows || [];
+    const confidence = buildRaceConfidence(scored.confidence_rows);
+    const confidenceRowsAll = scored.confidence_rows || [];
     const confidenceRows = confidenceRowsAll.length;
-    delete stats.confidence_rows;
     // 予想人気の式(2026-12-07)も同じ採点から作り、一緒に送る(_lib/popularity.js)。作れなければ送らない(前の式のまま)
     const tp = Date.now();
-    const popularityRows = stats.popularity_rows || [];
-    delete stats.popularity_rows;
+    const popularityRows = scored.popularity_rows || [];
     let popularity = null;
     try {
       popularity = buildPopularityModel(popularityRows);
@@ -613,6 +611,8 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
         console.error(`仮想着順: 式を作れなかった ${e.message}`);
       }
     }
+    // 推奨馬比較(2026-12-31〜 4つの役割。予想人気と仮想着順が要るので式の後に数える。式を作れなければ保存済みの式)
+    const stats = finishPickStats(scored, popularity?.fin ? popularity : savedPopularity);
     // 予想人気の検証(2026-12-07。管理画面): 直近90日の結果の出たレースで、予想と実際の人気・確定オッズの差を数える(式が無ければ前の式で)
     let popularityReview = null;
     try {
@@ -652,7 +652,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       }
       console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った(うち中央の重賞 ${betAdvice.graded_races}レース)` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
       // 確かめ: 日付の後半で買ったときの、前の選び方(仮想1位を軸に前半で組ごとに選ぶ)と「単勝 ◎」(2026-12-31〜)
-      if (betAdvice?.check) { const c = betAdvice.check; console.log(`おすすめの買い目の確かめ(日付の後半 ${c.races}レース): 前の選び方 回収率 ${c.old.ret}%・的中率 ${c.old.hit}% / 今の買い目(◎が軸) 回収率 ${c.new.ret}%・的中率 ${c.new.hit}%`); }
+      if (betAdvice?.check) { const c = betAdvice.check; console.log(`おすすめの買い目の確かめ(日付の後半 ${c.races}レース): 前の選び方 回収率 ${c.old.ret}%・的中率 ${c.old.hit}% / 今の買い目(◎が軸) 回収率 ${c.new.ret}%・的中率 ${c.new.hit}% / 軸だけの比べ 単勝 仮想1位 ${c.axis.v}%・単勝 ◎ ${c.axis.pick}%(${c.axis.races}レース)`); }
     } catch (e) {
       console.error(`おすすめの買い目: 表を作れなかった ${e.message}`);
     }

@@ -31,12 +31,13 @@ const B = {
   fuku: "複勝 仮想1位",
   umaren: "馬連 仮想1位→仮想2〜4位",
   wide: "ワイド 仮想1位→仮想2〜4位", // 2026-12-29 ユーザー要望「券種はすべてからの選択でいい」(枠連は馬番から枠の組を作れないので入れない)
-  umarenPicks: "馬連 仮想1位→仮想2〜4位と推奨馬",
+  // 下の3つは中央の重賞の表だけ。「総合・爆走・安定・展開」は裏で使う4頭(recommend-marks.js の pickRecommended。2026-12-31〜 画面の推奨馬は別の選び方の4つの役割)
+  umarenPicks: "馬連 仮想1位→仮想2〜4位と総合・爆走・安定・展開の馬",
   umatan: "馬単 仮想1位→仮想2〜4位",
   trio: "3連複 仮想1位軸→仮想2〜4位",
   st: "3連単 仮想1位1着→仮想2〜4位",
-  st3: "3連単 仮想1位1着→仮想2〜4位と◎〇△",
-  stPicks: "3連単 仮想1位1着→仮想2〜4位と推奨馬",
+  st3: "3連単 仮想1位1着→仮想2〜4位と総合・爆走・安定の馬",
+  stPicks: "3連単 仮想1位1着→仮想2〜4位と総合・爆走・安定・展開の馬",
 };
 const FEW = "過去のレースが少ない";
 // 中央・地方のおすすめの買い目(2026-12-31 ユーザー要望「複勝は完全になし」「推奨馬の印馬は無関係？」「回収率が高いのであれば4回に1回でも問題ない」・仕様確認済み):
@@ -240,6 +241,7 @@ export function buildAdviceTable(rows) {
   }
   const out = { v: BET_ADVICE_VERSION, races, graded_races: gradedRaces, jra: {}, nar: {}, graded: {} };
   const check = { races: 0, old: { a: 0, p: 0, hit: 0 }, new: { a: 0, p: 0, hit: 0 } };
+  const axis = { n: 0, v: 0, pick: 0 }; // 軸だけの比べ(2026-12-31): 同じレースの単勝 仮想1位 と 単勝 ◎
   for (const area of ["jra", "nar", "graded"]) {
     const isGraded = area === "graded";
     for (const [key, c] of Object.entries(acc[area])) {
@@ -274,6 +276,7 @@ export function buildAdviceTable(rows) {
         const oldPick = choosePortfolio(A, 0);
         const newPick = ADVICE_MAIN[area];
         check.races += Bh.length;
+        for (const { m } of Bh) if (m.tan != null && m.tanPick != null) { axis.n++; axis.v += m.tan; axis.pick += m.tanPick; }
         for (const [o, pk] of [[check.old, oldPick], [check.new, newPick]]) {
           if (!pk) continue;
           for (const r of Bh) { const v = portfolioReturn(r.m, pk.kinds, pk.share); if (v == null) continue; o.a++; o.p += v; if (v > 0) o.hit++; }
@@ -282,7 +285,8 @@ export function buildAdviceTable(rows) {
     }
   }
   const pct = (o) => ({ races: o.a, ret: o.a ? Math.round((o.p / o.a) * 1000) / 10 : null, hit: o.a ? Math.round((o.hit / o.a) * 1000) / 10 : null });
-  out.check = { races: check.races, old: pct(check.old), new: pct(check.new) };
+  out.check = { races: check.races, old: pct(check.old), new: pct(check.new),
+    axis: { races: axis.n, v: axis.n ? Math.round((axis.v / axis.n) * 1000) / 10 : null, pick: axis.n ? Math.round((axis.pick / axis.n) * 1000) / 10 : null } };
   return out;
 }
 

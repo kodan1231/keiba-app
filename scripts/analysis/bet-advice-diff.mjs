@@ -61,6 +61,12 @@ if (MODE === "rows") {
     for (const x of results) { const t = timeTextToSeconds(x.time_text); if (t > 0 && x.horse_number) { if (!sec.has(x.race_id)) sec.set(x.race_id, new Map()); sec.get(x.race_id).set(Number(x.horse_number), t); } }
     const tr = st.popularity_rows.filter((r) => r.date < FIT), m = pop.buildPopularityModel(tr);
     m.fin = pop.buildFinishModel(tr, m, { raceOf: (id) => races.get(id), timesOf: (id) => sec.get(id) });
+    // ROLE_STATS=1: 本番の推奨馬比較(finishPickStats)と同じ数え方で、日付より後のレースの役割ごとの成績を出す(role-rough.mjs の数字との突き合わせ)
+    if (process.env.ROLE_STATS) {
+      const { finishPickStats } = await lib("pick-stats.js"), pend = st.pending.filter((p) => p.race.race_date >= CUT), t = Date.now(), fs2 = finishPickStats({ ...st, pending: pend }, m), T = {};
+      for (const [k, c] of Object.entries(fs2.cells)) { const a = ["東京", "中山", "阪神", "京都", "中京", "小倉", "福島", "新潟", "札幌", "函館"].includes(k.split("|")[1]) ? "中央" : "地方"; T[a] = c.map((v, i) => v + (T[a]?.[i] || 0)); }
+      for (const [a, c] of Object.entries(T)) console.log(`推奨馬比較の数え方 ${a} ${c[0]}レース: ${["◎", "〇", "▲", "☆"].map((mk, i) => { const o = 1 + i * 5; return `${mk} ${c[o]}頭 単勝${((c[o + 1] / c[o]) * 100).toFixed(1)}%/${(c[o + 3] / c[o]).toFixed(1)}% 複勝${((c[o + 2] / c[o]) * 100).toFixed(1)}%/${(c[o + 4] / c[o]).toFixed(1)}%`; }).join(" | ")}(${((Date.now() - t) / 1000).toFixed(1)}秒)`);
+    }
     const past = new Set(tr.map((r) => r.id)), mc = buildRaceConfidence(st.confidence_rows.filter((c) => past.has(c.id))), confOf = new Map(st.confidence_rows.map((c) => [c.id, raceConfidenceOf(mc, c)?.level ?? null]));
     const out = [];
     for (const r of st.popularity_rows) {

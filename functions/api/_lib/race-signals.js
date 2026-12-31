@@ -262,6 +262,7 @@ const SIGNAL_RULE_VERSION = 7;
 // レース一覧の目印「硬」「荒」(2026-12-22)の判定 roughnessOf は public/bet-advice.js(予想登録画面と共用。その日の傾向で調整した印・仮想着順でも使う)
 export { roughnessOf, ROUGH_HARD_OVERLAP, ROUGH_ROUGH_OVERLAP_MAX } from "../../../public/bet-advice.js";
 import { roughnessOf } from "../../../public/bet-advice.js";
+import { pickRoles, ROLE_MARKS, ROLE_RECORD_TAG } from "../../../public/recommend-marks.js";
 // 総合推奨馬の表と同じ軸指数・相手指数(body: getRaceFactorsBody の戻り値、weights: getPaceWeights の戻り値)
 function indexedHorses(body, weights) {
   const pick = (d) => (body.pace_type && d.paces?.[body.pace_type]) || d;
@@ -273,11 +274,16 @@ function indexedHorses(body, weights) {
   }));
 }
 
-// 推奨馬の印(◎〇▲☆。予想登録画面と同じ pickRecommended)→ [[印, 馬番(未確定は null), 馬名], ...](2026-11-10。推奨馬比較タブの記録用)。
-// 点数を出せないレースは []
-export function racePicksOf(body, weights) {
+// 推奨馬の役割の印(◎〇▲☆。予想登録画面と同じ pickRoles)→ [[印, 馬番(未確定は null), 馬名], ..., [ROLE_RECORD_TAG, null, ""]](2026-11-10。推奨馬比較タブの記録用)。
+// 2026-12-31〜 役割の印。同じ字の昔の印と見分けるため最後に ROLE_RECORD_TAG の1件を足す(総括の◎との比較は◎だけを見るので影響しない)。
+// popularity・finish: popularityAndFinishOfBody の戻り値。点数を出せないレースは []
+export function racePicksOf(body, weights, { popularity = null, finish = null } = {}) {
   if (!body.pace_type || !body.horses.length) return [];
-  return pickRecommended(indexedHorses(body, weights)).map((p) => [p.mark, p.x.horse_number ?? null, p.x.horse_name || ""]);
+  const roles = pickRoles(pickIndexesOf(body, weights)[0], body.horses.map((h, i) => ({
+    horse_number: h.horse_number, pace: h.factors.pace?.missing ? null : h.factors.pace?.score, rank: finish?.horses?.[i]?.rank, pop: popularity?.[i]?.rank, odds: popularity?.[i]?.odds,
+  })));
+  const list = roles.map((i, k) => (i == null ? null : [ROLE_MARKS[k], body.horses[i].horse_number ?? null, body.horses[i].horse_name || ""])).filter(Boolean);
+  return list.length ? [...list, [ROLE_RECORD_TAG, null, ""]] : [];
 }
 
 // 自信度(2026-12-01)。body: getRaceFactorsBody の戻り値、weights: getPaceWeights の戻り値、model: loadRaceConfidence の戻り値、
@@ -290,7 +296,7 @@ export function raceConfidenceOfBody(body, weights, model, race) {
   return raceConfidenceOf(model, { t1, t2, t3, field: body.horses.length, local: isLocalRace(race), turf: String(race.course_type || "").trim() === "芝" });
 }
 
-// 推奨馬の印の付いた馬の、出走馬の並び(body.horses)での位置(◎〇▲☆の順)
+// 裏で使う4頭(pickRecommended。総合・爆走・安定・展開の順)の、出走馬の並び(body.horses)での位置
 function pickIndexesOf(body, weights) {
   if (!body.pace_type || !body.horses.length) return [];
   const horses = indexedHorses(body, weights);
@@ -322,11 +328,11 @@ export async function signalsOfBody(db, race, body) {
     getPaceWeights(db, graded ? graded.id : 0, race),
     loadRaceConfidence(db).catch(() => null),
   ]);
-  const picks = racePicksOf(body, weights);
   const confidence = raceConfidenceOfBody(body, weights, model, race);
   // 目印「硬」「荒」は仮想着順との重なり(2026-12-22)。仮想着順の式(予想人気の式の fin)は夜間の計算が作る
   const popModel = await loadPopularityModel(db).catch(() => null);
-  const { finish } = popModel ? await popularityAndFinishOfBody(db, race, body, weights) : { finish: null };
+  const { popularity, finish } = popModel ? await popularityAndFinishOfBody(db, race, body, weights) : { popularity: null, finish: null };
+  const picks = racePicksOf(body, weights, { popularity, finish });
   const rough = roughnessOf(pickIndexesOf(body, weights), finish?.horses);
   // noModel: 仮想着順の式がまだ無い(夜間の計算の前)。保存の計算日を空にして、次に一覧を開いたときに計算し直させる
   return { signals: rough?.level || "", marks: picks.length ? JSON.stringify(picks) : "", confidence, rough, noModel: !popModel?.fin, weights };

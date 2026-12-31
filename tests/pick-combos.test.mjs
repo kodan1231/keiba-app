@@ -54,3 +54,14 @@ test("外れ・払戻の無い券種は数えない", () => {
   assert.deepEqual(c.umaren, { races: 1, points: 3, hits: 0, ret: 0 });
   assert.deepEqual(c.wide, { races: 0, points: 0, hits: 0, ret: 0 });
 });
+
+test("finishPickStats: 記録した役割はその馬、記録が無ければ選び直した馬で数える。該当なし・式が無いときは◎だけ(2026-12-31)", async () => {
+  const { finishPickStats, PICK_STATS_VERSION } = await import("../functions/api/_lib/pick-stats.js");
+  const race = { id: 1, race_date: "2026-12-01", track: "東京", course_type: "芝", payouts: JSON.stringify({ tan: [{ combo: [5], rate: 400 }], fuku: [{ combo: [5], rate: 150 }, { combo: [2], rate: 200 }], umaren: [{ combo: [2, 5], rate: 1200 }] }) };
+  const stats = { v: PICK_STATS_VERSION, races: 2, recorded: 1, pending: [{ race, src: "r", rec: [5, 2, null, 9], cur: null }, { race, src: "c", rec: null, cur: { inputs: [{ f: [50] }, { f: [60] }], numbers: [5, 2], hon: 0 } }] };
+  const out = finishPickStats(stats, null);
+  assert.deepEqual(out.cells["2026|東京|芝|r"], [1, 1, 1, 1, 400, 150, 1, 0, 1, 0, 200, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
+  assert.deepEqual(out.cells["2026|東京|芝|c"].slice(0, 7), [1, 1, 1, 1, 400, 150, 0]); // 式が無ければ◎だけ
+  assert.deepEqual(out.combo_cells["2026|東京|芝|r"].slice(0, 4), [1, 2, 1, 1200]);
+  assert.equal(out.pending, undefined);
+});

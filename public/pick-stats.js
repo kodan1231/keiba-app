@@ -40,8 +40,8 @@ function pkRowHtml(label, a, marks, cls = "") {
 
 // 印の組み合わせ(2026-12-01): ◎-〇▲☆ の馬連・ワイド・3連複(◎軸ながし)・3連単マルチ(◎軸)。1点100円。
 // combo_cells の1つの数の並び: 券種ごとに(買ったレース数, 点数, 的中レース数, 払戻〈100円あたりの合計〉)
-// 2026-12-22〜 推奨馬の印は ◎〇△★(以前は ◎〇▲☆)
-const PK_COMBO_LABELS = { umaren: "馬連 ◎-〇△★", wide: "ワイド ◎-〇△★", sanrenpuku: "3連複 ◎-〇△★", sanrentan: "3連単マルチ ◎-〇△★" };
+// 2026-12-31〜 推奨馬の役割の印 ◎〇▲☆(単勝・相手・展開・穴馬。public/recommend-marks.js の pickRoles)
+const PK_COMBO_LABELS = { umaren: "馬連 ◎-〇▲☆", wide: "ワイド ◎-〇▲☆", sanrenpuku: "3連複 ◎-〇▲☆", sanrentan: "3連単マルチ ◎-〇▲☆" };
 const pkIsCombo = (bet) => Object.prototype.hasOwnProperty.call(PK_COMBO_LABELS, bet);
 
 function pkComboRowHtml(label, a, cls = "") {
@@ -65,7 +65,7 @@ function pkRender() {
   }
   const source = combo ? pkData.combo_cells : pkData.cells;
   const year = pkEls.year.value;
-  const marks = pkData.marks || ["◎", "〇", "△", "★"];
+  const marks = pkData.marks || ["◎", "〇", "▲", "☆"];
   const byTrack = new Map();
   for (const [k, c] of Object.entries(source || {})) {
     const [y, track, ct, src] = k.split("|");
@@ -95,7 +95,7 @@ function pkRender() {
   }
   const betLabel = pkBet === "tan" ? "単勝" : "複勝";
   const head = `<thead>
-    <tr><th rowspan="2">競馬場</th><th rowspan="2">レース</th>${marks.map((m) => `<th colspan="2" class="pk-mark-head">${escapeHtml(m)}</th>`).join("")}</tr>
+    <tr><th rowspan="2">競馬場</th><th rowspan="2">レース</th>${marks.map((m, i) => `<th colspan="2" class="pk-mark-head">${escapeHtml(m)}${pkData.labels?.[i] ? ` <small>${escapeHtml(pkData.labels[i])}</small>` : ""}</th>`).join("")}</tr>
     <tr>${marks.map(() => `<th class="pk-mark-head">${betLabel}的中</th><th>回収率</th>`).join("")}</tr>
   </thead>`;
   const rows = [pkRowHtml("全体", sumOf([...byTrack.keys()]), marks, "pk-total")];

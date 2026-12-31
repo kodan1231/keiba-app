@@ -2,6 +2,7 @@
 // 入力は bet-advice-diff.mjs rows … marks <日付> second の JSON(式などはその日付より前だけで作ったもの)。使い方: node role-rough.mjs <印.json>
 import fs from "node:fs";
 import * as ba from "../../public/bet-advice.js";
+import { pickRoles, ROLE_MARKS, ROLE_LABELS } from "../../public/recommend-marks.js";
 const ALL = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).filter((r) => !r.train).sort((a, b) => a.date.localeCompare(b.date));
 const sum = (a) => a.reduce((x, y) => x + y, 0), avg = (a) => (a.length ? sum(a) / a.length : NaN), pc = (x) => (x * 100).toFixed(1), top = (l, f) => l.reduce((b, x) => (b == null || f(x) > f(b) ? x : b), null);
 const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
@@ -20,6 +21,12 @@ for (const area of ["中央", "地方"]) {
   console.log(`\n##### ${area} ${l.length}レース。10倍以上の馬がいない ${l.filter((x) => !x.pool.length).length}・いるが展開上位3分の1にいない ${l.filter((x) => x.pool.length && !x.strict).length}`);
   console.log("# 穴馬の選び方 | レース | 3着内 | 1着 | 平均人気 | 6番人気以下 | 実際の人気が3番人気以内 | 複勝回収(上位10件を除く) | ◎とのワイド回収 | 4期間の3着内");
   const line = (n, f) => { const v = l.map((x) => [x, f(x)]).filter((y) => y[1]), fk = v.map(([x, h]) => rate(x.r, "fuku", [h.hn]) / 100); console.log(`${n} | ${v.length} | ${pc(avg(v.map(([, h]) => +(h.fin <= 3))))} | ${pc(avg(v.map(([, h]) => +(h.fin === 1))))} | ${avg(v.map(([, h]) => h.pop)).toFixed(1)} | ${pc(avg(v.map(([, h]) => +(h.pop >= 6))))} | ${pc(avg(v.map(([, h]) => +(h.pop <= 3))))} | ${pc(avg(fk))}(${pc(ex10(fk))}) | ${pc(avg(v.map(([x, h]) => rate(x.r, "wide", [x.hon.hn, h.hn]) / 100)))} | ${[0, 1, 2, 3].map((i) => Math.round(avg(v.slice(Math.floor((v.length * i) / 4), Math.floor((v.length * (i + 1)) / 4)).map(([, h]) => +(h.fin <= 3))) * 100)).join("/")}`); };
+  // アプリと同じ関数で選んだ4つの役割
+  const RO = new Map(l.map((x) => [x, pickRoles(x.hon.i, x.r.h.map((h, i) => ({ horse_number: h[0], pace: x.r.f[i]?.[0] ?? null, rank: x.hs[i].v, pop: h[4], odds: h[5] }))).map((i) => (i == null ? null : x.hs[i]))]));
+  ROLE_MARKS.forEach((m, k) => line(`${m}${ROLE_LABELS[k]}`, (x) => RO.get(x)[k]));
+  const cover = (f) => pc(avg(l.map((x) => +f(new Set(RO.get(x).filter(Boolean).map((h) => h.i)), x.hs)))), old = (f) => pc(avg(l.map((x) => +f(new Set(x.r.p.map((n) => x.r.h.findIndex((h) => h[0] === n))), x.hs))));
+  const won = (s, hs) => hs.some((h) => h.fin === 1 && s.has(h.i)), n3 = (s, hs) => hs.filter((h) => h.fin <= 3 && s.has(h.i)).length;
+  console.log(`4頭に1着馬 今までの4頭 ${old(won)} → 新しい4つの役割 ${cover(won)} / 3着内に2頭以上 ${old((s, h) => n3(s, h) >= 2)} → ${cover((s, h) => n3(s, h) >= 2)} / 3着内を全部 ${old((s, h) => n3(s, h) >= 3)} → ${cover((s, h) => n3(s, h) >= 3)}`);
   line("今の★", (x) => x.star); line("10倍以上+展開上位3分の1→仮想最上位(いなければ該当なし)", (x) => x.strict); line("同・いなければ10倍以上の仮想最上位", (x) => x.hole);
   line("  うち、いなくて代わりに選んだ分", (x) => (x.strict ? null : x.any)); line("10倍以上の仮想最上位だけ", (x) => x.any); line("10倍以上の展開最上位だけ", (x) => x.paceTop);
   console.log(`10倍以上から適当に: 3着内 ${pc(avg(l.filter((x) => x.pool.length).map((x) => avg(x.pool.map((h) => +(h.fin <= 3))))))}`);

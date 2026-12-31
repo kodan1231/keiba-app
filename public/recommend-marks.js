@@ -5,13 +5,15 @@
 // 以前は画面 prediction.js の paceRecommendMarks とサーバーの pickRecommended に同じ規則を2回書いており、
 // 規則を変えるたびに2か所を直す必要があった。docs/design/screens.md「推奨馬の印(◎〇▲☆)」
 
+// 2026-12-31〜 画面に出す推奨馬は下の pickRoles の4つの役割(◎単勝・〇相手・▲展開・☆穴馬)。pickRecommended の4頭(総合・爆走・安定・展開)は画面に出さず、
+// ◎(役割の◎と同じ馬)・「硬」「荒」の判定(bet-advice.js の roughnessOf)・中央の重賞の買い目の表・重賞検索の検証で使い続ける(ユーザー要望・仕様確認済み)
+
 // 8要素(_lib/race-factors.js の FACTOR_KEYS はこれを使う。週目は2026-10-15追加)
 export const PACE_FACTOR_KEYS = ["pace", "number", "jockey", "time", "sexage", "weight", "course", "week"];
 
 // 2026-12-22〜 ◎ = 総合評価・〇 = 爆走指数評価(相手指数)・△ = 安定指数評価(軸指数)・★ = 展開評価(ユーザー要望・仕様確認済み)。
-// 以前は ◎〇▲☆。保存済みの記録(race_signals.marks・race_pick_records)の古い字は LEGACY_RECOMMEND_MARKS で同じ並びとして読む
+// 以前は ◎〇▲☆
 export const RECOMMEND_MARKS = ["◎", "〇", "△", "★"];
-export const LEGACY_RECOMMEND_MARKS = ["◎", "〇", "▲", "☆"];
 // 画面に出す評価の名前(RECOMMEND_MARKS と同じ並び)
 export const RECOMMEND_MARK_LABELS = ["総合", "爆走", "安定", "展開"];
 // ☆の候補にする補正タイムの点の下限
@@ -77,4 +79,37 @@ export function pickRecommended(horses) {
   if (timeOk.some((h) => !used.includes(h))) take(timeOk, byPace);
   else take(horses, byPace);
   return used.map((x, i) => ({ mark: RECOMMEND_MARKS[i], x }));
+}
+
+// ---- 推奨馬の役割(2026-12-31 ユーザー要望・仕様確認済み。docs/design/screens.md「推奨馬の4つの役割」) ----
+//   ◎ 単勝 = pickRecommended の◎(総合。変えない)
+//   〇 相手 = ◎を除いた仮想着順の最上位(◎と競りそう・負けても3着内に来そうな馬)
+//   ▲ 展開 = ◎・〇を除き、展開の点が出走馬の上位3分の1の馬のうち、予想人気の最上位(オッズは問わない)
+//   ☆ 穴馬 = ◎・〇・▲を除いた予想単勝 ROLE_LONG_ODDS 倍以上の馬のうち、展開の点が上位3分の1の馬の仮想着順の最上位。いなければ予想単勝 ROLE_LONG_ODDS 倍以上の馬の仮想着順の最上位
+// 当てはまる馬がいない・材料(仮想着順・予想人気)がまだ無い役割は null(画面は「該当なし」)。
+// 印の字は 2026-12-21 までの記録と同じなので、記録(race_signals.marks・race_pick_records)には ROLE_RECORD_TAG の1件を足して見分ける
+export const ROLE_MARKS = ["◎", "〇", "▲", "☆"];
+export const ROLE_LABELS = ["単勝ならこの馬", "相手ならこの馬", "展開が向けばこの馬", "入れておこう"];
+export const ROLE_LONG_ODDS = 10;
+export const ROLE_PACE_SHARE = 3; // 展開の点の上位 1/3
+export const ROLE_RECORD_TAG = "役割";
+
+// hon: ◎の馬の位置(horses の添字)、horses: 出走馬の並びで [{ horse_number, pace: 展開の点(データ無しは null), rank: 仮想着順, pop: 予想人気, odds: 予想単勝 }]
+// → ROLE_MARKS と同じ並びの添字 | null
+export function pickRoles(hon, horses) {
+  const out = [null, null, null, null];
+  if (!Array.isArray(horses) || !horses[hon]) return out;
+  out[0] = hon;
+  const num = (i) => (horses[i].horse_number == null ? 999 : Number(horses[i].horse_number));
+  const val = (v) => (Number(v) > 0 ? Number(v) : 999); // 仮想着順・予想人気が無い馬は最後
+  const best = (ok, ...keys) => horses.map((_, i) => i).filter((i) => !out.includes(i) && ok(horses[i]))
+    .sort((a, b) => keys.reduce((d, k) => d || val(horses[a][k]) - val(horses[b][k]), 0) || num(a) - num(b))[0] ?? null;
+  const paces = horses.map((h) => (h.pace == null ? null : Number(h.pace))).filter((v) => Number.isFinite(v)).sort((a, b) => b - a);
+  const line = paces[Math.min(paces.length, Math.max(1, Math.floor(horses.length / ROLE_PACE_SHARE))) - 1];
+  const paceUp = (h) => h.pace != null && line != null && Number(h.pace) >= line;
+  const long = (h) => Number(h.odds) >= ROLE_LONG_ODDS && Number(h.rank) > 0;
+  out[1] = best((h) => Number(h.rank) > 0, "rank");
+  out[2] = best((h) => paceUp(h) && Number(h.pop) > 0, "pop", "rank");
+  out[3] = best((h) => paceUp(h) && long(h), "rank") ?? best(long, "rank");
+  return out;
 }

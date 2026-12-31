@@ -167,7 +167,7 @@ async function loadBetAdviceList() {
   };
   el.innerHTML = `<p class="ticket-sub">計算 ${escapeHtml(String(table.computed_at || "").slice(0, 16).replace("T", " "))}・${table.races}レース。
     中央・地方は、どの組も同じ買い目(2026-12-31〜。中央は「単勝 ◎ 7割+3連単 ◎1着→仮想上位4頭 3割」、地方は「単勝 ◎ 7割+馬単 ◎→指数上位3頭 3割」)。中央の重賞だけは仮想1位を軸に、1つか2つの買い目と予算の配分を、過去のレースを日付で前半・後半に分けた回収率の小さい方+的中率×${mod.ADVICE_HIT_WEIGHT}で選ぶ。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」。
-    ${table.check?.new?.ret != null ? `<br>確かめ(日付の後半 ${table.check.races}レースで買ったとき): 前の選び方(仮想1位を軸に、前半で組ごとに選ぶ) 回収率 ${table.check.old.ret}%・的中率 ${table.check.old.hit}% / 今の買い目(◎が軸) 回収率 ${table.check.new.ret}%・的中率 ${table.check.new.hit}%` : ""}</p>
+    ${table.check?.new?.ret != null ? `<br>確かめ(日付の後半 ${table.check.races}レースで買ったとき): 前の選び方(仮想1位を軸に、前半で組ごとに選ぶ) 回収率 ${table.check.old.ret}%・的中率 ${table.check.old.hit}% / 今の買い目(◎が軸) 回収率 ${table.check.new.ret}%・的中率 ${table.check.new.hit}%${table.check.axis?.pick != null ? `<br>軸だけの比べ(同じ期間の単勝。${table.check.axis.races}レース): 仮想1位 回収率 ${table.check.axis.v}% / ◎ 回収率 ${table.check.axis.pick}%` : ""}<br>式を作るのに同じレースの結果も使っているので、どれも実際より高めに出ます(特に仮想着順を使う前の選び方)` : ""}</p>
     <p class="ticket-sub">「推」「非推奨」は、下の利用者(おすすめの買い目どおりに買っている利用者)の実際の購入を組ごとに数えた回収率で決めます(2026-12-29〜)。
       ${mod.ADVICE_PUSH_RET}%以上は「推」(馬券購入画面のレース一覧・予想登録画面)、${mod.ADVICE_NG_RET}%未満は「非推奨」(予想登録画面で強く出す)、その間は無印。
       夜間の計算(ランキングと同じ回)で数え直します${table.actual?.computed_at ? `(最後に数えた日時 ${escapeHtml(String(table.actual.computed_at).slice(0, 16).replace("T", " "))}・${Number(table.actual.races) || 0}レース)` : "(まだ数えていません)"}。</p>

@@ -472,6 +472,9 @@ function paceEffectiveWeights(d, pace) {
 // サーバーと共用の public/recommend-marks.js に1か所(2026-11-24。以前はここに paceIndexOf・paceRecommendMarks として同じ規則を書いていた)。
 // race-factors の取得と一緒に動的 import する(ensureRaceFactors。このファイルは ES モジュールではないため)
 let recommendMarksModule = null;
+// 推奨馬の役割の説明(2026-12-31。public/recommend-marks.js の ROLE_MARKS と同じ並び)
+const PACE_ROLE_NOTES = ["軸指数+相手指数の1位", "◎を除いた仮想着順の最上位。◎と競りそう・負けても3着内に来そうな馬", "展開の点が出走馬の上位3分の1の馬(◎〇を除く)のうち、予想人気の最上位",
+  "予想単勝10倍以上の馬(◎〇▲を除く)のうち、展開の点が上位3分の1で仮想着順の最上位。いなければ10倍以上の馬の仮想着順の最上位"];
 let finishCalcModule = null; // public/finish-calc.js(2026-12-22)
 let betAdviceModule = null;  // public/bet-advice.js(2026-12-22)
 let raceSimModule = null;    // public/race-sim.js(2026-12-22。レースシミュレーション)
@@ -611,7 +614,7 @@ function paceTotalSectionHtml(entries) {
   if (!rf) return `${head}<p class="pace-none">${escapeHtml(message)}</p>`;
   // 点数(偏差値)はサーバー(race-factors)で計算済み。データの無い要素は設定の点で入っている(missing)
   // 総合点へ直接足す評価点(間隔。2026-10-15。サーバーの total_adjust)
-  const { indexedHorse, pickRecommended, RECOMMEND_MARKS, RECOMMEND_MARK_LABELS } = recommendMarksModule;
+  const { indexedHorse, pickRecommended, pickRoles, ROLE_MARKS, ROLE_LABELS } = recommendMarksModule;
   // その日の傾向で調整(2026-12-07): 見る人が設定した点を軸指数・相手指数へ足す(この画面だけ)
   const tune = loadPaceTune(selectedRace);
   const maxNum = Math.max(1, ...rf.horses.map(h => Number(h.horse_number) || 0), rf.horses.length);
@@ -622,16 +625,15 @@ function paceTotalSectionHtml(entries) {
     return { e: h, f: h.factors, extra: h.total_adjust, tune: b, horse_number: h.horse_number, ...indexedHorse(h.factors, { value: adj + b.v, partner_value: (Number(h.total_adjust?.partner_value ?? adj) || 0) + b.v }, kw.axis, kw.partner) };
   });
   rows.forEach(x => { x.total = x.axis + x.partner; });
-  const marks = new Map(pickRecommended(rows).map(({ mark, x }) => [x, mark])); // 行 -> 印(◎〇△★の順。2026-12-22〜)
-  const markOf = (x) => marks.get(x) || "";
-  const labelOfMark = (m) => RECOMMEND_MARK_LABELS?.[RECOMMEND_MARKS.indexOf(m)] || "";
+  // 裏で使う4頭(総合・爆走・安定・展開)。先頭が◎。硬・荒とおすすめの買い目に使い、画面には出さない(2026-12-31〜)
+  const base = pickRecommended(rows).map(({ x }) => x);
   // 仮想着順(2026-12-22〜 その日の傾向で調整した点を当てる。調整が無ければサーバーの並びのまま)
   const adds = rows.map(x => Number(x.tune?.v) || 0);
   const tuned = adds.some(v => v !== 0);
   const calc = rf.finish?.calc;
   const finishHorses = tuned && calc && finishCalcModule ? finishCalcModule.finishFromScores(finishCalcModule.tunedFinishScores(calc, adds), calc) : rf.finish?.horses || null;
   // 硬・荒とおすすめの買い目(調整した印・仮想着順で出し直す。自信度はサーバーの標準の点のまま)
-  const pickIdx = [...marks.keys()].map(x => rows.indexOf(x));
+  const pickIdx = base.map(x => rows.indexOf(x));
   const rough = betAdviceModule && finishHorses ? betAdviceModule.roughnessOf(pickIdx, finishHorses) : rf.rough || null;
   const advice = betAdviceModule ? betAdviceModule.betAdviceOf({ local: Boolean(rf.local), graded: Boolean(rf.graded_race), rough, confidence: rf.confidence, table: rf.advice_table || null }) : rf.advice || null;
   // レースシミュレーション(2026-12-22): 仮想着順(調整した並び)と脚質。描画は renderPace の後(setupRaceSim)
@@ -642,7 +644,12 @@ function paceTotalSectionHtml(entries) {
   // 予想人気(2026-12-07。サーバーの popularity。horses と同じ並び)
   const popOf = new Map(Array.isArray(rf.popularity) ? rf.horses.map((h, i) => [h, rf.popularity[i]]) : []);
   const popCol = popOf.size > 0;
-  // 予想を反映(2026-12-22〜): 仮想着順の1〜4位と推奨馬の4頭
+  // 画面に出す推奨馬の4つの役割(2026-12-31。◎単勝・〇相手・▲展開・☆穴馬。public/recommend-marks.js の pickRoles)。該当なしは null
+  const roles = pickRoles(pickIdx[0], rows.map((x, i) => ({
+    horse_number: x.horse_number, pace: x.f.pace?.missing ? null : x.f.pace?.score, rank: finishHorses?.[i]?.rank, pop: rf.popularity?.[i]?.rank, odds: rf.popularity?.[i]?.odds,
+  }))).map((i) => (i == null ? null : rows[i]));
+  const markOf = (x) => ROLE_MARKS[roles.indexOf(x)] || "";
+  // 予想を反映(2026-12-31〜): 推奨馬の4つの役割と、残りの仮想着順の1〜4位
   const byRank6 = finishHorses ? rows.map((x, i) => ({ x, r: finishHorses[i]?.rank })).filter(o => o.r >= 1 && o.r <= 6).sort((a, b) => a.r - b.r) : [];
   const byRank = byRank6.filter(o => o.r <= 4);
   paceAdviceShown = advice;
@@ -650,12 +657,12 @@ function paceTotalSectionHtml(entries) {
     axis: byRank[0].x.e.horse_number,
     finish24: byRank.slice(1).map(o => o.x.e.horse_number),
     finish26: byRank6.slice(1).map(o => o.x.e.horse_number), // 仮想2〜6位(重賞の表の相手。2026-12-25)
-    picks: [...marks.keys()].map(x => x.e.horse_number),
+    picks: base.map(x => x.e.horse_number),
     index: betAdviceModule?.adviceIndexOrder ? betAdviceModule.adviceIndexOrder(rows.map(x => x.e.horse_number), rows.map(x => x.total)) : [], // 地方の馬単の相手(2026-12-31)
   } : null;
   paceRecommendForApply = {
     finish: byRank.map(o => ({ horse_number: o.x.e.horse_number, rank: o.r })),
-    picks: [...marks].map(([x, m]) => ({ horse_number: x.e.horse_number, mark: m })),
+    picks: roles.map((x, k) => (x ? { horse_number: x.e.horse_number, mark: ROLE_MARKS[k] } : null)).filter(Boolean),
   };
   // 推奨馬は印だけ(2026-10-25 ユーザー要望。根拠の指数は出さない。指数は下の表)
   // 「予想を反映」(2026-10-26): 押した人の予想印のうち、この4頭の印だけを上書きする(ゲストは予想印が無いので出さない)
@@ -663,8 +670,8 @@ function paceTotalSectionHtml(entries) {
     <div class="pace-pick">
       ${paceAdviceHtml(advice)}
       <div class="pace-pick-row">
-        ${marks.size ? [...marks].map(([x, m]) => `<span class="pace-chip"><b class="pace-pick-mark">${m}</b><small class="pace-pick-label">${escapeHtml(labelOfMark(m))}</small> ${paceHorseLabelHtml(x.e)}</span>`).join("") : `<span class="pace-none">—</span>`}
-        ${marks.size && !GUEST_VIEW ? `<button type="button" class="ghost-btn pace-apply-marks-btn">予想を反映</button><span class="pace-apply-marks-msg ticket-sub"></span>` : ""}</div>
+        ${base.length ? roles.map((x, k) => `<span class="pace-chip pace-role" title="${escapeAttr(PACE_ROLE_NOTES[k])}"><b class="pace-pick-mark">${ROLE_MARKS[k]}</b><small class="pace-pick-label">${escapeHtml(ROLE_LABELS[k])}</small> ${x ? paceHorseLabelHtml(x.e) : `<span class="pace-none">該当なし</span>`}</span>`).join("") : `<span class="pace-none">—</span>`}
+        ${base.length && !GUEST_VIEW ? `<button type="button" class="ghost-btn pace-apply-marks-btn">予想を反映</button><span class="pace-apply-marks-msg ticket-sub"></span>` : ""}</div>
       ${rf.data_shortage?.flagged ? `<p class="pace-data-shortage" title="初競馬場かつ初距離の馬・補正タイムのデータが無い馬が出走馬の2割以上。補正タイムが当てになりにくいレースです">データ不足(初競馬場・初距離 ${rf.data_shortage.count}頭/${rf.data_shortage.total}頭)</p>` : ""}
       ${paceConfidenceHtml(rf.confidence)}
       ${courseBiasLineHtml(rf.course_bias)}
@@ -702,21 +709,20 @@ function paceTotalSectionHtml(entries) {
 // 2026-12-22〜(ユーザー要望・仕様確認済み): 仮想着順の1位◎・2位○・3位▲・4位△、推奨馬の総合(◎)・安定(△)の馬は△、爆走(〇)・展開(★)の馬は☆。
 //   同じ馬に重なれば強い印(◎>○>▲>△>☆)。仮想着順はその日の傾向で調整した並び。△・☆は複数頭に付くことがある
 //   (以前〈〜2026-12-21〉: 推奨の4頭の印 ◎〇▲☆ をそのまま付けた)
+// 2026-12-31〜(ユーザー要望・仕様確認済み): 役割の ◎単勝→◎・〇相手→○・▲展開→▲・☆穴馬→☆、残りの仮想着順の1〜4位→△。以前は仮想着順の順に◎○▲△と、総合・安定△、爆走・展開☆
 // 対象の馬以外の印は変えない(同じ印がほかの馬に付いていても消さない)。馬番が未確定の馬は付けられない
-let paceRecommendForApply = { finish: [], picks: [] }; // 最後に描いた仮想着順の1〜4位と推奨馬の4頭
-const APPLY_FINISH_MARKS = ["◎", "○", "▲", "△"]; // 仮想着順の1〜4位
-const APPLY_PICK_MARKS = { "◎": "△", "〇": "☆", "△": "△", "★": "☆" }; // 推奨馬の総合・爆走・安定・展開
+let paceRecommendForApply = { finish: [], picks: [] }; // 最後に描いた仮想着順の1〜4位と推奨馬の役割
+const APPLY_FINISH_MARK = "△"; // 役割の付かない仮想着順の1〜4位
+const APPLY_PICK_MARKS = { "◎": "◎", "〇": "○", "▲": "▲", "☆": "☆" }; // 推奨馬の役割の印 → 予想印
 const APPLY_STRENGTH = ["◎", "○", "▲", "△", "☆"];
 function recommendApplyTargets() {
   const out = new Map(); // 馬番 -> 印
   const put = (hn, mark) => {
     if (hn === null || hn === undefined || !mark) return;
-    const k = Number(hn);
-    const cur = out.get(k);
-    if (!cur || APPLY_STRENGTH.indexOf(mark) < APPLY_STRENGTH.indexOf(cur)) out.set(k, mark);
+    if (!out.has(Number(hn))) out.set(Number(hn), mark); // 役割の印が先
   };
-  paceRecommendForApply.finish.forEach(x => put(x.horse_number, APPLY_FINISH_MARKS[x.rank - 1]));
   paceRecommendForApply.picks.forEach(x => put(x.horse_number, APPLY_PICK_MARKS[x.mark]));
+  paceRecommendForApply.finish.forEach(x => put(x.horse_number, APPLY_FINISH_MARK));
   return [...out].map(([horse_number, mark]) => ({ horse_number, mark })).sort((a, b) => APPLY_STRENGTH.indexOf(a.mark) - APPLY_STRENGTH.indexOf(b.mark) || a.horse_number - b.horse_number);
 }
 async function applyRecommendMarks(btn) {

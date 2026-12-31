@@ -273,6 +273,7 @@ test("buildAdviceTable: 重賞の表は前半・後半の両方で回収率を�
   assert.equal(t.check.races, 100);
   assert.equal(t.check.new.ret, 350);
   assert.equal(t.check.old.ret, 60); // 前半だけよかった単勝 仮想1位
+  assert.deepEqual(t.check.axis, { races: 100, v: 60, pick: 500 }); // 軸だけの比べ
   // 配分が無い表(前の版)は 6:4、1つなら全部
   assert.deepEqual(ba.adviceSharesOf({ bets: [["tan"], ["fuku"]] }, 2), [0.6, 0.4]);
   assert.deepEqual(ba.adviceSharesOf({ bets: [["tan"]] }, 1), [1]);
