@@ -2,34 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { betAdviceOf, adviceBetCombos } from "../public/bet-advice.js";
 
-test("betAdviceOf: 中央・硬 × 自信度中は 3連単 仮想1位1着→仮想2〜4位(2026-12-22〜 仮想1位軸)", () => {
-  const a = betAdviceOf({ local: false, rough: { level: "硬", overlap: 4 }, confidence: { level: "" } });
-  assert.equal(a.area, "中央");
-  assert.equal(a.sig, "硬");
-  assert.equal(a.conf, "");
-  assert.equal(a.bets[0].text, "3連単 仮想1位1着→仮想2〜4位");
-  assert.equal(a.skip, null);
-});
-
-test("betAdviceOf: 中央と地方で買い目が違う", () => {
-  const jra = betAdviceOf({ local: false, rough: { level: "荒", overlap: 1 }, confidence: { level: "" } });
-  const nar = betAdviceOf({ local: true, rough: { level: "荒", overlap: 1 }, confidence: { level: "" } });
-  assert.equal(jra.area, "中央");
-  assert.equal(nar.area, "地方");
-  assert.notDeepEqual(jra.bets, nar.bets);
-});
-
-test("betAdviceOf: 案内のある組は skip を返す(見送り・レースが少ない)", () => {
-  assert.ok(betAdviceOf({ local: true, rough: { level: "硬", overlap: 4 }, confidence: { level: "" } }).skip.includes("見送り"));
-  assert.ok(betAdviceOf({ local: true, rough: { level: "荒", overlap: 0 }, confidence: { level: "低" } }).skip.includes("少ない"));
-  assert.equal(betAdviceOf({ local: false, rough: { level: "", overlap: 2 }, confidence: { level: "" } }).skip, null);
-});
-
-test("betAdviceOf: 全18組(中央・地方 × 硬・無印・荒 × 高・中・低)に中身がある", () => {
+test("betAdviceOf: 表が無ければ全18組とも「単勝 ◎」だけで、過去の成績は出さない(2026-12-31)", () => {
   for (const local of [false, true]) for (const level of ["硬", "", "荒"]) for (const c of ["高", "", "低"]) {
     const a = betAdviceOf({ local, rough: { level, overlap: 2 }, confidence: { level: c } });
-    assert.ok(a && a.races > 0 && (a.skip || a.bets.length), `${local}|${level}|${c}`);
+    assert.equal(a.area, local ? "地方" : "中央");
+    assert.equal(a.sig, level);
+    assert.equal(a.conf, c);
+    assert.deepEqual(a.bets, [{ text: "単勝 ◎", ret: null, points: 1, kind: "tanPick" }]);
+    assert.equal(a.races, null);
+    assert.equal(a.plan, null);
+    assert.deepEqual(a.shares, [1]);
   }
+  // 前の版の表(仮想1位を軸に選んだもの)は使わない
+  assert.equal(betAdviceOf({ local: false, rough: { level: "" }, confidence: { level: "" }, table: { v: 1, jra: { "|": { n: 500, bets: [["fuku", 90, 1]] } }, nar: {} } }).bets[0].kind, "tanPick");
 });
 
 test("betAdviceOf: 目印か自信度が無ければ null", () => {
@@ -37,9 +22,13 @@ test("betAdviceOf: 目印か自信度が無ければ null", () => {
   assert.equal(betAdviceOf({ local: false, rough: { level: "硬", overlap: 4 }, confidence: null }), null);
 });
 
-test("betAdviceOf: 買い目に種類(kind)が付く(2026-12-23〜 買い目を登録)", () => {
-  const a = betAdviceOf({ local: false, rough: { level: "硬", overlap: 4 }, confidence: { level: "" } });
-  assert.equal(a.bets[0].kind, "st");
+test("adviceBetCombos: 単勝 ◎ は推奨馬の先頭の1点。仮想1位が無くても作れ、◎の番号が無ければ別の馬にしない(2026-12-31)", async () => {
+  const { adviceRaceOf } = await import("../public/bet-advice.js");
+  assert.deepEqual(adviceBetCombos("tanPick", { axis: 5, finish24: [3, 8, 1], picks: [9, 5, 3, 2] }), { bet_type: "tan", method: "normal", combos: [[9]] });
+  assert.deepEqual(adviceBetCombos("tanPick", { axis: null, picks: [9] }).combos, [[9]]);
+  assert.equal(adviceBetCombos("tanPick", { axis: 5, picks: [] }), null);
+  const fh = [1, 2, 3, 4, 5].map((rank) => ({ rank }));
+  assert.equal(adviceBetCombos("tanPick", adviceRaceOf([1, 0, 2, 3], fh, [11, null, 13, 14, 15])), null); // ◎の番号なし → 〇を買わない
 });
 
 test("adviceBetCombos: 3連単 仮想1位1着→仮想2〜4位 は 6点", () => {
@@ -74,38 +63,44 @@ test("adviceReturnsOf: 払戻と突き合わせる(馬連は順不同・3連単�
   assert.equal(r.trio, undefined); // 3連複の払戻が無いレースは数えない
 });
 
-test("buildAdviceTable: 150件未満は「少ない」(2026-12-29〜 推・非推奨は実際の購入の回収率で決める)", async () => {
+test("buildAdviceTable: 中央・地方は単勝 ◎ に固定。150件未満は「少ない」(2026-12-31)", async () => {
   const { buildAdviceTable, betAdviceOf, adviceTableForClient } = await import("../public/bet-advice.js");
   const rows = [];
-  for (let i = 0; i < 200; i++) rows.push({ local: false, sig: "硬", conf: "高", returns: { tan: { pts: 1, ret: i % 2 ? 0 : 240 }, fuku: { pts: 1, ret: 110 }, st: { pts: 6, ret: i % 10 ? 0 : 6000 } } });
-  for (let i = 0; i < 20; i++) rows.push({ local: true, sig: "", conf: "", returns: { fuku: { pts: 1, ret: 70 } } });
+  for (let i = 0; i < 200; i++) rows.push({ local: false, sig: "硬", conf: "高", returns: { tanPick: { pts: 1, ret: i % 4 ? 0 : i % 8 ? 200 : 400 }, tan: { pts: 1, ret: i % 2 ? 0 : 240 }, fuku: { pts: 1, ret: 110 }, st: { pts: 6, ret: i % 10 ? 0 : 6000 } } });
+  for (let i = 0; i < 20; i++) rows.push({ local: true, sig: "", conf: "", returns: { tanPick: { pts: 1, ret: 70 }, fuku: { pts: 1, ret: 90 } } });
+  for (let i = 0; i < 4; i++) rows.push({ local: true, sig: "荒", conf: "高", returns: { tanPick: { pts: 1, ret: 80 } } }); // 前半・後半に分けられない
   const t = buildAdviceTable(rows);
-  assert.equal(t.races, 220);
+  assert.equal(t.races, 224);
   const c = t.jra["硬|高"];
   assert.equal(c.n, 200);
-  assert.deepEqual(c.bets.map((b) => b[0]), ["tan", "fuku"]); // 単勝120%・複勝110%・3連単100%
-  assert.equal(c.bets[0][1], 120);
+  assert.deepEqual(c.bets, [["tanPick", 75, 1]]); // 単勝 仮想1位120%・複勝110%の方が高くても、単勝 ◎(400円25回・200円25回)のまま
+  assert.deepEqual(c.share, [1]);
+  assert.deepEqual([c.plan.ret, c.plan.hit, c.plan.x3], [75, 25, 12.5]); // 3倍以上は400円の25回
+  assert.equal(c.all.tan[0], 120); // 内訳には全部の種類を残す
+  assert.deepEqual(t.nar["荒|高"].bets, [["tanPick", 80, 1]]);
+  assert.equal(t.nar["荒|高"].plan, null);
   assert.equal(c.skip, null);
   assert.equal(t.nar["|"].skip, "過去のレースが少ない");
   const a = betAdviceOf({ local: false, rough: { level: "硬" }, confidence: { level: "高" }, table: t });
-  assert.equal(a.bets[0].text, "単勝 仮想1位");
-  assert.equal(a.bets[0].kind, "tan");
+  assert.equal(a.bets[0].text, "単勝 ◎");
+  assert.equal(a.bets[0].kind, "tanPick");
   assert.equal(a.races, 200);
-  // 表に無い組はおすすめなし、表が無ければ手で集計した表
+  assert.equal(a.plan.x3, 12.5);
+  // 表に無い組はおすすめなし
   assert.equal(betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" }, table: t }), null);
   assert.ok(betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" } }).bets.length > 0);
-  const thin = buildAdviceTable(Array.from({ length: 160 }, () => ({ local: false, sig: "", conf: "高", returns: { fuku: { pts: 1, ret: 80 } } })));
+  const thin = buildAdviceTable(Array.from({ length: 160 }, () => ({ local: false, sig: "", conf: "高", returns: { tanPick: { pts: 1, ret: 80 } } })));
   assert.equal(thin.jra["|高"].skip, null);
   assert.equal(betAdviceOf({ local: false, rough: { level: "" }, confidence: { level: "高" }, table: thin }).pass, false); // 実際の購入が無ければ無印
   assert.equal(adviceTableForClient(t).actual, null);
 });
 
-test("adviceBetCombos: 10種類すべてが買い目の文どおりの軸・相手・券種になる(2026-12-23 確認)", async () => {
+test("adviceBetCombos: 11種類すべてが買い目の文どおりの軸・相手・券種になる(2026-12-23 確認)", async () => {
   const { adviceBetCombos, ADVICE_BET_TEXT, ADVICE_KINDS } = await import("../public/bet-advice.js");
   // 画面の例(大井8R): 仮想1位 3、仮想2〜4位 1,7,4、推奨馬 総合3・爆走1・安定7・展開5
   const race = { axis: 3, finish24: [1, 7, 4], picks: [3, 1, 7, 5] };
   const expect = {
-    tan: ["tan", null, 1], fuku: ["fuku", null, 1],
+    tanPick: ["tan", null, 1], tan: ["tan", null, 1], fuku: ["fuku", null, 1],
     umaren: ["umaren", [1, 4, 7], 3], umarenPicks: ["umaren", [1, 4, 5, 7], 4],
     wide: ["wide", [1, 4, 7], 3],
     umatan: ["umatan", [1, 4, 7], 3], trio: ["sanrenpuku", [1, 4, 7], 3],
@@ -146,10 +141,10 @@ test("buildAdviceTable・betAdviceOf: 中央の重賞は重賞だけの表、組
   const { buildAdviceTable, betAdviceOf, adviceTableForClient } = await import("../public/bet-advice.js");
   // 平場 400 件は単勝がよく、重賞 200 件(硬・中)は 3連単 がよい。重賞 30 件(荒・低)は少ない
   const rows = [
-    ...Array.from({ length: 400 }, () => ({ local: false, graded: false, sig: "硬", conf: "", returns: { tan: { pts: 1, ret: 130 }, st: { pts: 6, ret: 300 } } })),
+    ...Array.from({ length: 400 }, () => ({ local: false, graded: false, sig: "硬", conf: "", returns: { tanPick: { pts: 1, ret: 90 }, tan: { pts: 1, ret: 130 }, st: { pts: 6, ret: 300 } } })),
     ...Array.from({ length: 200 }, () => ({ local: false, graded: true, sig: "硬", conf: "", returns: { tan: { pts: 1, ret: 50 }, st: { pts: 6, ret: 1200 } } })),
     ...Array.from({ length: 30 }, () => ({ local: false, graded: true, sig: "荒", conf: "低", returns: { fuku: { pts: 1, ret: 200 } } })),
-    ...Array.from({ length: 200 }, () => ({ local: false, graded: false, sig: "荒", conf: "低", returns: { tan: { pts: 1, ret: 90 } } })),
+    ...Array.from({ length: 200 }, () => ({ local: false, graded: false, sig: "荒", conf: "低", returns: { tanPick: { pts: 1, ret: 90 } } })),
   ];
   const t = buildAdviceTable(rows);
   assert.equal(t.races, 830);
@@ -168,6 +163,7 @@ test("buildAdviceTable・betAdviceOf: 中央の重賞は重賞だけの表、組
   const few = betAdviceOf({ local: false, graded: true, rough: { level: "荒" }, confidence: { level: "低" }, table: t });
   assert.equal(few.area, "中央");
   assert.equal(few.races, 230);
+  assert.equal(few.bets[0].kind, "tanPick"); // 重賞でも組が少なければ中央の「単勝 ◎」
   assert.match(few.graded_note, /30件/);
   // 地方は graded を見ない。表に graded が無い(前の版)なら中央の表
   assert.equal(betAdviceOf({ local: true, graded: true, rough, confidence: conf, table: t }), null);
@@ -251,29 +247,31 @@ test("allocateAdviceBudget: 最低額(全部の買い目の1点100円)以上な�
   assert.deepEqual(ba.allocateAdviceBudget(500, [{ points: 3 }, { points: 6 }]), [100, 0]);
 });
 
-test("buildAdviceTable: 前半・後半の両方で回収率を保つ組み合わせと配分を選ぶ・選び方の確かめ(2026-12-29)", async () => {
+test("buildAdviceTable: 重賞の表は前半・後半の両方で回収率を保つ組み合わせと配分を選ぶ(◎の単勝は候補にしない)・確かめ(2026-12-29・12-31)", async () => {
   const ba = await import("../public/bet-advice.js");
   // 前半は単勝だけ、後半は複勝だけがよい。1つだけでは小さい方の期間が60%、半々なら両方で110%
   const rows = Array.from({ length: 200 }, (_, i) => {
     const early = i < 100;
-    return { local: false, sig: "硬", conf: "高", date: `2026-${String(1 + Math.floor(i / 20)).padStart(2, "0")}-${String(1 + (i % 20)).padStart(2, "0")}`,
-      returns: { tan: { pts: 1, ret: early ? 160 : 60 }, fuku: { pts: 1, ret: early ? 60 : 160 } } };
+    return { local: false, graded: true, sig: "硬", conf: "高", date: `2026-${String(1 + Math.floor(i / 20)).padStart(2, "0")}-${String(1 + (i % 20)).padStart(2, "0")}`,
+      returns: { tanPick: { pts: 1, ret: 500 }, tan: { pts: 1, ret: early ? 160 : 60 }, fuku: { pts: 1, ret: early ? 60 : 160 } } };
   });
   const t = ba.buildAdviceTable([...rows].reverse()); // 並びが逆でも日付で分ける
-  const c = t.jra["硬|高"];
+  const c = t.graded["硬|高"];
+  assert.deepEqual(t.jra["硬|高"].bets, [["tanPick", 500, 1]]); // 中央の表は同じレースでも単勝 ◎
   assert.deepEqual(c.bets.map((b) => b[0]), ["fuku", "tan"]);
   assert.deepEqual(c.share, [0.5, 0.5]);
   assert.equal(c.plan.a, 110);
   assert.equal(c.plan.b, 110);
-  assert.equal(c.plan.hit, 100);
+  assert.ok(Math.abs(c.plan.hit - 100) < 1); // 重賞の表の的中率は、除いた大きい払戻の件数が分母から抜ける分だけ少し高く出る(前からの値のまま)
   assert.equal(c.skip, null);
   // betAdviceOf・画面へ渡す表にも配分が入る
-  const a = ba.betAdviceOf({ local: false, rough: { level: "硬" }, confidence: { level: "高" }, table: ba.adviceTableForClient(t) });
+  const a = ba.betAdviceOf({ local: false, graded: true, rough: { level: "硬" }, confidence: { level: "高" }, table: ba.adviceTableForClient(t) });
   assert.deepEqual(a.shares, [0.5, 0.5]);
   assert.equal(a.plan.ret, 110);
-  // 確かめ: 前半で選んで後半で買う。今までの選び方(回収率の高い2つ・6:4)は前半の単勝寄り
+  // 確かめ: 日付の後半で買ったときの、前の選び方(仮想1位を軸に前半で選ぶ)と単勝 ◎
   assert.equal(t.check.races, 100);
-  assert.ok(t.check.new.ret != null && t.check.old.ret != null);
+  assert.equal(t.check.new.ret, 500);
+  assert.equal(t.check.old.ret, 60); // 前半だけよかった単勝 仮想1位
   // 配分が無い表(前の版)は 6:4、1つなら全部
   assert.deepEqual(ba.adviceSharesOf({ bets: [["tan"], ["fuku"]] }, 2), [0.6, 0.4]);
   assert.deepEqual(ba.adviceSharesOf({ bets: [["tan"]] }, 1), [1]);

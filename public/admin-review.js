@@ -135,7 +135,7 @@ async function loadBetAdviceList() {
     return;
   }
   if (!table) {
-    el.innerHTML = `<p class="ticket-sub">まだありません(夜間の計算・今すぐ計算で作られます)。それまでは 2026-12-22 に手で集計した表を使います。</p>`;
+    el.innerHTML = `<p class="ticket-sub">まだありません(夜間の計算・今すぐ計算で作られます)。それまでは「単勝 ◎」だけを、過去の成績なしで出します。</p>`;
     return;
   }
   const mod = await import("./bet-advice.js");
@@ -159,15 +159,15 @@ async function loadBetAdviceList() {
         .map(([k, [ret, hit, pts, trim]]) => `<tr><td>${escapeHtml(mod.adviceBetText(k, wide) || TEXT[k] || k)}</td><td>${ret}%</td><td>${hit}%</td><td>${pts}</td>${isGraded ? `<td>${trim ?? "—"}${trim != null ? "%" : ""}</td>` : ""}</tr>`).join("");
       rows.push(`<tr>${markTd}<td>${sigLabel(s)}</td><td>${confLabel(c)}</td><td>${cell.n}</td>
         <td>${cell.bets[0] ? betText(cell.bets[0], 0) : "—"}</td><td>${cell.bets[1] ? betText(cell.bets[1], 1) : "—"}</td>
-        <td>${cell.plan ? `${cell.plan.ret}%・的中 ${cell.plan.hit}%<br><span class="ticket-sub">前半 ${cell.plan.a}%・後半 ${cell.plan.b}%</span>` : "—"}</td>
+        <td>${cell.plan ? `${cell.plan.ret}%・的中 ${cell.plan.hit}%${cell.plan.x3 != null ? `・3倍以上 ${cell.plan.x3}%` : ""}<br><span class="ticket-sub">前半 ${cell.plan.a}%・後半 ${cell.plan.b}%</span>` : "—"}</td>
         <td>${cell.skip ? escapeHtml(cell.skip) : ""}${all ? `<details><summary>${Object.keys(cell.all || {}).length}種類</summary><table class="stats-table bet-advice-all"><thead><tr><th>買い目</th><th>回収率</th><th>的中率</th><th>点数</th>${isGraded ? `<th title="大きい払戻の上位2件を除いた回収率。重賞の表はこの値の高い順に選ぶ">上位2件を除く</th>` : ""}</tr></thead><tbody>${all}</tbody></table></details>` : ""}</td></tr>`);
     }
     return `<h3 class="pace-w-list-title">${label}</h3><div class="table-wrap"><table class="stats-table bet-advice-table">
-      <thead><tr><th title="選んだ利用者の実際の購入の回収率。90%以上は「推」(馬券購入画面のレース一覧にも)、80%未満は「非推奨」">実際の購入</th><th>目印</th><th>自信度</th><th>レース</th><th>買い目1</th><th>買い目2</th><th title="選んだ配分で買ったときの過去の回収率・的中率と、前半・後半の回収率">配分での成績</th><th>案内・内訳</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+      <thead><tr><th title="選んだ利用者の実際の購入の回収率。90%以上は「推」(馬券購入画面のレース一覧にも)、80%未満は「非推奨」">実際の購入</th><th>目印</th><th>自信度</th><th>レース</th><th>買い目1</th><th>買い目2</th><th title="おすすめどおりに買ったときの過去の回収率・的中率・予算の3倍以上戻った率と、前半・後半の回収率">配分での成績</th><th>案内・内訳</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   };
   el.innerHTML = `<p class="ticket-sub">計算 ${escapeHtml(String(table.computed_at || "").slice(0, 16).replace("T", " "))}・${table.races}レース。
-    軸は仮想1位。2026-12-29〜 1つか2つの買い目と予算の配分を、過去のレースを日付で前半・後半に分けた回収率の小さい方+的中率×${mod.ADVICE_HIT_WEIGHT}で選ぶ(片方の期間だけの大当たりで選ばない)。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」。
-    ${table.check?.new?.ret != null ? `<br>選び方の確かめ(前半で選び後半で買う ${table.check.races}レース): 今までの選び方 回収率 ${table.check.old.ret}%・的中率 ${table.check.old.hit}% / 新しい選び方 回収率 ${table.check.new.ret}%・的中率 ${table.check.new.hit}%` : ""}</p>
+    中央・地方は、どの組も「単勝 ◎」(2026-12-31〜)。中央の重賞だけは仮想1位を軸に、1つか2つの買い目と予算の配分を、過去のレースを日付で前半・後半に分けた回収率の小さい方+的中率×${mod.ADVICE_HIT_WEIGHT}で選ぶ。似た過去のレースが${mod.ADVICE_MIN_RACES}件未満は「過去のレースが少ない」。
+    ${table.check?.new?.ret != null ? `<br>確かめ(日付の後半 ${table.check.races}レースで買ったとき): 前の選び方(仮想1位を軸に、前半で組ごとに選ぶ) 回収率 ${table.check.old.ret}%・的中率 ${table.check.old.hit}% / 単勝 ◎ 回収率 ${table.check.new.ret}%・的中率 ${table.check.new.hit}%` : ""}</p>
     <p class="ticket-sub">「推」「非推奨」は、下の利用者(おすすめの買い目どおりに買っている利用者)の実際の購入を組ごとに数えた回収率で決めます(2026-12-29〜)。
       ${mod.ADVICE_PUSH_RET}%以上は「推」(馬券購入画面のレース一覧・予想登録画面)、${mod.ADVICE_NG_RET}%未満は「非推奨」(予想登録画面で強く出す)、その間は無印。
       夜間の計算(ランキングと同じ回)で数え直します${table.actual?.computed_at ? `(最後に数えた日時 ${escapeHtml(String(table.actual.computed_at).slice(0, 16).replace("T", " "))}・${Number(table.actual.races) || 0}レース)` : "(まだ数えていません)"}。</p>

@@ -622,7 +622,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       console.error(`予想人気の検証: 数えられなかった ${e.message}`);
     }
     // おすすめの買い目の表(2026-12-23。public/bet-advice.js の buildAdviceTable): 同じ採点の印・ここで作った仮想着順の式と自信度の式で、
-    // 払戻のあるレースごとに 硬・荒 × 自信度 と9種類の買い目の払戻を数え、組ごとに回収率の高い2つを選ぶ。読みは増えない
+    // 払戻のあるレースごとに 硬・荒 × 自信度 と買い目ごとの払戻を数える(2026-12-31〜 中央・地方は「単勝 ◎」に固定。選ぶのは中央の重賞の表だけ)。読みは増えない
     let betAdvice = null;
     try {
       const ba = await import("../public/bet-advice.js");
@@ -651,8 +651,8 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
         betAdvice = rows.length ? ba.buildAdviceTable(rows) : null;
       }
       console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った(うち中央の重賞 ${betAdvice.graded_races}レース)` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
-      // 選び方の確かめ(2026-12-29): 前半で選んで後半で買ったときの、今までの選び方(回収率の高い2つ・6:4)と新しい選び方
-      if (betAdvice?.check) { const c = betAdvice.check; console.log(`おすすめの買い目の選び方(前半で選び後半で買う ${c.races}レース): 今まで 回収率 ${c.old.ret}%・的中率 ${c.old.hit}% / 新しい選び方 回収率 ${c.new.ret}%・的中率 ${c.new.hit}%`); }
+      // 確かめ: 日付の後半で買ったときの、前の選び方(仮想1位を軸に前半で組ごとに選ぶ)と「単勝 ◎」(2026-12-31〜)
+      if (betAdvice?.check) { const c = betAdvice.check; console.log(`おすすめの買い目の確かめ(日付の後半 ${c.races}レース): 前の選び方 回収率 ${c.old.ret}%・的中率 ${c.old.hit}% / 単勝 ◎ 回収率 ${c.new.ret}%・的中率 ${c.new.hit}%`); }
     } catch (e) {
       console.error(`おすすめの買い目: 表を作れなかった ${e.message}`);
     }

@@ -1,11 +1,12 @@
 // 馬券購入画面の「推」(2026-12-25。functions/api/_lib/bet-advice-marks.js)
 import test from "node:test";
 import assert from "node:assert/strict";
+import { BET_ADVICE_VERSION } from "../public/bet-advice.js";
 import { adviceMarkOf, adviceMarkKey, storedConfOf } from "../functions/api/_lib/bet-advice-marks.js";
 
 const cell = (bets, n = 500, extra = {}) => ({ n, skip: null, bets, ...extra });
 const table = {
-  v: 1, races: 1,
+  v: BET_ADVICE_VERSION, races: 1,
   jra: { "|": cell([["st", 113, 6], ["fuku", 90, 1]]), "硬|高": cell([["tan", 99, 1]]) },
   nar: { "|低": cell([["fuku", 92, 1]]) },
   graded: { "|": cell([["tan", 93, 1], ["umaren", 100, 5]], 666, { wide: 5 }), "荒|": cell([["fuku", 78, 1]], 61, { wide: 5 }) },

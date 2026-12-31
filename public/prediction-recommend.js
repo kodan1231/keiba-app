@@ -205,8 +205,10 @@ function paceAdviceHtml(a) {
   // 2026-12-23〜 このレースで実際に買う馬と点数(「買い目を登録」でかごに入る組と同じ)を出し、過去の点数は平均として後ろに回す
   // 予算の配分(2026-12-29〜 表が組ごとに選ぶ。a.shares)を各買い目の頭に出し、その配分での過去の回収率・的中率(a.plan)を下に出す
   const shareText = (i) => (Array.isArray(a.shares) && a.shares.length > 1 ? `<span class="pace-advice-share">予算の${Math.round(a.shares[i] * 10)}割</span> ` : "");
-  const bets = a.bets.map((b, i) => { const plan = adviceBetPlanText(b.kind, a.wide); return `<li>${shareText(i)}<b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span></li>`; }).join("");
-  const planNote = a.plan ? `<p class="ticket-sub pace-advice-plan-note">この配分で買ったときの過去の回収率 ${a.plan.ret}%・的中率 ${a.plan.hit}%(前半 ${a.plan.a}%・後半 ${a.plan.b}%)</p>` : "";
+  const bets = a.bets.map((b, i) => { const plan = adviceBetPlanText(b.kind, a.wide); return `<li>${shareText(i)}<b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}${b.ret == null ? "" : `<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span>`}</li>`; }).join("");
+  // 2026-12-31〜 予算の3倍以上戻ったレースの割合(plan.x3)。前半・後半は、過去のレースを日付順に半分に分けた古い方・新しい方
+  const planNote = a.plan ? `<p class="ticket-sub pace-advice-plan-note" title="前半・後半は、似た過去のレースを日付順に半分に分けた古い方・新しい方の回収率">${a.bets.length > 1 ? "この配分で" : ""}買ったときの過去の回収率 ${a.plan.ret}%・的中率 ${a.plan.hit}%${a.plan.x3 != null ? `・予算の3倍以上戻った率 ${a.plan.x3}%` : ""}(前半 ${a.plan.a}%・後半 ${a.plan.b}%)</p>`
+    : a.races == null ? `<p class="ticket-sub pace-advice-plan-note">過去の成績は、次の夜間の計算の後に出ます</p>` : "";
   // 実際の購入の回収率(2026-12-29〜。管理画面で選んだ利用者がおすすめの買い目どおりに買った結果を組ごとに数えた値)。90%以上は「推」、80%未満は「非推奨」(赤い枠)
   const act = a.actual;
   const actText = act ? `この組でおすすめの買い目どおりに買った実際の回収率 ${act.ret}%(${act.n}レース・的中 ${act.hit}%)` : "";
@@ -216,7 +218,7 @@ function paceAdviceHtml(a) {
   // このレースの最低額(全部の買い目を1点100円。2026-12-25 ユーザー要望)。予算がこれより少なければこの額で登録する
   const minYen = canBuy ? adviceMinYen(a) : 0;
   return `<div class="pace-advice">
-      <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(loadAdviceBudget())}"><span class="cart-yen-suffix">00円</span></span>${minYen ? `<span class="ticket-sub pace-advice-min">最低 ${minYen.toLocaleString()}円</span>` : ""}<button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
+      <p class="pace-advice-head">おすすめの買い目 <span class="ticket-sub">${escapeHtml(a.area)}</span> ${sig} × 自信度 ${escapeHtml(conf)}${a.races == null ? "" : `<span class="ticket-sub">(似た過去のレース ${a.races}件)</span>`}${canBuy ? ` <span class="cart-yen-input pace-advice-budget"><input type="number" min="1" step="1" inputmode="numeric" class="pace-advice-budget-input" placeholder="予算" aria-label="予算(百円単位)" value="${escapeAttr(loadAdviceBudget())}"><span class="cart-yen-suffix">00円</span></span>${minYen ? `<span class="ticket-sub pace-advice-min">最低 ${minYen.toLocaleString()}円</span>` : ""}<button type="button" class="ghost-btn pace-advice-buy-btn">買い目を登録</button><span class="pace-advice-buy-msg ticket-sub"></span>` : ""}</p>
       ${actualHtml}${a.skip ? `<p class="pace-advice-skip">${escapeHtml(a.skip)}</p>` : ""}
       ${a.graded_note ? `<p class="ticket-sub">${escapeHtml(a.graded_note)}</p>` : ""}
       ${bets ? `${a.pass ? `<p class="ticket-sub pace-advice-pass-ref">買うなら(参考)</p>` : ""}<ul class="pace-advice-bets${a.pass ? " is-pass" : ""}">${bets}</ul>` : ""}${planNote}
@@ -224,7 +226,7 @@ function paceAdviceHtml(a) {
 }
 
 // ---- おすすめの買い目をかごへ入れる(2026-12-23。docs/design/screens.md「おすすめの買い目」) ----
-// 並んでいる買い目を全部、券種ごとに別のまとまりで 1点100円(かごで変える)。軸は仮想1位、相手は仮想2〜4位(と推奨馬)。取消の馬は除く
+// 並んでいる買い目を全部、券種ごとに別のまとまりで 1点100円(かごで変える)。2026-12-31〜 中央・地方は「単勝 ◎」。中央の重賞の表は軸が仮想1位、相手は仮想2〜6位(と推奨馬)。取消の馬は除く
 // 2026-12-25〜 重賞の表を使ったときは相手を仮想2〜6位(おすすめの買い目の wide)
 let paceAdviceBuy = null; // 最後に描いた { axis, finish24, finish26, picks }
 function adviceBuyItems(a) {
