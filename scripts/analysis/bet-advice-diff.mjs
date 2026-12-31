@@ -63,7 +63,7 @@ if (MODE === "rows") {
       // second(second-place.mjs 用): 各馬の材料の並び。日付より前のレースは学習用に着順だけ付けて出す
       const X = process.argv[8] === "second" ? r.horses.map((h) => pop.popularityFeatures(h.input).map((x) => Math.round(x * 1000) / 1000)) : undefined;
       if (r.date < CUT) {
-        if (X) { let w = null; try { w = JSON.parse(races.get(r.id)?.payouts || "null")?.wide; } catch { w = null; } const od = pop.predictPopularity(m, r.horses.map((h) => h.input), { local: Boolean(r.local) }); out.push({ date: r.date, local: Boolean(r.local), train: 1, X, fin: r.horses.map((h) => h.fin), hn: r.horses.map((h) => h.hn), od: od?.map((o) => o.odds), wide: w || [] }); }
+        if (X) { let w = null, all = null; try { all = JSON.parse(races.get(r.id)?.payouts || "null"); w = all?.wide; } catch { w = null; } const od = pop.predictPopularity(m, r.horses.map((h) => h.input), { local: Boolean(r.local) }); out.push({ date: r.date, local: Boolean(r.local), train: 1, X, fin: r.horses.map((h) => h.fin), hn: r.horses.map((h) => h.hn), od: od?.map((o) => o.odds), wide: w || [], sanrenpuku: all?.sanrenpuku || [], sanrentan: all?.sanrentan || [] }); }
         continue;
       }
       let pay = null;
