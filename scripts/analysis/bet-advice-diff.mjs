@@ -49,6 +49,24 @@ if (MODE === "rows") {
     races, results, ctx: createFactorContext(lineups, times, new Map(), nar), scoreSettings: await getPaceScoreSettings(D, { fresh: true }), courseHistory: toCourseHistory(computeCourseHistory(results, races)),
     weightsOf: await loadPaceWeightsResolver(D), gradedMap: new Map(), gradedPastOf: () => null, courseBiasFor: (r) => courseBiasOf(bias, {}, r), transferFor: jt ? (r) => jt.transferOf(r, null, null, nar) : null,
   });
+  // 点差の型の試算用(score-gap.mjs): 仮想着順の式は古い4割のレースだけで作り、残りのレースの点を書き出す
+  if (process.argv[6] === "gaps") {
+    const secs2 = new Map();
+    for (const x of results) { const t = timeTextToSeconds(x.time_text); if (t > 0 && x.horse_number) { if (!secs2.has(x.race_id)) secs2.set(x.race_id, new Map()); secs2.get(x.race_id).set(Number(x.horse_number), t); } }
+    const ds = st.popularity_rows.map((r) => r.date).sort(), cut = ds[Math.floor(ds.length * 0.4)], tr = st.popularity_rows.filter((r) => r.date < cut);
+    const m = pop.buildPopularityModel(tr);
+    m.fin = pop.buildFinishModel(tr, m, { raceOf: (id) => races.get(id), timesOf: (id) => secs2.get(id) });
+    const out = [];
+    for (const r of st.popularity_rows) {
+      let pay = null;
+      try { pay = JSON.parse(races.get(r.id)?.payouts || "null"); } catch { pay = null; }
+      const f = pay && pop.predictFinish(m, r.horses.map((h) => h.input), races.get(r.id));
+      if (f) out.push({ date: r.date, local: r.local, test: r.date >= cut, hn: r.horses.map((h) => h.hn), fin: r.horses.map((h) => h.fin), fs: f.calc.s, pt: r.horses.map((h) => h.input.ax + h.input.pa), pay });
+    }
+    fs.writeFileSync(A3, JSON.stringify(out));
+    console.log(`点を書き出した ${out.length}レース(式は ${cut} より前の ${tr.length}レースで作った)`);
+    process.exit(0);
+  }
   const cm = buildRaceConfidence(st.confidence_rows);
   const conf = new Map(st.confidence_rows.map((c) => [c.id, raceConfidenceOf(cm, c)?.level ?? null]));
   const model = pop.buildPopularityModel(st.popularity_rows);
