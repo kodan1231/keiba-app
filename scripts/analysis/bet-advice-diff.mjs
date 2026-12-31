@@ -63,10 +63,12 @@ if (MODE === "rows") {
       if (r.date < CUT) continue;
       let pay = null;
       try { pay = JSON.parse(races.get(r.id)?.payouts || "null"); } catch { pay = null; }
-      const f = pay && pop.predictFinish(m, r.horses.map((h) => h.input), races.get(r.id))?.horses;
+      const ff = pay && pop.predictFinish(m, r.horses.map((h) => h.input), races.get(r.id)), f = ff?.horses;
       if (!f || r.pick_idx.length < 4) continue;
+      const pp = pop.predictPopularity(m, r.horses.map((h) => h.input), { local: Boolean(r.local) }); // 予想人気・予想オッズ(value-bets.mjs)
       const v = f.map((h, i) => [h.rank, i]).sort((a, b) => a[0] - b[0]).map((x) => r.horses[x[1]].hn);
-      out.push({ date: r.date, local: Boolean(r.local), v, p: r.pick_idx.map((i) => r.horses[i].hn), pop: Object.fromEntries(r.horses.map((h) => [h.hn, h.pop])), pay });
+      out.push({ date: r.date, local: Boolean(r.local), v, p: r.pick_idx.map((i) => r.horses[i].hn), pop: Object.fromEntries(r.horses.map((h) => [h.hn, h.pop])), pay,
+        h: r.horses.map((h, i) => [h.hn, h.fin, ff.calc.s[i], h.input.ax + h.input.pa, pp?.[i]?.rank ?? null, pp?.[i]?.odds ?? null]) });
     }
     fs.writeFileSync(A3, JSON.stringify(out));
     console.log(`印と仮想着順を書き出した ${out.length}レース(材料・式は ${CUT} より前の ${tr.length}レースだけ)`);
