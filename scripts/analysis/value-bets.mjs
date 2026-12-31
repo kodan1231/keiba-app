@@ -1,6 +1,6 @@
 // 馬連・ワイド等で回収率の期待値を上げられるかの試算(2026-12-31 ユーザー要望「中央と地方は明確に成績が異なるはず。馬連やワイドなどを利用して回収率の期待値をあげる工夫が欲しい」)。
 // A: 軸×相手の選び方×券種。B: 期待値 = 当たる見込み(中央・地方で別々に作る式)÷ 予想オッズから見た見込み^γ の高い組を k 点。
-// 式も買い方も、確かめる期間より前のレースだけで決める。実際のオッズ・人気は使わない。入力は bet-advice-diff.mjs rows … marks <日付> の JSON。使い方: node value-bets.mjs <印.json>
+// 式も買い方も、確かめる期間より前のレースだけで決める。実際のオッズ・人気は使わない。入力は bet-advice-diff.mjs rows … marks <日付> の JSON。使い方: node value-bets.mjs <印.json> [over100]
 import fs from "node:fs";
 import { allocateAdviceBudget } from "../../public/bet-advice.js";
 const R = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).filter((r) => r.h.length >= 5 && r.h.every((x) => x[0] > 0 && x[5] > 0)).sort((a, b) => a.date.localeCompare(b.date));
@@ -54,6 +54,24 @@ const rules = (r) => {
   return out;
 };
 const T0 = Date.now(), CAP = 10;
+// over100: 4期間のどこかで100%を超えた買い方が次の期間も続くか(全通り)と、◎が勝ったときに馬単が当たる割合・払戻
+const over100 = (area, l, Q, V, names) => {
+  const P = [0, 1, 2, 3].map((i) => l.slice(Q[i], Q[i + 1]).map((r) => { const o = {}; for (const [n, [b, c]] of Object.entries(rules(r))) { const x = ret(r, b, c); if (x != null) o[n] = x; } return o; }));
+  const per = (n) => [0, 1, 2, 3].map((i) => (n.startsWith("期待値") ? V[i].map((x) => x.o[n]) : P[i].map((o) => o[n])).filter((x) => x != null)), pc = (v) => (v.length ? avg(v) * 100 : 0);
+  const A = names.map((n) => { const v = per(n), all = v.flat(); return { n, p: v.map(pc), t: pc(all), x: (sum([...all].sort((a, b) => b - a).slice(10)) / all.length) * 100, h: avg(all.map((x) => +(x > 0))) * 100, c: all.length }; });
+  console.log(`\n##### ${area} ${l.length}レース・${A.length}通り。全体で100%以上 ${A.filter((a) => a.t >= 100).length}通り / 100%以上だった期間の数 ${[0, 1, 2, 3, 4].map((k) => `${k}期間:${A.filter((a) => a.p.filter((x) => x >= 100).length === k).length}通り`).join(" ")}`);
+  const nx = A.flatMap((a) => [0, 1, 2].filter((i) => a.p[i] >= 100).map((i) => [a.p[i], a.p[i + 1]]));
+  console.log(`期間1〜3で100%以上 ${nx.length}件 → その期間の平均 ${avg(nx.map((x) => x[0])).toFixed(1)}%・次の期間の平均 ${avg(nx.map((x) => x[1])).toFixed(1)}%・次も100%以上 ${nx.filter((x) => x[1] >= 100).length}件`);
+  const line = (a) => console.log(`${a.n} | ${a.p.map((x) => x.toFixed(0)).join("/")} | 全体 ${a.t.toFixed(1)} | 上位10件を除く ${a.x.toFixed(1)} | 的中 ${a.h.toFixed(1)} | ${a.c}レース`);
+  console.log("-- 1期間でも100%以上の買い方(全体の回収率の順・20件まで)"); A.filter((a) => a.p.some((x) => x >= 100)).sort((a, b) => b.t - a.t).slice(0, 20).forEach(line);
+  console.log("-- 全体の回収率の上位5"); [...A].sort((a, b) => b.t - a.t).slice(0, 5).forEach(line);
+  console.log("-- ◎の単勝と馬単: 相手 | 平均点数 | ◎が勝つ% | ◎が勝ったとき馬単も当たる% | 馬単の的中% | 当たったときの払戻(予算の何倍) 単勝→馬単 | 回収率 単勝→馬単 | 上位10件を除く 単勝→馬単");
+  const MT = { 印3頭: (r) => r.p.slice(1, 4), 指数上位3頭: (r) => [...r.h].sort((a, b) => b[3] - a[3]).map((x) => x[0]).filter((x) => x !== r.p[0]).slice(0, 3), 仮想上位3頭: (r) => r.v.filter((x) => x !== r.p[0]).slice(0, 3), 仮想上位5頭: (r) => r.v.filter((x) => x !== r.p[0]).slice(0, 5), 全頭: (r) => r.v.filter((x) => x !== r.p[0]) };
+  for (const [n, f] of Object.entries(MT)) {
+    const d = l.map((r) => [ret(r, "tan", [[r.p[0]]]), ret(r, "umatan", f(r).map((x) => [r.p[0], x])), f(r).length]).filter((x) => x[0] != null && x[1] != null), w = d.filter((x) => x[0] > 0), h = d.filter((x) => x[1] > 0), ex = (k) => ((sum(d.map((x) => x[k]).sort((a, b) => b - a).slice(10)) / d.length) * 100).toFixed(1);
+    console.log(`${n} | ${avg(d.map((x) => x[2])).toFixed(1)} | ${((w.length / d.length) * 100).toFixed(1)} | ${((w.filter((x) => x[1] > 0).length / w.length) * 100).toFixed(1)} | ${((h.length / d.length) * 100).toFixed(1)} | ${avg(w.map((x) => x[0])).toFixed(2)}→${avg(h.map((x) => x[1])).toFixed(2)} | ${(avg(d.map((x) => x[0])) * 100).toFixed(1)}→${(avg(d.map((x) => x[1])) * 100).toFixed(1)} | ${ex(0)}→${ex(1)}`);
+  }
+};
 const met = (v) => `${(avg(v) * 100).toFixed(1)} | ${((sum([...v].sort((a, b) => b - a).slice(10)) / v.length) * 100).toFixed(1)} | ${(avg(v.map((x) => +(x > 0))) * 100).toFixed(1)} | ${[1, 3, 5, 10].map((t) => (avg(v.map((x) => +(x >= t - 1e-6))) * 100).toFixed(1)).join(" | ")}`;
 for (const area of ["中央", "地方"]) {
   const l = R.filter((r) => r.local === (area === "地方")), Q = [0, 1, 2, 3, 4].map((i) => Math.floor((l.length * i) / 4)), part = (i) => l.slice(Q[i], Q[i + 1]);
@@ -63,6 +81,7 @@ for (const area of ["中央", "地方"]) {
   console.log(`\n##### ${area}(${l.length}レース。式の重み[仮想着順の点,予想オッズ,指数,◎,〇,△,★] ${W[3].map((x) => x.toFixed(2)).join(",")}) ${((Date.now() - T0) / 1000).toFixed(0)}秒`);
   const col = (n, ps) => ps.flatMap((i) => V[i].map((x) => x.o[n]).filter((x) => x != null)), capd = (v) => avg(v.map((x) => Math.min(x, CAP)));
   const score = (n, ps) => { const v = col(n, ps); return v.length < 200 ? -1 : capd(v); };
+  if (process.argv[3] === "over100") { over100(area, l, Q, V, [...names]); continue; }
   const T = [1, 2, 3], base = "単勝◎";
   const show = (n, v) => console.log(`${n} | ${met(v)} | ${T.map((i) => Math.round(avg(col(n, [i])) * 100)).join("/")}`);
   console.log(`# 後ろの3期間(${sum(T.map((i) => V[i].length))}レース)。買い方 | 回収率% | 上位10件を除く | 的中% | 予算以上 | 3倍以上 | 5倍以上 | 10倍以上 | 期間ごと`);
