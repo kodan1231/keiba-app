@@ -30,4 +30,4 @@ jobs:
           node scripts/analysis/bet-advice-diff.mjs rows "$RUNNER_TEMP/old" .nightly-snapshot/data.json.gz "$RUNNER_TEMP/a.json" & P1=$!
           node scripts/analysis/bet-advice-diff.mjs rows . .nightly-snapshot/data.json.gz "$RUNNER_TEMP/b.json" & P2=$!
           wait $P1; wait $P2
-      - run: node scripts/analysis/bet-advice-robust.mjs "$RUNNER_TEMP/b.json" "$RUNNER_TEMP/a.json" upside
+      - run: node scripts/analysis/bet-advice-robust.mjs "$RUNNER_TEMP/b.json" "$RUNNER_TEMP/a.json" mix

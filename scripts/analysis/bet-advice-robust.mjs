@@ -241,6 +241,34 @@ if (process.argv[4] === "upside") {
   process.exit(0);
 }
 
+// ---- 本線を厚くし複勝を減らせるだけ減らす配分の試算(2026-12-31): 回収率(引き直しの下から25%)が 60:40 より T ポイントを超えて下がらない、いちばん小さい複勝の割合(10〜40%・5%刻み) ----
+if (process.argv[4] === "mix") {
+  const ix = (k) => KINDS.indexOf(k), avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN), MAIN = { 中央: ix("wide"), 地方: ix("tan") };
+  const pair = (k, f) => [[k, 1 - f], [FUKU, f]], ds = NEW.map((r) => r.date), q = (p) => ds[Math.floor((ds.length - 1) * p)];
+  const F = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [q(a), b === 1 ? "9999" : q(b)]);
+  const tests = F.map(([a, b]) => NEW.filter((r) => r.date >= a && r.date < b)), GRID = [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4];
+  const met = (v) => [avg(v), [...v].sort((a, b) => b - a).slice(10).reduce((a, b) => a + b, 0) / v.length, avg(v.map((x) => (x > 0 ? 1 : 0))), ...[1, 2, 3, 5, 10].map((t) => avg(v.map((x) => (x >= t - 1e-4 ? 1 : 0))))].map((x) => (x * 100).toFixed(1)).join(" | ");
+  const UNIT = { "中央・地方": (r) => r.area, "自信度": (r) => `${r.area} 自信度${r.cell.split("×")[1]}`, "18組": (r) => r.cell }, TOL = [0, 0.5, 1, 1.5, 2, 3];
+  const plan = (rows) => { const o = new Map(); for (const [un, uf] of Object.entries(UNIT)) for (const [u, l] of group(rows, uf)) { const k = MAIN[u.slice(0, 2)], boot = bootMeans(l), roi = (f) => quant(boot.map((b) => (1 - f) * b[k] + f * b[FUKU]), 0.25), b0 = roi(0.4); for (const t of TOL) { const n = `${un} | ${t}`; if (!o.has(n)) o.set(n, new Map()); o.get(n).set(u, l.length < 150 ? 0.4 : GRID.find((f) => roi(f) >= b0 - t / 100 - 1e-9)); } } return o; };
+  const plans = F.map(([a]) => plan(NEW.filter((r) => r.date < a))), now = plan(NEW), old = OLD ? plan(OLD) : null;
+  const base = tests.map((t) => t.map((r) => value(r, pair(MAIN[r.area], 0.4))));
+  const show = (name, f, sel) => {
+    const v = [], d = [], pf = [];
+    tests.forEach((l, i) => { const p = []; l.forEach((r, j) => { if (!sel(r)) return; const x = value(r, pair(MAIN[r.area], f(r, i))); if (x == null) return; v.push(x); p.push(x); if (base[i][j] != null) d.push(x - base[i][j]); }); pf.push(Math.round(avg(p) * 100)); });
+    const b = Array.from({ length: 300 }, () => { let t = 0; for (let i = 0; i < d.length; i++) t += d[Math.floor(rnd() * d.length)]; return (t / d.length) * 100; });
+    console.log(`${name} | ${met(v)} | ${pf.join("/")} | ${(avg(d) * 100).toFixed(1)}[${quant(b, 0.025).toFixed(1)}〜${quant(b, 0.975).toFixed(1)}]`);
+  };
+  for (const area of ["全体", "中央", "地方"]) {
+    const sel = (r) => area === "全体" || r.area === area;
+    console.log(`\n# 配分(${area})。単位 | 許す低下 | 回収率% | 上位10件を除く | 的中% | 予算以上 | 2倍以上 | 3倍以上 | 5倍以上 | 10倍以上 | 期間ごと | 60:40との差[95%]`);
+    for (const f of [0.4, 0.3, 0.2, 0.1]) show(`固定 複勝${Math.round(f * 100)} | —`, () => f, sel);
+    for (const n of now.keys()) { const uf = UNIT[n.split(" | ")[0]]; show(n, (r, i) => plans[i].get(n).get(uf(r)) ?? 0.4, sel); }
+  }
+  console.log("\n# 決まる複勝の割合%(期間を進めたとき → 今 ‖ 式の変更前)");
+  for (const [n, m2] of now) console.log(`${n}: ${[...m2].sort().map(([u, f]) => `${u} ${plans.map((p) => Math.round((p.get(n).get(u) ?? 0.4) * 100)).join("/")}→${Math.round(f * 100)}‖${old ? Math.round((old.get(n).get(u) ?? 0.4) * 100) : "—"}`).join("、")}`);
+  process.exit(0);
+}
+
 const dates = NEW.map((r) => r.date), at = (p) => dates[Math.floor((dates.length - 1) * p)];
 const FOLDS = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [at(a), b === 1 ? "9999" : at(b)]);
 console.log(`レース ${NEW.length}・${dates[0]}〜${dates[dates.length - 1]}・試す期間 ${FOLDS.map((f) => f.join("〜")).join(" / ")}`);
