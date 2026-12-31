@@ -60,14 +60,16 @@ if (MODE === "rows") {
     m.fin = pop.buildFinishModel(tr, m, { raceOf: (id) => races.get(id), timesOf: (id) => sec.get(id) });
     const out = [];
     for (const r of st.popularity_rows) {
-      if (r.date < CUT) continue;
+      // second(second-place.mjs 用): 各馬の材料の並び。日付より前のレースは学習用に着順だけ付けて出す
+      const X = process.argv[8] === "second" ? r.horses.map((h) => pop.popularityFeatures(h.input).map((x) => Math.round(x * 1000) / 1000)) : undefined;
+      if (r.date < CUT) { if (X) out.push({ date: r.date, local: Boolean(r.local), train: 1, X, fin: r.horses.map((h) => h.fin) }); continue; }
       let pay = null;
       try { pay = JSON.parse(races.get(r.id)?.payouts || "null"); } catch { pay = null; }
       const ff = pay && pop.predictFinish(m, r.horses.map((h) => h.input), races.get(r.id)), f = ff?.horses;
       if (!f || r.pick_idx.length < 4) continue;
       const pp = pop.predictPopularity(m, r.horses.map((h) => h.input), { local: Boolean(r.local) }); // 予想人気・予想オッズ(value-bets.mjs)
       const v = f.map((h, i) => [h.rank, i]).sort((a, b) => a[0] - b[0]).map((x) => r.horses[x[1]].hn);
-      out.push({ date: r.date, local: Boolean(r.local), v, p: r.pick_idx.map((i) => r.horses[i].hn), pop: Object.fromEntries(r.horses.map((h) => [h.hn, h.pop])), pay,
+      out.push({ date: r.date, local: Boolean(r.local), v, p: r.pick_idx.map((i) => r.horses[i].hn), pop: Object.fromEntries(r.horses.map((h) => [h.hn, h.pop])), pay, X, fin: X && r.horses.map((h) => h.fin),
         h: r.horses.map((h, i) => [h.hn, h.fin, ff.calc.s[i], h.input.ax + h.input.pa, pp?.[i]?.rank ?? null, pp?.[i]?.odds ?? null]) });
     }
     fs.writeFileSync(A3, JSON.stringify(out));
