@@ -1,0 +1,39 @@
+# 推奨馬の役割の試算と、軸の比べの差の調査(2026-12-31 ユーザー要望。scripts/analysis/pick-roles.mjs・axis-why.mjs)。夜間の計算が置いた写し(公開されているレースと全着順)を読むだけ。
+# D1・秘密情報・アプリの API は使わず、写しも保存しない。終わったら消す
+name: pick-roles
+on:
+  push:
+    branches: ["claude/fervent-noether-z2plwk"]
+    paths: ["scripts/analysis/pick-roles.mjs", "scripts/analysis/axis-why.mjs", ".github/workflows/pick-roles.yml"]
+permissions:
+  contents: read
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [why, roles]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/cache/restore@v4
+        with:
+          path: .nightly-snapshot
+          key: nightly-snapshot-v1-eval-read-only
+          restore-keys: nightly-snapshot-v1-
+      # 購入の写し(暗号)は使わないので、読む前に消す
+      - run: rm -f .nightly-snapshot/tickets.bin
+      - if: matrix.part == 'why'
+        run: |
+          FIT_BEFORE=2025-10-26 node scripts/analysis/bet-advice-diff.mjs rows . .nightly-snapshot/data.json.gz "$RUNNER_TEMP/a.json" marks 0000 & A=$!
+          FIT_BEFORE=9999 node scripts/analysis/bet-advice-diff.mjs rows . .nightly-snapshot/data.json.gz "$RUNNER_TEMP/b.json" marks 0000 & B=$!
+          wait $A; wait $B
+          node scripts/analysis/axis-why.mjs "$RUNNER_TEMP/a.json" "$RUNNER_TEMP/b.json" 2025-10-26
+      - if: matrix.part == 'roles'
+        run: |
+          node scripts/analysis/bet-advice-diff.mjs rows . .nightly-snapshot/data.json.gz "$RUNNER_TEMP/g.json" marks 2025-10-26 second
+          node scripts/analysis/pick-roles.mjs "$RUNNER_TEMP/g.json"

@@ -44,8 +44,10 @@ if (MODE === "rows") {
   const jt = fs.existsSync(path.join(root, "functions/api/_lib/jra-transfer.js")) ? await lib("jra-transfer.js") : null;
   // marks <日付>(axis-marks.mjs 用): 格の段・コースの傾向・展開の物差し・式を、その日付より前の結果だけで作る(後の結果を混ぜない)
   const CUT = process.argv[6] === "marks" ? process.argv[7] : "9999";
+  // FIT_BEFORE(axis-why.mjs 用): 書き出すレースの範囲とは別に、式などを作る期間の終わりを決める(9999 なら本番の夜間の計算と同じく全部の結果で作る)
+  const FIT = process.env.FIT_BEFORE || CUT;
   const allRaces = races, allResults = results;
-  const pastRaces = new Map([...allRaces].filter(([, x]) => String(x.race_date) < CUT)), pastResults = allResults.filter((x) => String(allRaces.get(Number(x.race_id))?.race_date) < CUT);
+  const pastRaces = new Map([...allRaces].filter(([, x]) => String(x.race_date) < FIT)), pastResults = allResults.filter((x) => String(allRaces.get(Number(x.race_id))?.race_date) < FIT);
   const nar = ng.narGradesContext(null, ng.computeGradeLevels(pastRaces, pastResults, ng.narGradeRowsOf(null), { raceClassOf }), {}, null);
   const lineups = await getRaceLineups(D), times = await getRaceTimes(D), bias = computeCourseBias(pastResults, pastRaces);
   // 本番の1回目の計算と同じく、自動の加点がまだ無い状態(段の差からの点)で採点する
@@ -56,8 +58,9 @@ if (MODE === "rows") {
   if (process.argv[6] === "marks") {
     const sec = new Map();
     for (const x of results) { const t = timeTextToSeconds(x.time_text); if (t > 0 && x.horse_number) { if (!sec.has(x.race_id)) sec.set(x.race_id, new Map()); sec.get(x.race_id).set(Number(x.horse_number), t); } }
-    const tr = st.popularity_rows.filter((r) => r.date < CUT), m = pop.buildPopularityModel(tr);
+    const tr = st.popularity_rows.filter((r) => r.date < FIT), m = pop.buildPopularityModel(tr);
     m.fin = pop.buildFinishModel(tr, m, { raceOf: (id) => races.get(id), timesOf: (id) => sec.get(id) });
+    const past = new Set(tr.map((r) => r.id)), mc = buildRaceConfidence(st.confidence_rows.filter((c) => past.has(c.id))), confOf = new Map(st.confidence_rows.map((c) => [c.id, raceConfidenceOf(mc, c)?.level ?? null]));
     const out = [];
     for (const r of st.popularity_rows) {
       // second(second-place.mjs 用): 各馬の材料の並び。日付より前のレースは学習用に着順だけ付けて出す
@@ -72,11 +75,11 @@ if (MODE === "rows") {
       if (!f || r.pick_idx.length < 4) continue;
       const pp = pop.predictPopularity(m, r.horses.map((h) => h.input), { local: Boolean(r.local) }); // 予想人気・予想オッズ(value-bets.mjs)
       const v = f.map((h, i) => [h.rank, i]).sort((a, b) => a[0] - b[0]).map((x) => r.horses[x[1]].hn);
-      out.push({ date: r.date, local: Boolean(r.local), v, p: r.pick_idx.map((i) => r.horses[i].hn), pop: Object.fromEntries(r.horses.map((h) => [h.hn, h.pop])), pay, X, fin: X && r.horses.map((h) => h.fin),
+      out.push({ date: r.date, local: Boolean(r.local), conf: confOf.get(r.id) ?? null, f: X && r.horses.map((h) => h.input.f), ap: X && r.horses.map((h) => [h.input.ax, h.input.pa]), v, p: r.pick_idx.map((i) => r.horses[i].hn), pop: Object.fromEntries(r.horses.map((h) => [h.hn, h.pop])), pay, X, fin: X && r.horses.map((h) => h.fin),
         h: r.horses.map((h, i) => [h.hn, h.fin, ff.calc.s[i], h.input.ax + h.input.pa, pp?.[i]?.rank ?? null, pp?.[i]?.odds ?? null]) });
     }
     fs.writeFileSync(A3, JSON.stringify(out));
-    console.log(`印と仮想着順を書き出した ${out.length}レース(材料・式は ${CUT} より前の ${tr.length}レースだけ)`);
+    console.log(`印と仮想着順を書き出した ${out.length}レース(材料・式は ${FIT} より前の ${tr.length}レースだけ)`);
     process.exit(0);
   }
   // 点差の型の試算用(score-gap.mjs): 仮想着順の式は古い4割のレースだけで作り、残りのレースの点を書き出す
