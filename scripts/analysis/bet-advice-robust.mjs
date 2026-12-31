@@ -70,6 +70,62 @@ function fit(rows) {
   return out;
 }
 
+// ---- 「三連複・三連単の回収率が高い組はそちらを優先」の試算(2026-12-31 ユーザー要望): node … <後.json> <前.json> santan ----
+if (process.argv[4] === "santan") {
+  const T3 = ["trio", "st", "st3", "stPicks"].map((k) => KINDS.indexOf(k)), ix = (k) => KINDS.indexOf(k);
+  const BASEC = { 中央: [[ix("wide"), 0.6], [FUKU, 0.4]], 地方: [[ix("tan"), 0.6], [FUKU, 0.4]] };
+  const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
+  const vals = (l, c) => l.map((r) => value(r, c)).filter((v) => v != null);
+  const trimmed = (v, n) => { const t = [...v].sort((a, b) => b - a).slice(n); return t.reduce((a, b) => a + b, 0) / v.length; };
+  const halfMin = (v) => { const h = Math.floor(v.length / 2); return Math.min(avg(v.slice(0, h)), avg(v.slice(h))); };
+  // 1つの組で、条件ごとの「三連系の値」と「土台の値」
+  const STATS = {
+    "回収率そのまま": (v) => avg(v), "前半・後半の低い方": halfMin, "高額払戻の上位3件を除く": (v) => trimmed(v, 3),
+    "引き直しの下から25%": (v) => quant(Array.from({ length: BOOT }, () => { let t = 0; for (let i = 0; i < v.length; i++) t += v[Math.floor(rnd() * v.length)]; return t / v.length; }), 0.25),
+    "引き直しの下から10%": (v) => quant(Array.from({ length: BOOT }, () => { let t = 0; for (let i = 0; i < v.length; i++) t += v[Math.floor(rnd() * v.length)]; return t / v.length; }), 0.1),
+  };
+  const RULES = [];
+  for (const st of Object.keys(STATS)) RULES.push([`${st} > 土台`, st, (t, b) => t > b]);
+  RULES.push(["回収率そのまま ≧100%", "回収率そのまま", (t) => t >= 1], ["前半・後半とも ≧100%", "前半・後半の低い方", (t) => t >= 1], ["上位3件を除いて ≧100%", "高額払戻の上位3件を除く", (t) => t >= 1]);
+  const choose = (rows) => { // 組 → 条件 → 選んだ三連系(無ければ null)
+    const out = new Map();
+    for (const [cell, l] of group(rows, (r) => r.cell)) {
+      if (l.length < 150) { out.set(cell, RULES.map(() => null)); continue; } // 「過去のレースが少ない」組は土台のまま(今の ADVICE_MIN_RACES)
+      const bv = vals(l, BASEC[cell.slice(0, 2)]), tv = T3.map((k) => vals(l, [[k, 1]]));
+      const m = Object.fromEntries(Object.entries(STATS).map(([n, f]) => [n, [f(bv), tv.map(f)]]));
+      out.set(cell, RULES.map(([, st, ok]) => { const [b, ts] = m[st]; let j = -1; ts.forEach((t, i) => { if (Number.isFinite(t) && ok(t, b) && (j < 0 || t > ts[j])) j = i; }); return j < 0 ? null : T3[j]; }));
+    }
+    return out;
+  };
+  const ds = NEW.map((r) => r.date), q = (p) => ds[Math.floor((ds.length - 1) * p)];
+  const F = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [q(a), b === 1 ? "9999" : q(b)]);
+  const picks = F.map(([a]) => choose(NEW.filter((r) => r.date < a))), tests = F.map(([a, b]) => NEW.filter((r) => r.date >= a && r.date < b));
+  const line = (v) => `${(avg(v) * 100).toFixed(1)} | ${(trimmed(v, 10) * 100).toFixed(1)} | ${(avg(v.map((x) => (x > 0 ? 1 : 0))) * 100).toFixed(1)}`;
+  const ci = (d) => { if (!d.length) return "—"; const b = Array.from({ length: 400 }, () => { let t = 0; for (let i = 0; i < d.length; i++) t += d[Math.floor(rnd() * d.length)]; return (t / d.length) * 100; }); return `${(avg(d) * 100).toFixed(1)}[${quant(b, 0.025).toFixed(1)}〜${quant(b, 0.975).toFixed(1)}]`; };
+  const all = tests.flatMap((t, i) => t.map((r) => [r, i]));
+  const baseAll = all.map(([r]) => value(r, BASEC[r.area]));
+  console.log(`土台(中央 ワイド60+複勝40・地方 単勝60+複勝40): 回収率 | 上位10件を除く | 的中% → ${line(baseAll)}(${all.length}レース)`);
+  console.log("\n条件 | 三連系の割合 | 全体の回収率 | 上位10件を除く | 的中% | 期間ごと | 土台との差[95%] || 三連系にしたレースだけ: レース数 | 学ぶ期間での回収率 | 三連系の回収率 | 上位10件を除く | 的中% | 同じレースで土台なら | 期間ごと");
+  for (const [share, name] of [[1, "三連系だけ"], [0.6, "三連系60+土台40"], [0.4, "三連系40+土台60"]]) RULES.forEach(([rule], ri) => {
+    const mix = [], on = [], onB = [], diff = [], per = F.map(() => []), perOn = F.map(() => []);
+    all.forEach(([r, i], j) => {
+      const k = picks[i].get(r.cell)?.[ri] ?? null, b = baseAll[j], t = k == null ? null : r.v[k], v = t == null ? b : share * t + (1 - share) * b;
+      mix.push(v); per[i].push(v); diff.push(v - b);
+      if (t != null) { on.push(v); onB.push(b); perOn[i].push(v); }
+    });
+    const pre = F.flatMap(([a], i) => { const g = group(NEW.filter((r) => r.date < a), (r) => r.cell); return [...picks[i]].filter(([, x]) => x[ri] != null).flatMap(([c, x]) => { const n = tests[i].filter((r) => r.cell === c).length; const v = avg(vals(g.get(c), [[x[ri], 1]])); return [[n, v]]; }); });
+    const preAvg = pre.reduce((t, [n, v]) => t + n * v, 0) / pre.reduce((t, [n]) => t + n, 0);
+    const pf = (a) => a.map((l) => (l.length ? Math.round(avg(l) * 100) : "—")).join("/");
+    console.log(`${name}: ${rule} | ${Math.round((on.length / all.length) * 100)}% | ${line(mix)} | ${pf(per)} | ${ci(diff)} || ${on.length} | ${(preAvg * 100).toFixed(0)} | ${on.length ? line(on) : "— | — | —"} | ${(avg(onB) * 100).toFixed(1)} | ${pf(perOn)}`);
+  });
+  console.log("\n# 今のデータ全部で選ぶと三連系になる組(条件ごと)");
+  const now = choose(NEW), old = OLD ? choose(OLD) : null, N = group(NEW, (r) => r.cell);
+  RULES.forEach(([rule], ri) => console.log(`${rule}: ${[...now].filter(([, x]) => x[ri] != null).sort().map(([c, x]) => { const v = vals(N.get(c), [[x[ri], 1]]); return `${c}(${v.length}) ${KINDS[x[ri]]} ${(avg(v) * 100).toFixed(0)}%/${(avg(v.map((y) => (y > 0 ? 1 : 0))) * 100).toFixed(0)}%`; }).join("、") || "なし"}${old ? ` ‖ 式の変更前なら: ${[...old].filter(([, x]) => x[ri] != null).sort().map(([c, x]) => `${c} ${KINDS[x[ri]]}`).join("、") || "なし"}` : ""}`));
+  console.log("\n# 組ごと(全期間): 組 | レース | 土台 | 三連複 | 三連単→2〜4位 | 三連単+◎〇△ | 三連単+推奨馬(回収率% そのまま/上位3件を除く)");
+  for (const [c, l] of [...N].sort()) console.log([c, l.length, ...[BASEC[c.slice(0, 2)], ...T3.map((k) => [[k, 1]])].map((x) => { const v = vals(l, x); return v.length ? `${(avg(v) * 100).toFixed(0)}/${(trimmed(v, 3) * 100).toFixed(0)}` : "—"; })].join(" | "));
+  process.exit(0);
+}
+
 const dates = NEW.map((r) => r.date), at = (p) => dates[Math.floor((dates.length - 1) * p)];
 const FOLDS = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [at(a), b === 1 ? "9999" : at(b)]);
 console.log(`レース ${NEW.length}・${dates[0]}〜${dates[dates.length - 1]}・試す期間 ${FOLDS.map((f) => f.join("〜")).join(" / ")}`);
