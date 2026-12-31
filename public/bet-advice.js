@@ -25,6 +25,8 @@ const CONFS = ["高", "", "低"]; // 自信度の無印(中)は ""
 
 const B = {
   tanPick: "単勝 ◎", // 2026-12-31。推奨馬の◎(総合)
+  stPick: "3連単 ◎1着→仮想上位4頭", // 2026-12-31。相手は◎を除いた仮想着順の上位4頭(12点)
+  umatanPick: "馬単 ◎→指数上位3頭", // 2026-12-31。相手は◎を除いた「軸指数+相手指数」の上位3頭
   tan: "単勝 仮想1位",
   fuku: "複勝 仮想1位",
   umaren: "馬連 仮想1位→仮想2〜4位",
@@ -38,16 +40,23 @@ const B = {
 };
 const FEW = "過去のレースが少ない";
 // 中央・地方のおすすめの買い目(2026-12-31 ユーザー要望「複勝は完全になし」「推奨馬の印馬は無関係？」「回収率が高いのであれば4回に1回でも問題ない」・仕様確認済み):
-// 目印・自信度の組によらず「単勝 ◎(総合)」だけ。組ごとに違う買い目を選ぶと過去の偶然を追ってしまい、仮想1位を軸にするより◎の単勝の方が
+// 目印・自信度の組によらず ◎(総合)を軸にする。組ごとに違う買い目を選ぶと過去の偶然を追ってしまい、仮想1位を軸にするより◎の単勝の方が
 // 回収率が高かった(学習に使っていない14,541レースで 中央 86.0%・地方 84.9%。docs/design/screens.md)。
 // 中央の重賞の表だけは今までどおり、仮想1位を軸にした買い目(GRADED_KINDS)から choosePortfolio で選ぶ
+// 同じ日にさらに変更(ユーザー要望「中央と地方は明確に成績が異なる」「地方は馬単で良さげ」「◎が1着だった時の回収率を上げるのが目的なので三連単で◎→仮想順位4着までを入れる」):
+// 単勝 ◎ 7割に、◎が勝ったときの上積みを3割足す。中央は3連単(12点なので1点100円に要る1,200円 = 4,000円の3割)、地方は馬単(3点)。
+// 学習に使っていないレースで、3連単 ◎1着→仮想上位4頭 89.9%(払戻の大きい10レースを除くと 54.8%)、馬単 ◎→指数上位3頭 92.5%(同 75.1%)、単勝 ◎ 中央 86.0%・地方 84.9%
 export const ADVICE_MAIN_KIND = "tanPick";
+export const ADVICE_MAIN = {
+  jra: { kinds: [ADVICE_MAIN_KIND, "stPick"], share: [0.7, 0.3], points: [1, 12] },
+  nar: { kinds: [ADVICE_MAIN_KIND, "umatanPick"], share: [0.7, 0.3], points: [1, 3] },
+};
 
 // local: 地方のレースか、graded: 中央の重賞(G1〜G3)か(2026-12-25)、rough: roughnessOf の戻り値(null なら出さない)、
 // confidence: raceConfidenceOf の戻り値(null なら出さない)
 // → { area: "中央"|"中央の重賞"|"地方", sig: "硬"|"荒"|"", conf: "高"|"低"|"", races, skip: 文字列|null, bets: [{ text, ret, points }],
 //      graded_note: 文字列|null(重賞だが重賞の表の組が少なく中央の表を使ったとき) } | null
-// table: 夜間の計算が作った表(buildAdviceTable の戻り値。省略・形が違えば「単勝 ◎」だけを返し、過去の成績〈races・ret・plan〉は null)
+// table: 夜間の計算が作った表(buildAdviceTable の戻り値。省略・形が違えば ADVICE_MAIN の買い目だけを返し、過去の成績〈races・ret・plan〉は null)
 // 2026-12-25〜(ユーザー要望・仕様確認済み): 中央の重賞は表の graded(重賞だけで数えた同じ9つの組)を使う。その組が ADVICE_MIN_RACES 件未満
 // (または表に graded が無い)なら中央の表
 export function betAdviceOf({ local, graded = false, rough, confidence, table = null }) {
@@ -92,8 +101,8 @@ export function betAdviceOf({ local, graded = false, rough, confidence, table = 
     actual: null,
     push: false,
     pass: false,
-    bets: [{ text: B[ADVICE_MAIN_KIND], ret: null, points: 1, kind: ADVICE_MAIN_KIND }],
-    shares: [1],
+    bets: ADVICE_MAIN[area].kinds.map((kind, i) => ({ text: B[kind], ret: null, points: ADVICE_MAIN[area].points[i], kind })),
+    shares: [...ADVICE_MAIN[area].share],
     plan: null,
   };
 }
@@ -111,11 +120,12 @@ export function adviceSharesOf(cell, n) {
 // 1位の回収率が ADVICE_SKIP_RET% 未満なら「妙味が薄い。見送りか少額」と案内する(買い目は出す)。
 // 2026-12-29〜 選び方は choosePortfolio(1つか2つの買い目と予算の配分を、前半・後半の小さい方の回収率+的中率で選ぶ)。見送りの判断は選んだ配分の回収率
 // 2026-12-31〜 中央・地方は買い目を選ばず ADVICE_MAIN_KIND(単勝 ◎)に固定し、組ごとの過去の成績だけを数える(版 2)。選ぶのは中央の重賞の表だけ
-export const BET_ADVICE_VERSION = 2;
+// 版 3(同じ日): 固定する買い目を ADVICE_MAIN(中央 単勝+3連単・地方 単勝+馬単)に
+export const BET_ADVICE_VERSION = 3;
 export const ADVICE_MIN_RACES = 150;
 export const ADVICE_SKIP_RET = 85;
 export const ADVICE_KINDS = Object.keys(B);
-const GRADED_KINDS = ADVICE_KINDS.filter((k) => k !== ADVICE_MAIN_KIND); // 重賞の表の候補(2026-12-31 も今までどおり。◎の単勝は重賞だけでは確かめていない)
+const GRADED_KINDS = ADVICE_KINDS.filter((k) => !Object.values(ADVICE_MAIN).some((m) => m.kinds.includes(k))); // 重賞の表の候補(2026-12-31 も今までどおり。◎を軸にした買い目は重賞だけでは確かめていない)
 export const ADVICE_SIGS = SIGS;
 export const ADVICE_CONFS = CONFS;
 // 相手の数(2026-12-25 ユーザー要望・試算で確認済み): ふつうは仮想2〜4位の3頭、中央の重賞の表は仮想2〜6位の5頭(ADVICE_GRADED_WIDE)。
@@ -153,17 +163,24 @@ export function isAdviceTable(t) {
 }
 
 // 1レースの軸・相手。pickIdx: 推奨馬の4頭の出走馬の並びでの位置(◎〇△★の順)、finishHorses: 仮想着順の horses(出走馬の並び)、
-// numbers: 出走馬の並びの馬番 → { axis, finish24, finish26, picks } | null(仮想1位が無い)。finish26: 仮想2〜6位(重賞の表の相手。2026-12-25)
-export function adviceRaceOf(pickIdx, finishHorses, numbers) {
+// numbers: 出走馬の並びの馬番 → { axis, finish24, finish26, picks, index } | null(仮想1位が無い)。finish26: 仮想2〜6位(重賞の表の相手。2026-12-25)
+// totals(2026-12-31): 出走馬の並びの「軸指数+相手指数」。index はその高い順の馬番(地方の馬単の相手。省略時は空)
+export function adviceRaceOf(pickIdx, finishHorses, numbers, totals = null) {
   if (!Array.isArray(finishHorses) || !Array.isArray(numbers)) return null;
   const at = (rank) => { const i = finishHorses.findIndex((h) => Number(h?.rank) === rank); return i >= 0 ? Number(numbers[i]) : null; };
   const axis = at(1);
   if (!(axis > 0)) return null;
   const finish26 = [2, 3, 4, 5, 6].map(at).filter((n) => n > 0);
-  return { axis, finish24: [2, 3, 4].map(at).filter((n) => n > 0), finish26, picks: (pickIdx || []).map((i) => Number(numbers[i])) }; // 番号の無い馬も詰めない(先頭がいつも◎。相手にするときは adviceBetCombos が除く)
+  return { axis, finish24: [2, 3, 4].map(at).filter((n) => n > 0), finish26, picks: (pickIdx || []).map((i) => Number(numbers[i])), index: adviceIndexOrder(numbers, totals) }; // 番号の無い馬も詰めない(先頭がいつも◎。相手にするときは adviceBetCombos が除く)
 }
 
-// 1レースの9種類の買い目の払戻。payouts: races.payouts(JSON を解いたもの)→ { kind: { pts, ret } }(ret は100円あたりの払戻の合計。
+// 「軸指数+相手指数」の高い順の馬番(同じ点は出走馬の並び順)。画面(その日の傾向で調整した指数)と夜間の計算で共用
+export function adviceIndexOrder(numbers, totals) {
+  if (!Array.isArray(totals) || !Array.isArray(numbers)) return [];
+  return numbers.map((n, i) => [Number(n), Number(totals[i])]).filter(([n, t]) => n > 0 && Number.isFinite(t)).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+}
+
+// 1レースの買い目(B の全種類)の払戻。payouts: races.payouts(JSON を解いたもの)→ { kind: { pts, ret } }(ret は100円あたりの払戻の合計。
 // その券種の払戻が無いレースは入れない)
 // wide: 相手の数(3 = 仮想2〜4位、5 = 仮想2〜6位。race.finish26 が要る)
 export function adviceReturnsOf(race, payouts, wide = ADVICE_WIDE) {
@@ -235,27 +252,27 @@ export function buildAdviceTable(rows) {
       }
       const list = [...c.list].sort((x, y) => x.date.localeCompare(y.date));
       const trim = isGraded ? 1 : 0; // 重賞は前半・後半それぞれで大きい払戻の1件を除く(合わせて ADVICE_TRIM 件)
-      const pick = isGraded ? choosePortfolio(list, trim) : evalPortfolio(list, [ADVICE_MAIN_KIND], [1], 0);
+      const pick = isGraded ? choosePortfolio(list, trim) : evalPortfolio(list, ADVICE_MAIN[area].kinds, ADVICE_MAIN[area].share, 0);
       let bets = [], share = null, plan = null;
       if (pick) {
         bets = pick.kinds.map((k) => [k, all[k]?.[0] ?? 0, all[k]?.[2] ?? 1]);
         share = pick.share;
         plan = { ret: pick.all, hit: pick.hit, a: pick.a, b: pick.b, x3: pick.x3 };
-      } else if (!isGraded && all[ADVICE_MAIN_KIND]) {
+      } else if (!isGraded) {
         // レースが少なくて前半・後半に分けられない組も、買い目は出す
-        bets = [[ADVICE_MAIN_KIND, all[ADVICE_MAIN_KIND][0], 1]];
-        share = [1];
+        bets = ADVICE_MAIN[area].kinds.map((k, i) => [k, all[k]?.[0] ?? null, all[k]?.[2] ?? ADVICE_MAIN[area].points[i]]);
+        share = [...ADVICE_MAIN[area].share];
       }
       // 「推」「非推奨」は実際の購入の回収率で決める(adviceActualOf。2026-12-29〜)。表の案内はレースが少ないときだけ
       const skip = c.n < ADVICE_MIN_RACES ? FEW : null;
       const cell = { n: c.n, skip, bets, share, plan, all };
       out[area][key] = isGraded ? { ...cell, wide: ADVICE_GRADED_WIDE, trim: ADVICE_TRIM } : cell;
-      // 選び方の確かめ(中央・地方だけ): 後半で買ったときの、前の選び方(仮想1位を軸に前半で選ぶ。〜2026-12-30)と「単勝 ◎」の比べ
+      // 選び方の確かめ(中央・地方だけ): 後半で買ったときの、前の選び方(仮想1位を軸に前半で選ぶ。〜2026-12-30)と今の買い目(ADVICE_MAIN)の比べ
       if (!isGraded && list.length >= 20) {
         const half = Math.floor(list.length / 2);
         const A = list.slice(0, half), Bh = list.slice(half);
         const oldPick = choosePortfolio(A, 0);
-        const newPick = { kinds: [ADVICE_MAIN_KIND], share: [1] };
+        const newPick = ADVICE_MAIN[area];
         check.races += Bh.length;
         for (const [o, pk] of [[check.old, oldPick], [check.new, newPick]]) {
           if (!pk) continue;
@@ -371,15 +388,22 @@ export function allocateAdviceBudget(budget, bets, sharesIn = null) {
 }
 
 // 「買い目を登録」(2026-12-23 ユーザー要望): おすすめの買い目の種類(betAdviceOf の bets[].kind)から、かごに入れる組み合わせを作る。
-// 2026-12-31〜 tanPick(単勝 ◎)は軸を使わず picks の先頭(◎)を買う。
+// 2026-12-31〜 tanPick(単勝 ◎)・stPick(3連単)・umatanPick(馬単)は仮想1位でなく picks の先頭(◎)を軸(1着)にする。
+// 相手は、stPick が仮想着順(axis・finish26)の上位から◎を除いた4頭、umatanPick が index(軸指数+相手指数の高い順)から◎を除いた3頭。
 // axis: 仮想1位の馬番、finish24: 仮想2〜4位の馬番、picks: 推奨馬の4頭(◎〇△★の順)の馬番。取消の馬は渡す前に除くこと。
 // 相手: 仮想2〜4位(と、種類によって推奨馬4頭・◎〇△)から軸を除いた馬。
 // wide(2026-12-25): 相手の仮想着順の数。3より大きければ finish26(仮想2〜6位)の先頭 wide 頭を使う(重賞の表。betAdviceOf の wide)
 // → { bet_type, method, combos: [[馬番…]] } | null(作れないとき)。順番の無い券種(馬連・3連複)は馬番の小さい順
-export function adviceBetCombos(kind, { axis, finish24 = [], finish26 = null, picks = [] }, wide = ADVICE_WIDE) {
-  if (kind === "tanPick") {
+export function adviceBetCombos(kind, { axis, finish24 = [], finish26 = null, picks = [], index = [] }, wide = ADVICE_WIDE) {
+  if (kind === "tanPick" || kind === "stPick" || kind === "umatanPick") {
     const top = Number(picks?.[0]);
-    return Number.isInteger(top) && top > 0 ? { bet_type: "tan", method: "normal", combos: [[top]] } : null;
+    if (!Number.isInteger(top) || top <= 0) return null;
+    if (kind === "tanPick") return { bet_type: "tan", method: "normal", combos: [[top]] };
+    const from = kind === "stPick" ? [axis, ...(finish26 || finish24)] : index || [];
+    const mate = [...new Set(from.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== top))].slice(0, kind === "stPick" ? 4 : 3);
+    const combos = kind === "stPick" ? mate.flatMap((x) => mate.filter((y) => y !== x).map((y) => [top, x, y])) : mate.map((x) => [top, x]);
+    if (!combos.length) return null;
+    return { bet_type: kind === "stPick" ? "sanrentan" : "umatan", method: "nagashi", combos, structure: { axis: [top], partners: [...mate].sort((x, y) => x - y), multi: false, axis_positions: { 1: top } } };
   }
   const a = Number(axis);
   if (!Number.isInteger(a) || a <= 0) return null;

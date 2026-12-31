@@ -622,7 +622,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       console.error(`予想人気の検証: 数えられなかった ${e.message}`);
     }
     // おすすめの買い目の表(2026-12-23。public/bet-advice.js の buildAdviceTable): 同じ採点の印・ここで作った仮想着順の式と自信度の式で、
-    // 払戻のあるレースごとに 硬・荒 × 自信度 と買い目ごとの払戻を数える(2026-12-31〜 中央・地方は「単勝 ◎」に固定。選ぶのは中央の重賞の表だけ)。読みは増えない
+    // 払戻のあるレースごとに 硬・荒 × 自信度 と買い目ごとの払戻を数える(2026-12-31〜 中央・地方は ADVICE_MAIN〈◎を軸にした買い目〉に固定。選ぶのは中央の重賞の表だけ)。読みは増えない
     let betAdvice = null;
     try {
       const ba = await import("../public/bet-advice.js");
@@ -642,7 +642,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
           if (!pay) continue;
           const fh = predictFinish(finModel, row.horses.map((h) => h.input), race)?.horses;
           const rough = ba.roughnessOf(row.pick_idx, fh);
-          const r = rough && ba.adviceRaceOf(row.pick_idx, fh, row.horses.map((h) => h.hn));
+          const r = rough && ba.adviceRaceOf(row.pick_idx, fh, row.horses.map((h) => h.hn), row.horses.map((h) => h.input.ax + h.input.pa));
           if (!r) continue;
           // 重賞は相手を仮想2〜6位にした払戻も数える(2026-12-25。重賞の表で使う)
           const graded = !row.local && jraGradedIds.has(Number(row.id));
@@ -652,7 +652,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       }
       console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った(うち中央の重賞 ${betAdvice.graded_races}レース)` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
       // 確かめ: 日付の後半で買ったときの、前の選び方(仮想1位を軸に前半で組ごとに選ぶ)と「単勝 ◎」(2026-12-31〜)
-      if (betAdvice?.check) { const c = betAdvice.check; console.log(`おすすめの買い目の確かめ(日付の後半 ${c.races}レース): 前の選び方 回収率 ${c.old.ret}%・的中率 ${c.old.hit}% / 単勝 ◎ 回収率 ${c.new.ret}%・的中率 ${c.new.hit}%`); }
+      if (betAdvice?.check) { const c = betAdvice.check; console.log(`おすすめの買い目の確かめ(日付の後半 ${c.races}レース): 前の選び方 回収率 ${c.old.ret}%・的中率 ${c.old.hit}% / 今の買い目(◎が軸) 回収率 ${c.new.ret}%・的中率 ${c.new.hit}%`); }
     } catch (e) {
       console.error(`おすすめの買い目: 表を作れなかった ${e.message}`);
     }

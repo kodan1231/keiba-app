@@ -226,9 +226,9 @@ function paceAdviceHtml(a) {
 }
 
 // ---- おすすめの買い目をかごへ入れる(2026-12-23。docs/design/screens.md「おすすめの買い目」) ----
-// 並んでいる買い目を全部、券種ごとに別のまとまりで 1点100円(かごで変える)。2026-12-31〜 中央・地方は「単勝 ◎」。中央の重賞の表は軸が仮想1位、相手は仮想2〜6位(と推奨馬)。取消の馬は除く
+// 並んでいる買い目を全部、券種ごとに別のまとまりで 1点100円(かごで変える)。2026-12-31〜 中央は「単勝 ◎+3連単 ◎1着→仮想上位4頭」、地方は「単勝 ◎+馬単 ◎→指数上位3頭」。中央の重賞の表は軸が仮想1位、相手は仮想2〜6位(と推奨馬)。取消の馬は除く
 // 2026-12-25〜 重賞の表を使ったときは相手を仮想2〜6位(おすすめの買い目の wide)
-let paceAdviceBuy = null; // 最後に描いた { axis, finish24, finish26, picks }
+let paceAdviceBuy = null; // 最後に描いた { axis, finish24, finish26, picks, index }
 function adviceBuyItems(a) {
   if (!a || !Array.isArray(a.bets) || !paceAdviceBuy || !betAdviceModule?.adviceBetCombos) return [];
   return a.bets.map((b) => (b.kind ? betAdviceModule.adviceBetCombos(b.kind, paceAdviceBuy, a.wide) : null)).filter(Boolean);
@@ -242,13 +242,15 @@ function adviceSharesFor(a, items) {
 }
 let paceAdviceShown = null; // 最後に描いたおすすめの買い目
 // 予算(百の位以上。2026-12-23)。空なら1点100円。
+// 2026-12-31〜 覚えた額が無ければ 4,000円を入れておく(ユーザー要望。覚えた額はそのまま)
+const ADVICE_BUDGET_DEFAULT = "40";
 // 2026-12-23〜 ブラウザ(localStorage)にユーザーごとに覚え、別のレース・次に開いたときも同じ値を出す(ユーザー要望)
 const adviceBudgetKey = () => `kb_advice_budget:${(window.currentUser && window.currentUser.username) || "anon"}`;
 let paceAdviceBudget = "";
 let paceAdviceBudgetLoaded = false;
 function loadAdviceBudget() {
   if (paceAdviceBudgetLoaded && window.currentUser) return paceAdviceBudget;
-  try { paceAdviceBudget = localStorage.getItem(adviceBudgetKey()) || ""; } catch { paceAdviceBudget = ""; }
+  try { paceAdviceBudget = localStorage.getItem(adviceBudgetKey()) || ADVICE_BUDGET_DEFAULT; } catch { paceAdviceBudget = ADVICE_BUDGET_DEFAULT; }
   paceAdviceBudgetLoaded = Boolean(window.currentUser);
   return paceAdviceBudget;
 }
@@ -649,6 +651,7 @@ function paceTotalSectionHtml(entries) {
     finish24: byRank.slice(1).map(o => o.x.e.horse_number),
     finish26: byRank6.slice(1).map(o => o.x.e.horse_number), // 仮想2〜6位(重賞の表の相手。2026-12-25)
     picks: [...marks.keys()].map(x => x.e.horse_number),
+    index: betAdviceModule?.adviceIndexOrder ? betAdviceModule.adviceIndexOrder(rows.map(x => x.e.horse_number), rows.map(x => x.total)) : [], // 地方の馬単の相手(2026-12-31)
   } : null;
   paceRecommendForApply = {
     finish: byRank.map(o => ({ horse_number: o.x.e.horse_number, rank: o.r })),
