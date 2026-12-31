@@ -42,13 +42,36 @@ if (MODE === "rows") {
   const ng = await lib("nar-grades.js");
   const ba = await imp("public/bet-advice.js");
   const jt = fs.existsSync(path.join(root, "functions/api/_lib/jra-transfer.js")) ? await lib("jra-transfer.js") : null;
-  const nar = ng.narGradesContext(null, ng.computeGradeLevels(races, results, ng.narGradeRowsOf(null), { raceClassOf }), {}, null);
-  const lineups = await getRaceLineups(D), times = await getRaceTimes(D), bias = computeCourseBias(results, races);
+  // marks <日付>(axis-marks.mjs 用): 格の段・コースの傾向・展開の物差し・式を、その日付より前の結果だけで作る(後の結果を混ぜない)
+  const CUT = process.argv[6] === "marks" ? process.argv[7] : "9999";
+  const allRaces = races, allResults = results;
+  const pastRaces = new Map([...allRaces].filter(([, x]) => String(x.race_date) < CUT)), pastResults = allResults.filter((x) => String(allRaces.get(Number(x.race_id))?.race_date) < CUT);
+  const nar = ng.narGradesContext(null, ng.computeGradeLevels(pastRaces, pastResults, ng.narGradeRowsOf(null), { raceClassOf }), {}, null);
+  const lineups = await getRaceLineups(D), times = await getRaceTimes(D), bias = computeCourseBias(pastResults, pastRaces);
   // 本番の1回目の計算と同じく、自動の加点がまだ無い状態(段の差からの点)で採点する
   const st = computePickStats({
-    races, results, ctx: createFactorContext(lineups, times, new Map(), nar), scoreSettings: await getPaceScoreSettings(D, { fresh: true }), courseHistory: toCourseHistory(computeCourseHistory(results, races)),
+    races, results, ctx: createFactorContext(lineups, times, new Map(), nar), scoreSettings: await getPaceScoreSettings(D, { fresh: true }), courseHistory: toCourseHistory(computeCourseHistory(pastResults, pastRaces)),
     weightsOf: await loadPaceWeightsResolver(D), gradedMap: new Map(), gradedPastOf: () => null, courseBiasFor: (r) => courseBiasOf(bias, {}, r), transferFor: jt ? (r) => jt.transferOf(r, null, null, nar) : null,
   });
+  if (process.argv[6] === "marks") {
+    const sec = new Map();
+    for (const x of results) { const t = timeTextToSeconds(x.time_text); if (t > 0 && x.horse_number) { if (!sec.has(x.race_id)) sec.set(x.race_id, new Map()); sec.get(x.race_id).set(Number(x.horse_number), t); } }
+    const tr = st.popularity_rows.filter((r) => r.date < CUT), m = pop.buildPopularityModel(tr);
+    m.fin = pop.buildFinishModel(tr, m, { raceOf: (id) => races.get(id), timesOf: (id) => sec.get(id) });
+    const out = [];
+    for (const r of st.popularity_rows) {
+      if (r.date < CUT) continue;
+      let pay = null;
+      try { pay = JSON.parse(races.get(r.id)?.payouts || "null"); } catch { pay = null; }
+      const f = pay && pop.predictFinish(m, r.horses.map((h) => h.input), races.get(r.id))?.horses;
+      if (!f || r.pick_idx.length < 4) continue;
+      const v = f.map((h, i) => [h.rank, i]).sort((a, b) => a[0] - b[0]).map((x) => r.horses[x[1]].hn);
+      out.push({ date: r.date, local: Boolean(r.local), v, p: r.pick_idx.map((i) => r.horses[i].hn), pop: Object.fromEntries(r.horses.map((h) => [h.hn, h.pop])), pay });
+    }
+    fs.writeFileSync(A3, JSON.stringify(out));
+    console.log(`印と仮想着順を書き出した ${out.length}レース(材料・式は ${CUT} より前の ${tr.length}レースだけ)`);
+    process.exit(0);
+  }
   // 点差の型の試算用(score-gap.mjs): 仮想着順の式は古い4割のレースだけで作り、残りのレースの点を書き出す
   if (process.argv[6] === "gaps") {
     const secs2 = new Map();
