@@ -128,6 +128,63 @@ if (process.argv[4] === "santan") {
   process.exit(0);
 }
 
+// ---- 予算の配分を変える試算(2026-12-31 ユーザー要望「60%40%は固定とせず、回収率を担保しつついい感じの比率に変化させたい」): node … <後.json> <前.json> share ----
+if (process.argv[4] === "share") {
+  const ix = (k) => KINDS.indexOf(k), MAIN = { 中央: ix("wide"), 地方: ix("tan") };
+  const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
+  const pair = (k, f) => (f <= 0 ? [[k, 1]] : f >= 1 ? [[FUKU, 1]] : [[k, 1 - f], [FUKU, f]]);
+  const vals = (l, c) => l.map((r) => value(r, c)).filter((v) => v != null);
+  const back = (v) => avg(v.map((x) => (x >= 0.9999 ? 1 : 0)));
+  const ds = NEW.map((r) => r.date), q = (p) => ds[Math.floor((ds.length - 1) * p)];
+  const F = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [q(a), b === 1 ? "9999" : q(b)]);
+  const tests = F.map(([a, b]) => NEW.filter((r) => r.date >= a && r.date < b)), all = tests.flat();
+  const met = (v) => { const m = avg(v); return [m * 100, ([...v].sort((a, b) => b - a).slice(10).reduce((a, b) => a + b, 0) / v.length) * 100, avg(v.map((x) => (x > 0 ? 1 : 0))) * 100, back(v) * 100, Math.sqrt(avg(v.map((x) => (x - m) ** 2)))].map((x, i) => x.toFixed(i === 4 ? 2 : 1)).join(" | "); };
+  console.log("# 1. 配分を固定したとき(試す4期間)。複勝の割合 → 回収率% | 上位10件を除く | 的中% | 予算以上戻った% | 揺れ(標準偏差)");
+  for (const area of ["中央", "地方"]) for (const k of ["tan", "wide", "umaren", "umatan"]) for (const f of [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) console.log(`${area} ${k}+複勝${Math.round(f * 100)} | ${met(vals(all.filter((r) => r.area === area), pair(ix(k), f)))}`);
+
+  const UNIT = { "中央・地方": (r) => r.area, "自信度": (r) => `${r.area} 自信度${r.cell.split("×")[1]}`, "硬・荒": (r) => `${r.area} ${r.cell.slice(3).split("×")[0]}`, "18組": (r) => r.cell };
+  const GRID = Array.from({ length: 21 }, (_, i) => i / 20);
+  const OBJ = {
+    回収率が最高: (o) => o.roi,
+    "回収率は60:40以上で予算以上戻る率が最高": (o, b) => (o.roi >= b.roi - 1e-9 ? 10 + o.back : o.roi - 10),
+    "回収率は60:40以上で揺れが最小": (o, b) => (o.roi >= b.roi - 1e-9 ? 10 - o.sd : o.roi - 1000),
+  };
+  const CAPS = [0.45, 0.7, 1];
+  const plan = (rows) => { // 方式 → 単位 → 複勝の割合
+    const out = {};
+    for (const [un, uf] of Object.entries(UNIT)) for (const [u, l] of group(rows, uf)) {
+      const k = MAIN[u.slice(0, 2)], boot = bootMeans(l);
+      const of = (f) => { const v = vals(l, pair(k, f)), m = avg(v); return { f, roi: quant(boot.map((b) => (1 - f) * b[k] + f * b[FUKU]), 0.25), back: back(v), sd: Math.sqrt(avg(v.map((x) => (x - m) ** 2))) }; };
+      const base = of(0.4), g = GRID.map(of);
+      for (const cap of CAPS) for (const [on, ob] of Object.entries(OBJ)) {
+        let bst = base, bs = ob(base, base);
+        if (l.length >= 150) for (const o of g) if (o.f <= cap && ob(o, base) > bs + 1e-9) { bst = o; bs = ob(o, base); }
+        ((out[`${un} | ${on} | 複勝${Math.round(cap * 100)}%まで`]) ||= new Map()).set(u, bst.f);
+      }
+    }
+    return out;
+  };
+  const plans = F.map(([a]) => plan(NEW.filter((r) => r.date < a))), now = plan(NEW), old = OLD ? plan(OLD) : null;
+  const uOf = (n) => UNIT[n.split(" | ")[0]];
+  const run = (n) => tests.map((t, i) => t.map((r) => value(r, pair(MAIN[r.area], n ? plans[i][n].get(uOf(n)(r)) ?? 0.4 : 0.4))));
+  const base = run(null);
+  const out1 = (label, per, sel) => {
+    const v = [], d = [], pf = [];
+    per.forEach((l, i) => { const p = []; l.forEach((x, j) => { if (x == null || base[i][j] == null || !sel(tests[i][j])) return; v.push(x); p.push(x); d.push(x - base[i][j]); }); pf.push(Math.round(avg(p) * 100)); });
+    const b = Array.from({ length: 300 }, () => { let t = 0; for (let i = 0; i < d.length; i++) t += d[Math.floor(rnd() * d.length)]; return (t / d.length) * 100; });
+    console.log(`${label} | ${met(v)} | ${pf.join("/")} | ${(avg(d) * 100).toFixed(1)}[${quant(b, 0.025).toFixed(1)}〜${quant(b, 0.975).toFixed(1)}]`);
+  };
+  for (const area of ["全体", "中央", "地方"]) {
+    const sel = (r) => area === "全体" || r.area === area;
+    console.log(`\n# 2. 配分を過去から決めて、その後で買う(${area})。単位 | 決め方 | 上限 | 回収率% | 上位10件を除く | 的中% | 予算以上戻った% | 揺れ | 期間ごと | 60:40との差[95%]`);
+    out1("固定 60:40 | — | —", base, sel);
+    for (const n of Object.keys(now)) out1(n, run(n), sel);
+  }
+  console.log("\n# 3. 今のデータで決まる複勝の割合%(期間を進めたときの割合 → 今 ‖ 式の変更前)");
+  for (const n of Object.keys(now)) console.log(`${n}: ${[...now[n]].sort().map(([u, f]) => `${u} ${plans.map((p) => (p[n].has(u) ? Math.round(p[n].get(u) * 100) : "—")).join("/")}→${Math.round(f * 100)}${old ? `‖${Math.round((old[n].get(u) ?? NaN) * 100)}` : ""}`).join("、")}`);
+  process.exit(0);
+}
+
 const dates = NEW.map((r) => r.date), at = (p) => dates[Math.floor((dates.length - 1) * p)];
 const FOLDS = [[0.4, 0.55], [0.55, 0.7], [0.7, 0.85], [0.85, 1]].map(([a, b]) => [at(a), b === 1 ? "9999" : at(b)]);
 console.log(`レース ${NEW.length}・${dates[0]}〜${dates[dates.length - 1]}・試す期間 ${FOLDS.map((f) => f.join("〜")).join(" / ")}`);
