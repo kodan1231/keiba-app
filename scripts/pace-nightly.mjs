@@ -624,8 +624,11 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
     // おすすめの買い目の表(2026-12-23。public/bet-advice.js の buildAdviceTable): 同じ採点の印・ここで作った仮想着順の式と自信度の式で、
     // 払戻のあるレースごとに 硬・荒 × 自信度 と買い目ごとの払戻を数える(2026-12-31〜 中央・地方は ADVICE_MAIN〈◎を軸にした買い目〉に固定。選ぶのは中央の重賞の表だけ)。読みは増えない
     let betAdvice = null;
+    let pushModel = null;
+    const { pushFeaturesOf, buildPushModel, pushProbOf } = await import("../functions/api/_lib/push-pick.js");
     try {
       const ba = await import("../public/bet-advice.js");
+      const actualNow = await (await import("../functions/api/_lib/bet-advice-actual.js")).readAdviceActual(d1).catch(() => null); // 非推奨の組(設定の1行)
       const { predictFinish } = await import("../functions/api/_lib/popularity.js");
       const { raceConfidenceOf } = await import("../functions/api/_lib/race-confidence.js");
       const finModel = popularity?.fin ? popularity : savedPopularity;
@@ -633,6 +636,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
       if (finModel?.fin && confModel) {
         const confById = new Map(confidenceRowsAll.map((c) => [c.id, raceConfidenceOf(confModel, c)?.level ?? null]));
         const rows = [];
+        const pushRows = []; // 中央の「推」の式の材料(2027-01-01。_lib/push-pick.js)
         for (const row of popularityRows) {
           const conf = confById.get(row.id);
           if (conf == null) continue;
@@ -640,15 +644,26 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
           let pay = null;
           try { pay = JSON.parse(race?.payouts || "null"); } catch { pay = null; }
           if (!pay) continue;
-          const fh = predictFinish(finModel, row.horses.map((h) => h.input), race)?.horses;
+          const fin = predictFinish(finModel, row.horses.map((h) => h.input), race);
+          const fh = fin?.horses;
           const rough = ba.roughnessOf(row.pick_idx, fh);
           const r = rough && ba.adviceRaceOf(row.pick_idx, fh, row.horses.map((h) => h.hn), row.horses.map((h) => h.input.ax + h.input.pa));
           if (!r) continue;
           // 重賞は相手を仮想2〜6位にした払戻も数える(2026-12-25。重賞の表で使う)
           const graded = !row.local && jraGradedIds.has(Number(row.id));
-          rows.push({ local: row.local, graded, sig: rough.level, conf, date: race?.race_date || "", returns: ba.adviceReturnsOf(r, pay), returns_wide: graded ? ba.adviceReturnsOf(r, pay, ba.ADVICE_GRADED_WIDE) : null });
+          const returns = ba.adviceReturnsOf(r, pay);
+          if (!row.local && race?.course_type !== "障害" && returns.wideBox) {
+            pushRows.push({ id: Number(row.id), date: String(race.race_date), day: `${race.race_date}|${race.track}`, f: pushFeaturesOf(fin.calc?.s), ret: returns.wideBox.ret / (returns.wideBox.pts * 100), ng: ba.adviceActualOf(actualNow, "jra", rough.level, conf)?.status === "ng" });
+          }
+          rows.push({ local: row.local, graded, sig: rough.level, conf, date: race?.race_date || "", returns, returns_wide: graded ? ba.adviceReturnsOf(r, pay, ba.ADVICE_GRADED_WIDE) : null });
         }
         betAdvice = rows.length ? ba.buildAdviceTable(rows) : null;
+        if (betAdvice) {
+          betAdvice.push = buildPushModel(pushRows);
+          const c = betAdvice.push?.check;
+          console.log(c ? `中央の推: ${pushRows.length}レースで式を作った。月ごとにその月より前の式で選ぶと ${c.races}レース(1日1競馬場 ${(c.races / c.days).toFixed(2)})・的中 ${c.hit}%・回収率 ${c.ret}%(前半 ${c.a}%・後半 ${c.b}%)` : `中央の推: 式を作れなかった(${pushRows.length}レース)`);
+        }
+        pushModel = betAdvice?.push || null;
       }
       console.log(betAdvice ? `おすすめの買い目: ${betAdvice.races}レースで表を作った(うち中央の重賞 ${betAdvice.graded_races}レース)` : "おすすめの買い目: 表を作れなかった(前の表のまま)");
       // 確かめ: 日付の後半で買ったときの、前の選び方(仮想1位を軸に前半で組ごとに選ぶ)と「単勝 ◎」(2026-12-31〜)
@@ -688,7 +703,9 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
           const level = roughnessOf(row.pick_idx, finish?.horses)?.level || "";
           const c = confModel && confRowById.has(row.id) ? raceConfidenceOf(confModel, confRowById.get(row.id)) : null;
           const conf = storedConfOf(c);
-          if (conf) items.push([row.id, level, conf]);
+          const isPush = conf && pushModel && !row.local && races.get(row.id)?.course_type !== "障害";
+          if (isPush) items.push([row.id, level, conf, pushProbOf(pushModel, finish?.calc?.s)]); // 中央の「推」の見込み(2027-01-01)
+          else if (conf) items.push([row.id, level, conf]);
           else if (level === "硬" || level === "荒") items.push([row.id, level]);
         }
         let written = 0;

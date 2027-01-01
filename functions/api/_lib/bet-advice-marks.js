@@ -8,7 +8,8 @@ import { readSetting, writeSetting } from "./app-settings.js";
 import { loadBetAdviceTable, isJraGradedRace } from "./bet-advice-table.js";
 import { loadGradedRaceMapCached } from "./race-classification.js";
 import { isLocalRace } from "./race-factors.js";
-import { betAdviceOf, ADVICE_SIGS, ADVICE_CONFS } from "../../../public/bet-advice.js";
+import { choosePushes } from "./push-pick.js";
+import { betAdviceOf, adviceActualOf, ADVICE_SIGS, ADVICE_CONFS } from "../../../public/bet-advice.js";
 
 export const ADVICE_MARKS_KEY = "bet_advice_marks";
 export const ADVICE_MARK_AREAS = ["jra", "graded", "nar"];
@@ -51,9 +52,27 @@ export async function loadAdviceMarkContext(db) {
 // 1レースの「推」: 2026-12-29〜 実際の購入の回収率が90%以上の組(betAdviceOf の push。予想登録画面と同じ判定)なら買い目の文(「単勝 仮想1位・馬連 …」)、
 // それ以外は null。以前は管理画面でオンにした組(ctx.on)に出していた(ユーザー要望「推奨マークで開いたら非推奨でした、はおかしい」)。
 // sig: 保存した目印("硬"|"荒"|"")、conf: 保存した自信度("高"|"中"|"低"|""|null。"" と null は出さない)
-export function adviceMarkOf(ctx, race, sig, conf) {
+// 2027-01-01〜 中央は pushed(その日その競馬場の推に選ばれたか。dayPushesOf)のレースだけ
+export function adviceMarkOf(ctx, race, sig, conf, pushed = false) {
   if (!ctx || !conf) return null;
-  const a = betAdviceOf({ local: isLocalRace(race), graded: isJraGradedRace(race, ctx.gradedMap), rough: { level: sig || "" }, confidence: { level: conf === "中" ? "" : conf }, table: ctx.table });
+  const a = betAdviceOf({ local: isLocalRace(race), graded: isJraGradedRace(race, ctx.gradedMap), rough: { level: sig || "" }, confidence: { level: conf === "中" ? "" : conf }, table: ctx.table, pushed });
   if (!a || !a.bets.length || !a.push) return null;
   return a.bets.map((b) => b.text).join("・");
+}
+
+// 中央の「推」(2027-01-01。push-pick.js)の対象か: 中央の平地
+export const isPushTarget = (race) => !isLocalRace(race) && String(race?.course_type || "").trim() !== "障害";
+
+// その日の中央の推のレース(id の Set)。races: その日のレース、savedOf: id → race_signals の行 | undefined、isPending: (race, 行) → 計算待ちか
+export function dayPushesOf(ctx, races, savedOf, isPending) {
+  if (!ctx?.table?.push) return new Set();
+  const rows = (races || []).filter(isPushTarget).map((race) => {
+    const id = Number(race.id), s = savedOf(id);
+    const conf = s?.conf === "中" ? "" : s?.conf;
+    return {
+      id, day: `${race.race_date}|${String(race.track || "").trim()}`, p: Number(s?.push_p) || 0, ready: !isPending(race, s),
+      ng: !s?.conf || adviceActualOf(ctx.table.actual, "jra", s.signals || "", conf)?.status === "ng",
+    };
+  });
+  return choosePushes(rows);
 }

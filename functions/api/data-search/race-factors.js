@@ -1,4 +1,4 @@
-import { parsePositiveIntId, jsonError, getRaceFactorsBody, RACE_FACTOR_COLUMNS, canScoreRace, syncRaceSignal, signalsOfBody, popularityAndFinishOfBody } from "../_shared.js";
+import { parsePositiveIntId, jsonError, getRaceFactorsBody, RACE_FACTOR_COLUMNS, canScoreRace, syncRaceSignal, signalsOfBody, racePushOf, popularityAndFinishOfBody } from "../_shared.js";
 import { betAdviceOf, adviceTableForClient } from "../../../public/bet-advice.js";
 import { loadBetAdviceTable, isJraGradedRace } from "../_lib/bet-advice-table.js";
 import { loadGradedRaceMapCached } from "../_lib/race-classification.js";
@@ -67,7 +67,9 @@ export async function onRequestGet(context) {
   const [table, gradedMap] = await Promise.all([loadBetAdviceTable(db).catch(() => null), loadGradedRaceMapCached(db).catch(() => null)]);
   // graded_race(2026-12-25): 中央の重賞(G1〜G3)か。おすすめの買い目は重賞だけの表で引く(重賞一覧は2分使い回し。読みはほぼ増えない)
   const gradedRace = isJraGradedRace(race, gradedMap);
-  const advice = betAdviceOf({ local: isLocalRace(race), graded: gradedRace, rough, confidence, table });
+  // push(2027-01-01): 中央の「推」のレースか(その日の競馬場の全レースで決まる。一覧と同じ判定)。画面が出し直すときも使う
+  const push = await racePushOf(db, race).catch(() => ({ pushed: false, p: null }));
+  const advice = betAdviceOf({ local: isLocalRace(race), graded: gradedRace, rough, confidence, table, pushed: push.pushed, pushP: push.p });
   // local(2026-12-22): 地方のレースか(画面がその日の傾向で調整した印・仮想着順でおすすめの買い目を出し直すため)
-  return Response.json({ ...body, confidence, rough, popularity, finish, advice, advice_table: adviceTableForClient(table), local: isLocalRace(race), graded_race: gradedRace });
+  return Response.json({ ...body, confidence, rough, popularity, finish, advice, advice_table: adviceTableForClient(table), local: isLocalRace(race), graded_race: gradedRace, push });
 }

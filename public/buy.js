@@ -51,6 +51,9 @@ const signalLoadedDates = new Map();
 const SIGNAL_RELOAD_MS = 3 * 60 * 1000;
 let signalPending = []; // 計算待ちのレースID
 let signalWorkers = 0;
+// 中央の「推」はその日の競馬場の全レースで決まるので、計算が終わったら一覧を読み直す(2027-01-01)。同じ日は SIGNAL_RELOAD_MS に1回まで(保存できない日に繰り返さない)
+let signalRecheckDate = null;
+const signalRecheckedAt = new Map();
 const SIGNAL_WORKERS_MAX = 2;
 // 2026-12-01〜 「複」「ワ」をやめ、自信度「高」「低」(◎の複勝の見込みの上位・下位20%。_lib/race-confidence.js)。
 // 過去のレースに残っている「複」「ワ」の保存は出さない
@@ -326,7 +329,16 @@ function runRaceSignalQueue() {
   if (marksAllOff()) return;
   while (signalWorkers < SIGNAL_WORKERS_MAX) {
     const id = takeNextSignalRace();
-    if (id === null) return;
+    if (id === null) {
+      const date = signalRecheckDate;
+      if (date && !signalWorkers && dateInput.value === date && Date.now() - (signalRecheckedAt.get(date) || 0) > SIGNAL_RELOAD_MS) {
+        signalRecheckDate = null;
+        signalRecheckedAt.set(date, Date.now());
+        signalLoadedDates.set(date, 0);
+        showRaceSignals(date);
+      }
+      return;
+    }
     signalWorkers++;
     computeRaceSignal(id).finally(() => {
       signalWorkers--;
@@ -345,6 +357,7 @@ async function computeRaceSignal(id) {
     else raceSignals.delete(id);
     if (data.advice) raceAdvice.set(id, data.advice);
     else raceAdvice.delete(id);
+    if (data.push_by_day) signalRecheckDate = races.find((r) => Number(r.id) === id)?.race_date || null;
     updateRaceSignalBadge(id);
   } catch (_) {
     // 目印が出ないだけ

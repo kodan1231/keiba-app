@@ -1,5 +1,5 @@
-import { jsonError, RACE_FACTOR_COLUMNS, canScoreRace, raceSignalStale, todayJst } from "../_shared.js";
-import { loadAdviceMarkContext, adviceMarkOf } from "../_lib/bet-advice-marks.js";
+import { jsonError, RACE_FACTOR_COLUMNS, canScoreRace, raceSignalPending, loadDaySignals, todayJst } from "../_shared.js";
+import { loadAdviceMarkContext, adviceMarkOf, dayPushesOf } from "../_lib/bet-advice-marks.js";
 
 // 馬券購入画面のレース一覧の目印「複」「ワ」の、その日の保存済みの分(2026-11-01。docs/design/screens.md「レース一覧の目印(複・ワ)」)。
 // GET /api/data-search/race-signals?date=YYYY-MM-DD
@@ -22,14 +22,7 @@ export async function onRequestGet(context) {
 
   let saved;
   try {
-    let results;
-    try {
-      ({ results } = await db.prepare("SELECT race_id, fp, signals, computed_on, conf FROM race_signals WHERE race_date = ?").bind(date).all());
-    } catch (e) {
-      if (!/no column|no such column|has no column/i.test(String(e?.message || e))) throw e;
-      ({ results } = await db.prepare("SELECT race_id, fp, signals, computed_on FROM race_signals WHERE race_date = ?").bind(date).all());
-    }
-    saved = new Map((results || []).map((r) => [Number(r.race_id), r]));
+    saved = await loadDaySignals(db, date);
   } catch (e) {
     console.error("race_signals read failed", e);
     return Response.json({ signals: {}, pending: [], unavailable: true });
@@ -40,10 +33,12 @@ export async function onRequestGet(context) {
   const advice = {};
   const pending = [];
   const ctx = await loadAdviceMarkContext(db).catch(() => null);
+  // 中央の「推」(2027-01-01): 競馬場ごとに、その日の全レースがそろってから最大2レースを選ぶ(_lib/push-pick.js)。追加の読みは無し
+  const pushes = dayPushesOf(ctx, (races || []).filter(canScoreRace), (id) => saved.get(id), (r, s) => raceSignalPending(ctx, r, s, today));
   const show = (race, s) => {
     const id = Number(race.id);
     if (s?.signals) signals[id] = s.signals;
-    const a = s ? adviceMarkOf(ctx, race, s.signals, s.conf) : null;
+    const a = s ? adviceMarkOf(ctx, race, s.signals, s.conf, pushes.has(id)) : null;
     if (a) advice[id] = a;
   };
   for (const race of races || []) {
@@ -51,8 +46,7 @@ export async function onRequestGet(context) {
     const s = saved.get(id);
     if (!canScoreRace(race)) continue;
     // 過去の日は新しく計算しない(過去の日を見て回るたびに1日約5万行を読まないため)。その日までに計算して保存した目印だけ出す
-    if (race.race_date < today) { show(race, s); continue; }
-    if (raceSignalStale(race, s, today) || (s && "conf" in s && s.conf == null)) pending.push(id);
+    if (raceSignalPending(ctx, race, s, today)) pending.push(id);
     else show(race, s);
   }
   return Response.json({ signals, pending, advice });

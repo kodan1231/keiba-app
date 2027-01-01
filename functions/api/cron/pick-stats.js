@@ -78,6 +78,9 @@ export async function onRequestPost(context) {
   if (advice != null && (advice.v !== BET_ADVICE_VERSION || !isMap(advice.jra) || !isMap(advice.nar) || JSON.stringify(advice).length > 50000)) {
     return jsonError("bet_advice の形が不正です", 400);
   }
+  // push: 中央の「推」の式(2027-01-01。_lib/push-pick.js の buildPushModel。省略可)
+  const push = advice?.push;
+  if (push != null && (!Array.isArray(push.w) || !push.w.length || !push.w.every(Number.isFinite) || !isMap(push.check))) return jsonError("bet_advice.push の形が不正です", 400);
   try {
     const saved = await savePickStats(context.env.DB, { marker: data.marker ?? null, stats });
     if (conf != null) await saveRaceConfidence(context.env.DB, { v: conf.v, w: conf.w, groups: conf.groups });
@@ -86,6 +89,7 @@ export async function onRequestPost(context) {
     if (review != null) await savePopularityReview(context.env.DB, review);
     if (advice != null) await saveBetAdviceTable(context.env.DB, { v: advice.v, races: Number(advice.races) || 0, jra: advice.jra, nar: advice.nar,
       graded: isMap(advice.graded) ? advice.graded : null, graded_races: Number(advice.graded_races) || 0, // graded: 中央の重賞だけの表(2026-12-25)
+      push: push ? { w: push.w, races: Number(push.races) || 0, check: push.check } : null,
       check: isMap(advice.check) ? advice.check : null }); // check: 選び方の確かめ(2026-12-29。前半で選び後半で買ったときの今までと新しい選び方の回収率・的中率)
     return Response.json({ ok: true, ...saved, confidence: conf != null, popularity: pop != null, popularity_review: review != null, bet_advice: advice != null });
   } catch (e) {

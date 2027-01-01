@@ -32,6 +32,7 @@ const B = {
   umaren: "馬連 仮想1位→仮想2〜4位",
   wide: "ワイド 仮想1位→仮想2〜4位", // 2026-12-29 ユーザー要望「券種はすべてからの選択でいい」(枠連は馬番から枠の組を作れないので入れない)
   // 下の3つは中央の重賞の表だけ。「総合・爆走・安定・展開」は裏で使う4頭(recommend-marks.js の pickRecommended。2026-12-31〜 画面の推奨馬は別の選び方の4つの役割)
+  wideBox: "ワイド 仮想1〜4位BOX", // 2027-01-01。中央の「推」のレースだけ(6点)
   umarenPicks: "馬連 仮想1位→仮想2〜4位と総合・爆走・安定・展開の馬",
   umatan: "馬単 仮想1位→仮想2〜4位",
   trio: "3連複 仮想1位軸→仮想2〜4位",
@@ -60,7 +61,9 @@ export const ADVICE_MAIN = {
 // table: 夜間の計算が作った表(buildAdviceTable の戻り値。省略・形が違えば ADVICE_MAIN の買い目だけを返し、過去の成績〈races・ret・plan〉は null)
 // 2026-12-25〜(ユーザー要望・仕様確認済み): 中央の重賞は表の graded(重賞だけで数えた同じ9つの組)を使う。その組が ADVICE_MIN_RACES 件未満
 // (または表に graded が無い)なら中央の表
-export function betAdviceOf({ local, graded = false, rough, confidence, table = null }) {
+// pushed・pushP(2027-01-01): 中央だけ。その日その競馬場の「推」に選ばれたレースか(functions/api/_lib/push-pick.js の choosePushes)と、当たる見込み。
+//   推なら買い目は「ワイド 仮想1〜4位BOX」1つ(重賞も)。過去の成績(plan)は同じ選び方で選んだレースのもの(table.push.check)
+export function betAdviceOf({ local, graded = false, rough, confidence, table = null, pushed = false, pushP = null }) {
   if (!rough || !confidence) return null;
   const sig = SIGS.includes(rough.level) ? rough.level : "";
   const conf = CONFS.includes(confidence.level) ? confidence.level : "";
@@ -79,6 +82,16 @@ export function betAdviceOf({ local, graded = false, rough, confidence, table = 
     const bets = c.bets.filter(([kind]) => B[kind]).map(([kind, ret, pts]) => ({ text: adviceBetText(kind, wide), ret, points: Math.max(1, Math.round(Number(pts) || 1)), kind }));
     // 実際の購入の回収率(2026-12-29〜。中央の重賞も中央の組)。status: "push"(推)|"ng"(非推奨)|null(無印)
     const actual = adviceActualOf(table.actual, area, sig, conf);
+    if (!local && pushed && actual?.status !== "ng") {
+      const ck = table.push?.check;
+      const ok = Number(ck?.races) > 0;
+      return {
+        ...base, graded_note: null, wide: ADVICE_WIDE, races: null, skip: null, actual, push: true, push_p: Number(pushP) > 0 ? Number(pushP) : null, pass: false,
+        bets: [{ text: B.wideBox, ret: null, points: 6, kind: "wideBox" }], shares: [1],
+        plan: ok ? { ret: ck.ret, hit: ck.hit, a: ck.a, b: ck.b, x3: ck.x3 ?? null, n: Number(ck.races) } : null,
+        computed_at: table.computed_at || null,
+      };
+    }
     return {
       ...base,
       wide,
@@ -126,7 +139,7 @@ export const BET_ADVICE_VERSION = 3;
 export const ADVICE_MIN_RACES = 150;
 export const ADVICE_SKIP_RET = 85;
 export const ADVICE_KINDS = Object.keys(B);
-const GRADED_KINDS = ADVICE_KINDS.filter((k) => !Object.values(ADVICE_MAIN).some((m) => m.kinds.includes(k))); // 重賞の表の候補(2026-12-31 も今までどおり。◎を軸にした買い目は重賞だけでは確かめていない)
+const GRADED_KINDS = ADVICE_KINDS.filter((k) => k !== "wideBox" && !Object.values(ADVICE_MAIN).some((m) => m.kinds.includes(k))); // 重賞の表の候補(2026-12-31 も今までどおり。◎を軸にした買い目は重賞だけでは確かめていない)
 export const ADVICE_SIGS = SIGS;
 export const ADVICE_CONFS = CONFS;
 // 相手の数(2026-12-25 ユーザー要望・試算で確認済み): ふつうは仮想2〜4位の3頭、中央の重賞の表は仮想2〜6位の5頭(ADVICE_GRADED_WIDE)。
@@ -148,6 +161,7 @@ export function adviceBetText(kind, wide = ADVICE_WIDE) {
 // 管理画面で選んだ利用者(おすすめの買い目どおりに買っている利用者)の実際の購入を組ごとに数えた回収率(functions/api/_lib/bet-advice-actual.js。
 // 表の actual に付けて読む)が ADVICE_PUSH_RET% 以上なら「推」、ADVICE_NG_RET% 未満なら「非推奨」、その間と購入の無い組は無印。
 // 以前(同じ日の午前)は表の試算で前半・後半のどちらかが100%未満の組を「見送り推奨」にしていたが、「推」が全体の約2%しか出ないためやめた
+// 2027-01-01〜 「推」をこの回収率で決めるのは地方だけ。中央の推は1日1競馬場で最大2レース(betAdviceOf の pushed)。「非推奨」は中央・地方とも同じ
 export const ADVICE_PUSH_RET = 90;
 export const ADVICE_NG_RET = 80;
 // 組のレースがこれより少なければ回収率にかかわらず無印(2026-12-31 ユーザー承認。17〜25レースの組が大きな的中1本で「推」になっていた)
@@ -158,7 +172,7 @@ export function adviceActualOf(actual, area, sig, conf) {
   if (!c || !(Number(c.a) > 0) || !(Number(c.n) > 0)) return null;
   const ret = Math.round((Number(c.p) / Number(c.a)) * 1000) / 10;
   const few = Number(c.n) < ADVICE_ACTUAL_MIN_RACES;
-  return { n: Number(c.n), ret, few, hit: Math.round((Number(c.hit) / Number(c.n)) * 1000) / 10, status: few ? null : ret >= ADVICE_PUSH_RET ? "push" : ret < ADVICE_NG_RET ? "ng" : null };
+  return { n: Number(c.n), ret, few, hit: Math.round((Number(c.hit) / Number(c.n)) * 1000) / 10, status: few ? null : ret >= ADVICE_PUSH_RET && area === "nar" ? "push" : ret < ADVICE_NG_RET ? "ng" : null };
 }
 const ORDERED_BETS = new Set(["umatan", "sanrentan"]);
 
@@ -345,7 +359,8 @@ export function adviceTableForClient(t) {
   const strip = (m) => Object.fromEntries(Object.entries(m).map(([k, c]) => { const o = { n: c.n, skip: c.skip || null, bets: c.bets }; if (c.wide) o.wide = c.wide; if (c.share) o.share = c.share; if (c.plan) o.plan = c.plan; return [k, o]; }));
   // actual(2026-12-29): 実際の購入の回収率の組(画面が出し直すときも「推」「非推奨」を同じに決めるため)
   return { v: t.v, computed_at: t.computed_at || null, jra: strip(t.jra), nar: strip(t.nar), graded: t.graded && typeof t.graded === "object" ? strip(t.graded) : null,
-    actual: t.actual?.cells ? { cells: t.actual.cells } : null };
+    actual: t.actual?.cells ? { cells: t.actual.cells } : null,
+    push: t.push?.check ? { check: t.push.check } : null };
 }
 
 export const ADVICE_BET_TEXT = B;
@@ -402,6 +417,11 @@ export function allocateAdviceBudget(budget, bets, sharesIn = null) {
 // wide(2026-12-25): 相手の仮想着順の数。3より大きければ finish26(仮想2〜6位)の先頭 wide 頭を使う(重賞の表。betAdviceOf の wide)
 // → { bet_type, method, combos: [[馬番…]] } | null(作れないとき)。順番の無い券種(馬連・3連複)は馬番の小さい順
 export function adviceBetCombos(kind, { axis, finish24 = [], finish26 = null, picks = [], index = [] }, wide = ADVICE_WIDE) {
+  if (kind === "wideBox") {
+    const numbers = [...new Set([axis, ...finish24].map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((x, y) => x - y);
+    if (numbers.length < 4) return null;
+    return { bet_type: "wide", method: "box", combos: numbers.flatMap((x, i) => numbers.slice(i + 1).map((y) => [x, y])), structure: { numbers } };
+  }
   if (kind === "tanPick" || kind === "stPick" || kind === "umatanPick") {
     const top = Number(picks?.[0]);
     if (!Number.isInteger(top) || top <= 0) return null;

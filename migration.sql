@@ -789,3 +789,8 @@ CREATE TABLE IF NOT EXISTS compute_leases (
   until INTEGER NOT NULL
 );
 INSERT INTO schema_migrations (name) VALUES ('compute_leases');
+
+-- @STEP: race_signals_push
+-- 中央の「推」(1日1競馬場で最大2レース。2027-01-01。_lib/push-pick.js)の見込みを目印と一緒に保存する列。列を足すだけで既存の行は書き換えない
+ALTER TABLE race_signals ADD COLUMN push_p REAL;
+INSERT INTO schema_migrations (name) VALUES ('race_signals_push');

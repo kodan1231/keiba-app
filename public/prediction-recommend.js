@@ -207,12 +207,14 @@ function paceAdviceHtml(a) {
   const shareText = (i) => (Array.isArray(a.shares) && a.shares.length > 1 ? `<span class="pace-advice-share">予算の${Math.round(a.shares[i] * 10)}割</span> ` : "");
   const bets = a.bets.map((b, i) => { const plan = adviceBetPlanText(b.kind, a.wide); return `<li>${shareText(i)}<b>${escapeHtml(b.text)}</b>${plan ? ` <span class="pace-advice-plan">${escapeHtml(plan)}</span>` : b.points > 1 ? `(約${b.points}点)` : ""}${b.ret == null ? "" : `<span class="ticket-sub"> 過去の回収率 ${b.ret}%${plan && b.points > 1 ? `(過去の平均 約${b.points}点)` : ""}</span>`}</li>`; }).join("");
   // 2026-12-31〜 予算の3倍以上戻ったレースの割合(plan.x3)。前半・後半は、過去のレースを日付順に半分に分けた古い方・新しい方
-  const planNote = a.plan ? `<p class="ticket-sub pace-advice-plan-note" title="前半・後半は、似た過去のレースを日付順に半分に分けた古い方・新しい方の回収率">${a.bets.length > 1 ? "この配分で" : ""}買ったときの過去の回収率 ${a.plan.ret}%・的中率 ${a.plan.hit}%${a.plan.x3 != null ? `・予算の3倍以上戻った率 ${a.plan.x3}%` : ""}(前半 ${a.plan.a}%・後半 ${a.plan.b}%)</p>`
+  const planNote = a.plan ? `<p class="ticket-sub pace-advice-plan-note" title="前半・後半は、似た過去のレースを日付順に半分に分けた古い方・新しい方の回収率">${a.plan.n ? `同じ選び方の推 ${a.plan.n}レースを` : a.bets.length > 1 ? "この配分で" : ""}買ったときの過去の回収率 ${a.plan.ret}%・的中率 ${a.plan.hit}%${a.plan.x3 != null ? `・予算の3倍以上戻った率 ${a.plan.x3}%` : ""}(前半 ${a.plan.a}%・後半 ${a.plan.b}%)</p>`
     : a.races == null ? `<p class="ticket-sub pace-advice-plan-note">過去の成績は、次の夜間の計算の後に出ます</p>` : "";
   // 実際の購入の回収率(2026-12-29〜。管理画面で選んだ利用者がおすすめの買い目どおりに買った結果を組ごとに数えた値)。90%以上は「推」、80%未満は「非推奨」(赤い枠)
   const act = a.actual;
   const actText = act ? `この組でおすすめの買い目どおりに買った実際の回収率 ${act.ret}%(${act.n}レース・的中 ${act.hit}%${act.few ? "。レースが少ないため推・非推奨は付けない" : ""})` : "";
-  const actualHtml = a.pass && act ? `<p class="pace-advice-pass"><b>非推奨</b><span>${escapeHtml(actText)}。${betAdviceModule?.ADVICE_NG_RET ?? 80}%を下回っています</span></p>`
+  // 中央の「推」(2027-01-01〜): その日その競馬場で、ワイド 仮想1〜4位BOXが当たる見込みの高い最大2レース
+  const actualHtml = a.push && a.bets[0]?.kind === "wideBox" ? `<p class="ticket-sub pace-advice-actual"><span class="race-signal-badge race-signal-advice">推</span> この日のこの競馬場で当たる見込みが高いレース(最大2つ)${a.push_p ? `。見込み ${Math.round(a.push_p * 100)}%` : ""}</p>`
+    : a.pass && act ? `<p class="pace-advice-pass"><b>非推奨</b><span>${escapeHtml(actText)}。${betAdviceModule?.ADVICE_NG_RET ?? 80}%を下回っています</span></p>`
     : act ? `<p class="ticket-sub pace-advice-actual">${a.push ? `<span class="race-signal-badge race-signal-advice">推</span> ` : ""}${escapeHtml(actText)}</p>` : "";
   const canBuy = !GUEST_VIEW && typeof window.addToCart === "function" && adviceBuyItems(a).length > 0;
   // このレースの最低額(全部の買い目を1点100円。2026-12-25 ユーザー要望)。予算がこれより少なければこの額で登録する
@@ -277,6 +279,7 @@ function adviceBetPlanText(kind, wide) {
   const n = adviceUsableCombos(it).combos.length;
   if (!n) return "";
   if (!it.structure) return `${it.combos[0][0]}番・${n}点`;
+  if (it.structure.numbers) return `${it.structure.numbers.join(",")}・${n}点`;
   return `軸 ${it.structure.axis.join(",")} → 相手 ${it.structure.partners.join(",")}・${n}点`;
 }
 function registerAdviceBets(btn) {
@@ -635,7 +638,7 @@ function paceTotalSectionHtml(entries) {
   // 硬・荒とおすすめの買い目(調整した印・仮想着順で出し直す。自信度はサーバーの標準の点のまま)
   const pickIdx = base.map(x => rows.indexOf(x));
   const rough = betAdviceModule && finishHorses ? betAdviceModule.roughnessOf(pickIdx, finishHorses) : rf.rough || null;
-  const advice = betAdviceModule ? betAdviceModule.betAdviceOf({ local: Boolean(rf.local), graded: Boolean(rf.graded_race), rough, confidence: rf.confidence, table: rf.advice_table || null }) : rf.advice || null;
+  const advice = betAdviceModule ? betAdviceModule.betAdviceOf({ local: Boolean(rf.local), graded: Boolean(rf.graded_race), rough, confidence: rf.confidence, table: rf.advice_table || null, pushed: Boolean(rf.push?.pushed), pushP: rf.push?.p ?? null }) : rf.advice || null;
   // レースシミュレーション(2026-12-22): 仮想着順(調整した並び)と脚質。描画は renderPace の後(setupRaceSim)
   raceSimInput = finishHorses && finishHorses.length === rf.horses.length ? {
     distance: selectedRace.distance, track: selectedRace.track, courseType: selectedRace.course_type, direction: selectedRace.course_direction, paceType: rf.pace_type,

@@ -17,7 +17,9 @@ import { tryComputeLease, releaseComputeLease, waitForComputed } from "./compute
 import { confidenceTotals, raceConfidenceOf, loadRaceConfidence } from "./race-confidence.js";
 import { runBatchInChunks } from "./http.js";
 import { popularityHistoryOf, popularityInputOf, popularityPedigreeOf, predictPopularity, predictFinish, loadPopularityModel } from "./popularity.js";
-import { storedConfOf } from "./bet-advice-marks.js";
+import { storedConfOf, isPushTarget, loadAdviceMarkContext, dayPushesOf } from "./bet-advice-marks.js";
+import { loadBetAdviceTable } from "./bet-advice-table.js";
+import { pushProbOf } from "./push-pick.js";
 import { loadNarGrades } from "./nar-grades.js";
 import { loadTransfer, loadTransferManual, transferOf } from "./jra-transfer.js";
 
@@ -321,7 +323,7 @@ export function raceSignalStale(race, saved, today = todayJst()) {
 // 戻り値: { signals: "" | "硬" | "荒", marks: JSON 文字列(racePicksOf。点数を出せなければ ""), confidence: raceConfidenceOfBody の戻り値(予想登録画面の自信度), rough: roughnessOf の戻り値 }
 // 読み取りは比率(主キーで最大3行)と自信度の式・予想人気の式(どちらも主キーで1行。2分使い回し)
 export async function signalsOfBody(db, race, body) {
-  if (!body.pace_type) return { signals: "", marks: "", confidence: null, rough: null };
+  if (!body.pace_type) return { signals: "", marks: "", confidence: null, rough: null, pushP: isPushTarget(race) ? 0 : null };
   const gradedMap = await loadGradedRaceMapCached(db);
   const graded = gradedRaceOf(gradedMap, race);
   const [weights, model] = await Promise.all([
@@ -334,8 +336,10 @@ export async function signalsOfBody(db, race, body) {
   const { popularity, finish } = popModel ? await popularityAndFinishOfBody(db, race, body, weights) : { popularity: null, finish: null };
   const picks = racePicksOf(body, weights, { popularity, finish });
   const rough = roughnessOf(pickIndexesOf(body, weights), finish?.horses);
+  // 中央の「推」の見込み(2027-01-01。push-pick.js。式はおすすめの買い目の表の push。2分使い回し)。地方・障害・式が無ければ null
+  const pushP = isPushTarget(race) ? pushProbOf((await loadBetAdviceTable(db).catch(() => null))?.push, finish?.calc?.s) : null;
   // noModel: 仮想着順の式がまだ無い(夜間の計算の前)。保存の計算日を空にして、次に一覧を開いたときに計算し直させる
-  return { signals: rough?.level || "", marks: picks.length ? JSON.stringify(picks) : "", confidence, rough, noModel: !popModel?.fin, weights };
+  return { signals: rough?.level || "", marks: picks.length ? JSON.stringify(picks) : "", confidence, rough, noModel: !popModel?.fin, weights, pushP };
 }
 
 // 予想人気・予想オッズの目安(2026-12-07。_lib/popularity.js。docs/design/screens.md「予想人気・予想オッズ」)。
@@ -357,8 +361,22 @@ export async function popularityAndFinishOfBody(db, race, body, weights) {
 
 // 推奨馬の印(列 marks。2026-11-10 @STEP: race_pick_records)も保存する。列がまだ無ければ(マイグレーション前)以前の形で保存する
 // 自信度(列 conf。2026-12-25 @STEP: race_signals_conf。馬券購入画面の「推」の組を決める)も保存する。列がまだ無ければ以前の形
-async function saveRaceSignal(db, race, { signals, marks, confidence, noModel = false }) {
+// 中央の「推」の見込み(列 push_p。2027-01-01 @STEP: race_signals_push)も同じ
+async function saveRaceSignal(db, race, { signals, marks, confidence, noModel = false, pushP = null }) {
   const args = [Number(race.id), race.race_date, raceSignalFingerprint(race), signals, noModel ? "" : todayJst()];
+  try {
+    await db
+      .prepare(
+        `INSERT INTO race_signals (race_id, race_date, fp, signals, computed_on, marks, conf, push_p) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(race_id) DO UPDATE SET race_date = excluded.race_date, fp = excluded.fp, signals = excluded.signals, computed_on = excluded.computed_on,
+           marks = excluded.marks, conf = excluded.conf, push_p = excluded.push_p`
+      )
+      .bind(...args, marks || null, storedConfOf(confidence), pushP)
+      .run();
+    return;
+  } catch (e) {
+    if (!/no column|no such column|has no column/i.test(String(e?.message || e))) throw e;
+  }
   try {
     await db
       .prepare(
@@ -405,6 +423,7 @@ export const BACKFILL_SIGNALS_MAX = 450;
 export async function backfillPastRaceSignals(db, items) {
   const levelById = new Map();
   const confById = new Map();
+  const pushById = new Map(); // 4つ目(2027-01-01): 中央の「推」の見込み(列 push_p)
   const CONF_OK = ["高", "中", "低", ""];
   for (const it of items) {
     const id = Number(it?.[0]);
@@ -412,6 +431,7 @@ export async function backfillPastRaceSignals(db, items) {
     const hasConf = it.length >= 3 && CONF_OK.includes(it[2]);
     if (it[1] === "硬" || it[1] === "荒" || (hasConf && it[1] === "")) levelById.set(id, it[1]);
     if (hasConf && levelById.has(id)) confById.set(id, it[2]);
+    if (confById.has(id) && Number.isFinite(it[3]) && it[3] >= 0 && it[3] <= 1) pushById.set(id, it[3]);
   }
   const ids = [...levelById.keys()];
   const today = todayJst();
@@ -426,6 +446,14 @@ export async function backfillPastRaceSignals(db, items) {
     .filter((r) => r.race_date < today && canScoreRace(r))
     .map((r) => {
       const id = Number(r.id);
+      if (pushById.has(id)) {
+        return db
+          .prepare(
+            `INSERT INTO race_signals (race_id, race_date, fp, signals, computed_on, conf, push_p) VALUES (?, ?, ?, ?, '', ?, ?)
+             ON CONFLICT(race_id) DO UPDATE SET race_date = excluded.race_date, fp = excluded.fp, signals = excluded.signals, conf = excluded.conf, push_p = excluded.push_p`
+          )
+          .bind(id, r.race_date, raceSignalFingerprint(r), levelById.get(id), confById.get(id), pushById.get(id));
+      }
       if (confById.has(id)) {
         return db
           .prepare(
@@ -508,9 +536,51 @@ export async function syncRaceSignal(db, race, body, computed = null) {
     const sameMarks = !saved || !("marks" in saved) || (saved.marks || "") === out.marks;
     // 自信度(conf。2026-12-25)も比べる。列がまだ無ければ比べない
     const sameConf = !saved || !("conf" in saved) || saved.conf === storedConfOf(out.confidence);
-    if (saved && saved.signals === out.signals && sameMarks && sameConf && saved.fp === raceSignalFingerprint(race)) return;
+    const samePush = !saved || !("push_p" in saved) || (saved.push_p ?? null) === (out.pushP ?? null);
+    if (saved && saved.signals === out.signals && sameMarks && sameConf && samePush && saved.fp === raceSignalFingerprint(race)) return;
     await saveRaceSignal(db, race, out);
   } catch (e) {
     console.error("race_signals sync failed (ignored)", e);
   }
+}
+
+// 保存した目印が計算待ちか(2027-01-01 に race-signals.js から切り出し。一覧と予想登録画面で同じ判定にする)。過去の日は計算し直さない。
+// 列を足す前の行(自信度 conf・中央の「推」の見込み push_p が NULL)も一度だけ計算し直す。push_p は式(table.push)があるときだけ
+export function raceSignalPending(ctx, race, s, today = todayJst()) {
+  if (race.race_date < today) return false;
+  if (raceSignalStale(race, s, today) || ("conf" in s && s.conf == null)) return true;
+  return Boolean(ctx?.table?.push) && "push_p" in s && s.push_p == null && isPushTarget(race);
+}
+
+// その日の保存済みの目印(id → 行)。表 race_signals が無ければ throw。列がまだ無ければ(マイグレーション前)有る列だけ
+export async function loadDaySignals(db, date) {
+  let last;
+  for (const cols of [", conf, push_p", ", conf", ""]) {
+    try {
+      const { results } = await db.prepare(`SELECT race_id, fp, signals, computed_on${cols} FROM race_signals WHERE race_date = ?`).bind(date).all();
+      return new Map((results || []).map((r) => [Number(r.race_id), r]));
+    } catch (e) {
+      if (!/no column|no such column|has no column/i.test(String(e?.message || e))) throw e;
+      last = e;
+    }
+  }
+  throw last;
+}
+
+// 予想登録画面: このレースが中央の「推」か → { pushed, p }。一覧と同じ材料・同じ判定(dayPushesOf)。
+// D1: その日の races(約90行)+ race_signals(約90行)。中央の平地だけ・同じ日は30秒使い回す。1日約500回開いても約9万行
+export async function racePushOf(db, race) {
+  if (!isPushTarget(race)) return { pushed: false, p: null };
+  const ctx = await loadAdviceMarkContext(db);
+  if (!ctx.table?.push) return { pushed: false, p: null };
+  const day = await memoizedKeyed(`race_pushes:${race.race_date}`, async () => {
+    const [saved, { results }] = await Promise.all([
+      loadDaySignals(db, race.race_date),
+      db.prepare(`SELECT ${RACE_FACTOR_COLUMNS} FROM races WHERE race_date = ?`).bind(race.race_date).all(),
+    ]);
+    const ids = dayPushesOf(ctx, (results || []).filter(canScoreRace), (id) => saved.get(id), (r, s) => raceSignalPending(ctx, r, s));
+    return new Map([...ids].map((id) => [id, saved.get(id)?.push_p ?? null]));
+  }, 30 * 1000);
+  const id = Number(race.id);
+  return { pushed: day.has(id), p: day.get(id) ?? null };
 }
