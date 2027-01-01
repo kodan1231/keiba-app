@@ -30,7 +30,7 @@ test("pushFeaturesOf・pushProbOf: 式が無ければ null、出せないレー�
 // 上位3頭の見込み t が高いほど当たる作り物のレース
 const rowsOf = (months) => months.flatMap((ym, m) => Array.from({ length: 400 }, (_, i) => {
   const t = (i % 20) / 20, hit = (Math.floor(i / 20) * 7) % 20 < t * 20;
-  return { id: m * 1000 + i, date: `${ym}-${String(1 + (i % 28)).padStart(2, "0")}`, day: `${ym}-${i % 28}|中山`, f: [1, 1.2, t], ret: hit ? 1 : 0, ng: false };
+  return { id: m * 1000 + i, date: `${ym}-${String(1 + (i % 28)).padStart(2, "0")}`, day: `${ym}-${i % 28}|中山`, f: [1, 1.2, t], hit, ret: hit ? 1 : 0, ng: false };
 }));
 
 test("fitPushModel・buildPushModel: 当たりやすいほど見込みが高く、成績はその月より前の式だけで数える", () => {
@@ -44,8 +44,11 @@ test("fitPushModel・buildPushModel: 当たりやすいほど見込みが高く�
   assert.ok(b.check.hit > 80);
   assert.equal(buildPushModel(rows.slice(0, 100)), null);
   // 最後の月の結果を変えても、それより前の月に選ぶレースは変わらない(数は同じ)
-  const flipped = rows.map((r) => (r.date.startsWith("2026-03") ? { ...r, ret: r.ret ? 0 : 1 } : r));
+  const flipped = rows.map((r) => (r.date.startsWith("2026-03") ? { ...r, hit: !r.hit, ret: r.ret ? 0 : 1 } : r));
   assert.equal(buildPushModel(flipped).check.races, b.check.races);
+  // 選び方は hit、成績は ret(推の買い目)で決まる
+  const other = buildPushModel(rows.map((r) => ({ ...r, ret: 0 })));
+  assert.deepEqual([other.w, other.check.races, other.check.hit], [b.w, b.check.races, 0]);
 });
 
 test("dayPushesOf: 中央の平地だけ。非推奨の組・自信度なし・式なしは選ばない", () => {

@@ -1,7 +1,8 @@
 // 中央の「推」(2027-01-01 ユーザー要望「推は1日1競馬場あたり1、2レース、かつおすすめの買い目で90%くらいは当たるレース」・仕様確認済み。
 // docs/design/screens.md「中央の推は1日1競馬場で最大2レース」)。
-// 仮想着順の点から「ワイド 仮想1〜4位BOXが当たる見込み」を出し、競馬場×日ごとに見込みの高い順で最大 PUSH_MAX レースを選ぶ。
+// 仮想着順の点から「ワイド 仮想1〜4位BOXが当たる(1〜4位のうち2頭以上が3着以内に来る)見込み」を出し、競馬場×日ごとに見込みの高い順で最大 PUSH_MAX レースを選ぶ。
 // 見込みが PUSH_MIN 未満のレースと非推奨の組(実際の購入の回収率が80%未満)は選ばない(0レースの日もある)。
+// 買い目は「馬連 仮想1位→仮想2〜4位」(public/bet-advice.js の ADVICE_PUSH_KIND。同じ日にワイドBOXから変更。選び方の物差しはワイドBOXのまま)。
 // 式は夜間の計算(scripts/pace-nightly.mjs 2a)が作り、おすすめの買い目の表(app_settings の bet_advice)の push に入れる。
 // 見込みは目印と一緒に race_signals の列 push_p に保存する(@STEP: race_signals_push)。地方は今までどおり(組の回収率)。DB は使わない
 export const PUSH_MAX = 2;
@@ -68,16 +69,16 @@ export function choosePushes(rows) {
   return out;
 }
 
-// 夜間の計算: 中央のレースの行から式と成績を作る。rows: [{ id, date, day, f, ret: 購入1円あたりの払戻, ng }]
+// 夜間の計算: 中央のレースの行から式と成績を作る。rows: [{ id, date, day, f, hit: 選び方の物差しが当たったか, ret: 推の買い目の購入1円あたりの払戻, ng }]
 // → { w, races, check } | null。check は、月ごとにその月より前だけで式を作って選んだときの成績(recent は後ろ半分の日付)
 export function buildPushModel(rows) {
   const list = [...(rows || [])].filter((r) => r.f).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
-  const w = fitPushModel(list.map((r) => ({ f: r.f, hit: r.ret > 0 })));
+  const w = fitPushModel(list);
   if (!w) return null;
   const got = [];
   const days = new Set();
   for (const ym of [...new Set(list.map((r) => r.date.slice(0, 7)))]) {
-    const m = fitPushModel(list.filter((r) => r.date.slice(0, 7) < ym).map((r) => ({ f: r.f, hit: r.ret > 0 })));
+    const m = fitPushModel(list.filter((r) => r.date.slice(0, 7) < ym));
     if (!m) continue;
     const month = list.filter((r) => r.date.slice(0, 7) === ym);
     month.forEach((r) => days.add(r.day));

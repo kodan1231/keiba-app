@@ -212,8 +212,8 @@ function paceAdviceHtml(a) {
   // 実際の購入の回収率(2026-12-29〜。管理画面で選んだ利用者がおすすめの買い目どおりに買った結果を組ごとに数えた値)。90%以上は「推」、80%未満は「非推奨」(赤い枠)
   const act = a.actual;
   const actText = act ? `この組でおすすめの買い目どおりに買った実際の回収率 ${act.ret}%(${act.n}レース・的中 ${act.hit}%${act.few ? "。レースが少ないため推・非推奨は付けない" : ""})` : "";
-  // 中央の「推」(2027-01-01〜): その日その競馬場で、ワイド 仮想1〜4位BOXが当たる見込みの高い最大2レース
-  const actualHtml = a.push && a.bets[0]?.kind === "wideBox" ? `<p class="ticket-sub pace-advice-actual"><span class="race-signal-badge race-signal-advice">推</span> この日のこの競馬場で当たる見込みが高いレース(最大2つ)${a.push_p ? `。見込み ${Math.round(a.push_p * 100)}%` : ""}</p>`
+  // 中央の「推」(2027-01-01〜): その日その競馬場で、仮想1〜4位のうち2頭以上が3着以内に来る見込みの高い最大2レース(買い目は馬連。見込みは馬連の的中の見込みではない)
+  const actualHtml = a.push && a.push_top ? `<p class="ticket-sub pace-advice-actual"><span class="race-signal-badge race-signal-advice">推</span> この日のこの競馬場で、仮想1〜4位が上位に来やすいレース(最大2つ)${a.push_p ? `。うち2頭以上が3着以内に来る見込み ${Math.round(a.push_p * 100)}%` : ""}</p>`
     : a.pass && act ? `<p class="pace-advice-pass"><b>非推奨</b><span>${escapeHtml(actText)}。${betAdviceModule?.ADVICE_NG_RET ?? 80}%を下回っています</span></p>`
     : act ? `<p class="ticket-sub pace-advice-actual">${a.push ? `<span class="race-signal-badge race-signal-advice">推</span> ` : ""}${escapeHtml(actText)}</p>` : "";
   const canBuy = !GUEST_VIEW && typeof window.addToCart === "function" && adviceBuyItems(a).length > 0;

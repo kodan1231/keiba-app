@@ -21,7 +21,7 @@ table.actual = actual;
 test("adviceMarkOf: 実際の購入の回収率が90%以上の組だけ買い目の文を返す", () => {
   const ctx = { on: new Set(), table, gradedMap: null };
   assert.equal(adviceMarkOf(ctx, jraRace, "", "中"), null); // 中央は選ばれたレースだけ(2027-01-01)
-  assert.equal(adviceMarkOf(ctx, jraRace, "", "中", true), "ワイド 仮想1〜4位BOX");
+  assert.equal(adviceMarkOf(ctx, jraRace, "", "中", true), "馬連 仮想1位→仮想2〜4位");
   assert.equal(adviceMarkOf(ctx, jraRace, "硬", "高", true), null); // 70% は非推奨
   assert.equal(adviceMarkOf(ctx, narRace, "", "低"), "複勝 仮想1位");
   assert.equal(adviceMarkOf(ctx, narRace, "", "中"), null); // 85% は無印
@@ -33,10 +33,10 @@ test("adviceMarkOf: 実際の購入の回収率が90%以上の組だけ買い目
   assert.equal(adviceMarkOf({ ...ctx, table: { ...table, actual: null } }, narRace, "", "低"), null);
 });
 
-test("adviceMarkOf: 中央の重賞も、選ばれたレースだけワイドBOX(2027-01-01)", () => {
+test("adviceMarkOf: 中央の重賞も、選ばれたレースだけ馬連 仮想1位→仮想2〜4位(2027-01-01)", () => {
   const ctx = { on: new Set(), table, gradedMap: null };
   assert.equal(adviceMarkOf(ctx, gRace, "", "中"), null);
-  assert.equal(adviceMarkOf(ctx, gRace, "", "中", true), "ワイド 仮想1〜4位BOX");
+  assert.equal(adviceMarkOf(ctx, gRace, "", "中", true), "馬連 仮想1位→仮想2〜4位");
 });
 
 test("adviceMarkKey・storedConfOf", () => {

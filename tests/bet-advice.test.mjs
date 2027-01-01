@@ -310,7 +310,11 @@ test("adviceActualOf・betAdviceOf: 実際の購入の回収率が90%以上は�
   const of = (local, sig, graded = false, pushed = true) => ba.betAdviceOf({ local, graded, rough: { level: sig }, confidence: { level: "" }, table, pushed });
   assert.equal(of(false, "荒", false, false).push, false);
   assert.equal(of(false, "").push, false); // 非推奨が先
-  assert.deepEqual(of(false, "荒").bets.map((b) => b.kind), ["wideBox"]);
+  assert.deepEqual(of(false, "荒").bets.map((b) => b.kind), ["umaren"]);
+  // 過去の成績は、今の買い目で数えた値だけ出す
+  const planOf = (kind) => ba.betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" }, table: { ...table, push: { check: { kind, races: 10, hit: 46.7, ret: 91.5, a: 1, b: 2 } } }, pushed: true }).plan;
+  assert.equal(planOf("umaren").hit, 46.7);
+  assert.equal(planOf(undefined), null);
   assert.equal(of(false, "荒").push, true);
   assert.equal(of(false, "荒").pass, false);
   assert.equal(of(false, "").pass, true);

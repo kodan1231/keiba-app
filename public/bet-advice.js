@@ -32,7 +32,7 @@ const B = {
   umaren: "馬連 仮想1位→仮想2〜4位",
   wide: "ワイド 仮想1位→仮想2〜4位", // 2026-12-29 ユーザー要望「券種はすべてからの選択でいい」(枠連は馬番から枠の組を作れないので入れない)
   // 下の3つは中央の重賞の表だけ。「総合・爆走・安定・展開」は裏で使う4頭(recommend-marks.js の pickRecommended。2026-12-31〜 画面の推奨馬は別の選び方の4つの役割)
-  wideBox: "ワイド 仮想1〜4位BOX", // 2027-01-01。中央の「推」のレースだけ(6点)
+  wideBox: "ワイド 仮想1〜4位BOX", // 2027-01-01。中央の「推」のレースを選ぶ物差し(functions/api/_lib/push-pick.js)。買い目としては使わない(同じ日に馬連へ変更)
   umarenPicks: "馬連 仮想1位→仮想2〜4位と総合・爆走・安定・展開の馬",
   umatan: "馬単 仮想1位→仮想2〜4位",
   trio: "3連複 仮想1位軸→仮想2〜4位",
@@ -62,7 +62,7 @@ export const ADVICE_MAIN = {
 // 2026-12-25〜(ユーザー要望・仕様確認済み): 中央の重賞は表の graded(重賞だけで数えた同じ9つの組)を使う。その組が ADVICE_MIN_RACES 件未満
 // (または表に graded が無い)なら中央の表
 // pushed・pushP(2027-01-01): 中央だけ。その日その競馬場の「推」に選ばれたレースか(functions/api/_lib/push-pick.js の choosePushes)と、当たる見込み。
-//   推なら買い目は「ワイド 仮想1〜4位BOX」1つ(重賞も)。過去の成績(plan)は同じ選び方で選んだレースのもの(table.push.check)
+//   推なら買い目は ADVICE_PUSH_KIND 1つ(重賞も)。過去の成績(plan)は同じ選び方で選んだレースのもの(table.push.check。別の買い目で数えた値なら出さない)
 export function betAdviceOf({ local, graded = false, rough, confidence, table = null, pushed = false, pushP = null }) {
   if (!rough || !confidence) return null;
   const sig = SIGS.includes(rough.level) ? rough.level : "";
@@ -84,10 +84,10 @@ export function betAdviceOf({ local, graded = false, rough, confidence, table = 
     const actual = adviceActualOf(table.actual, area, sig, conf);
     if (!local && pushed && actual?.status !== "ng") {
       const ck = table.push?.check;
-      const ok = Number(ck?.races) > 0;
+      const ok = Number(ck?.races) > 0 && ck.kind === ADVICE_PUSH_KIND;
       return {
-        ...base, graded_note: null, wide: ADVICE_WIDE, races: null, skip: null, actual, push: true, push_p: Number(pushP) > 0 ? Number(pushP) : null, pass: false,
-        bets: [{ text: B.wideBox, ret: null, points: 6, kind: "wideBox" }], shares: [1],
+        ...base, graded_note: null, wide: ADVICE_WIDE, races: null, skip: null, actual, push: true, push_top: true, push_p: Number(pushP) > 0 ? Number(pushP) : null, pass: false,
+        bets: [{ text: adviceBetText(ADVICE_PUSH_KIND), ret: null, points: 3, kind: ADVICE_PUSH_KIND }], shares: [1],
         plan: ok ? { ret: ck.ret, hit: ck.hit, a: ck.a, b: ck.b, x3: ck.x3 ?? null, n: Number(ck.races) } : null,
         computed_at: table.computed_at || null,
       };
@@ -139,6 +139,8 @@ export const BET_ADVICE_VERSION = 3;
 export const ADVICE_MIN_RACES = 150;
 export const ADVICE_SKIP_RET = 85;
 export const ADVICE_KINDS = Object.keys(B);
+// 中央の「推」のレースの買い目(2027-01-01 ユーザー指定「馬連で1着から2〜4着へ流す」。3点。最初の版は wideBox だった)
+export const ADVICE_PUSH_KIND = "umaren";
 const GRADED_KINDS = ADVICE_KINDS.filter((k) => k !== "wideBox" && !Object.values(ADVICE_MAIN).some((m) => m.kinds.includes(k))); // 重賞の表の候補(2026-12-31 も今までどおり。◎を軸にした買い目は重賞だけでは確かめていない)
 export const ADVICE_SIGS = SIGS;
 export const ADVICE_CONFS = CONFS;

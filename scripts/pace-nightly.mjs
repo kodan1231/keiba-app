@@ -652,8 +652,9 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
           // 重賞は相手を仮想2〜6位にした払戻も数える(2026-12-25。重賞の表で使う)
           const graded = !row.local && jraGradedIds.has(Number(row.id));
           const returns = ba.adviceReturnsOf(r, pay);
-          if (!row.local && race?.course_type !== "障害" && returns.wideBox) {
-            pushRows.push({ id: Number(row.id), date: String(race.race_date), day: `${race.race_date}|${race.track}`, f: pushFeaturesOf(fin.calc?.s), ret: returns.wideBox.ret / (returns.wideBox.pts * 100), ng: ba.adviceActualOf(actualNow, "jra", rough.level, conf)?.status === "ng" });
+          if (!row.local && race?.course_type !== "障害" && returns.wideBox && returns[ba.ADVICE_PUSH_KIND]) {
+            const bet = returns[ba.ADVICE_PUSH_KIND]; // 推の買い目。選ぶ物差し(hit)はワイド 仮想1〜4位BOX
+            pushRows.push({ id: Number(row.id), date: String(race.race_date), day: `${race.race_date}|${race.track}`, f: pushFeaturesOf(fin.calc?.s), hit: returns.wideBox.ret > 0, ret: bet.ret / (bet.pts * 100), ng: ba.adviceActualOf(actualNow, "jra", rough.level, conf)?.status === "ng" });
           }
           rows.push({ local: row.local, graded, sig: rough.level, conf, date: race?.race_date || "", returns, returns_wide: graded ? ba.adviceReturnsOf(r, pay, ba.ADVICE_GRADED_WIDE) : null });
         }
@@ -661,6 +662,7 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
         if (betAdvice) {
           betAdvice.push = buildPushModel(pushRows);
           const c = betAdvice.push?.check;
+          if (c) c.kind = ba.ADVICE_PUSH_KIND; // どの買い目で数えた成績か
           console.log(c ? `中央の推: ${pushRows.length}レースで式を作った。月ごとにその月より前の式で選ぶと ${c.races}レース(1日1競馬場 ${(c.races / c.days).toFixed(2)})・的中 ${c.hit}%・回収率 ${c.ret}%(前半 ${c.a}%・後半 ${c.b}%)` : `中央の推: 式を作れなかった(${pushRows.length}レース)`);
         }
         pushModel = betAdvice?.push || null;
