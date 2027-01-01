@@ -228,9 +228,9 @@ function paceAdviceHtml(a) {
 }
 
 // ---- おすすめの買い目をかごへ入れる(2026-12-23。docs/design/screens.md「おすすめの買い目」) ----
-// 並んでいる買い目を全部、券種ごとに別のまとまりで 1点100円(かごで変える)。2026-12-31〜 中央は「単勝 ◎+3連単 ◎1着→仮想上位4頭」、地方は「単勝 ◎+馬単 ◎→指数上位3頭」。中央の重賞の表は軸が仮想1位、相手は仮想2〜6位(と推奨馬)。取消の馬は除く
+// 並んでいる買い目を全部、券種ごとに別のまとまりで 1点100円(かごで変える)。2026-12-31〜 中央は「単勝 ◎+3連単 ◎1着→仮想上位4頭」、地方は「単勝 ◎+馬単 ◎→〇▲☆」。中央の重賞の表は軸が仮想1位、相手は仮想2〜6位。取消の馬は除く
 // 2026-12-25〜 重賞の表を使ったときは相手を仮想2〜6位(おすすめの買い目の wide)
-let paceAdviceBuy = null; // 最後に描いた { axis, finish24, finish26, picks, index }
+let paceAdviceBuy = null; // 最後に描いた { axis, finish24, finish26, picks, roles }
 function adviceBuyItems(a) {
   if (!a || !Array.isArray(a.bets) || !paceAdviceBuy || !betAdviceModule?.adviceBetCombos) return [];
   return a.bets.map((b) => (b.kind ? betAdviceModule.adviceBetCombos(b.kind, paceAdviceBuy, a.wide) : null)).filter(Boolean);
@@ -661,7 +661,7 @@ function paceTotalSectionHtml(entries) {
     finish24: byRank.slice(1).map(o => o.x.e.horse_number),
     finish26: byRank6.slice(1).map(o => o.x.e.horse_number), // 仮想2〜6位(重賞の表の相手。2026-12-25)
     picks: base.map(x => x.e.horse_number),
-    index: betAdviceModule?.adviceIndexOrder ? betAdviceModule.adviceIndexOrder(rows.map(x => x.e.horse_number), rows.map(x => x.total)) : [], // 地方の馬単の相手(2026-12-31)
+    roles: roles.map(x => x?.e.horse_number ?? null), // 画面の印 ◎〇▲☆。地方の馬単の相手(2027-01-01)
   } : null;
   paceRecommendForApply = {
     finish: byRank.map(o => ({ horse_number: o.x.e.horse_number, rank: o.r })),

@@ -26,7 +26,7 @@ const CONFS = ["高", "", "低"]; // 自信度の無印(中)は ""
 const B = {
   tanPick: "単勝 ◎", // 2026-12-31。推奨馬の◎(総合)
   stPick: "3連単 ◎1着→仮想上位4頭", // 2026-12-31。相手は◎を除いた仮想着順の上位4頭(12点)
-  umatanPick: "馬単 ◎→指数上位3頭", // 2026-12-31。相手は◎を除いた「軸指数+相手指数」の上位3頭
+  umatanPick: "馬単 ◎→〇▲☆", // 2026-12-31。2027-01-01〜 相手は画面の印の〇▲☆(該当なしは除く。以前は指数の上位3頭)
   tan: "単勝 仮想1位",
   fuku: "複勝 仮想1位",
   umaren: "馬連 仮想1位→仮想2〜4位",
@@ -48,6 +48,7 @@ const FEW = "過去のレースが少ない";
 // 同じ日にさらに変更(ユーザー要望「中央と地方は明確に成績が異なる」「地方は馬単で良さげ」「◎が1着だった時の回収率を上げるのが目的なので三連単で◎→仮想順位4着までを入れる」):
 // 単勝 ◎ 7割に、◎が勝ったときの上積みを3割足す。中央は3連単(12点なので1点100円に要る1,200円 = 4,000円の3割)、地方は馬単(3点)。
 // 学習に使っていないレースで、3連単 ◎1着→仮想上位4頭 89.9%(払戻の大きい10レースを除くと 54.8%)、馬単 ◎→指数上位3頭 92.5%(同 75.1%)、単勝 ◎ 中央 86.0%・地方 84.9%
+// 2027-01-01〜 買い目に使うのは仮想着順の順位か画面の印だけ(ユーザー指定)。地方の馬単の相手を指数の上位3頭から〇▲☆にした(同じ試算で 82.9%)
 export const ADVICE_MAIN_KIND = "tanPick";
 export const ADVICE_MAIN = {
   jra: { kinds: [ADVICE_MAIN_KIND, "stPick"], share: [0.7, 0.3], points: [1, 12] },
@@ -135,13 +136,15 @@ export function adviceSharesOf(cell, n) {
 // 2026-12-29〜 選び方は choosePortfolio(1つか2つの買い目と予算の配分を、前半・後半の小さい方の回収率+的中率で選ぶ)。見送りの判断は選んだ配分の回収率
 // 2026-12-31〜 中央・地方は買い目を選ばず ADVICE_MAIN_KIND(単勝 ◎)に固定し、組ごとの過去の成績だけを数える(版 2)。選ぶのは中央の重賞の表だけ
 // 版 3(同じ日): 固定する買い目を ADVICE_MAIN(中央 単勝+3連単・地方 単勝+馬単)に
-export const BET_ADVICE_VERSION = 3;
+export const BET_ADVICE_VERSION = 4; // 4(2027-01-01): 地方の馬単の相手を〇▲☆に、重賞の候補から裏の4頭を使う買い目を外した
 export const ADVICE_MIN_RACES = 150;
 export const ADVICE_SKIP_RET = 85;
 export const ADVICE_KINDS = Object.keys(B);
 // 中央の「推」のレースの買い目(2027-01-01 ユーザー指定「馬連で1着から2〜4着へ流す」。3点。最初の版は wideBox だった)
 export const ADVICE_PUSH_KIND = "umaren";
-const GRADED_KINDS = ADVICE_KINDS.filter((k) => k !== "wideBox" && !Object.values(ADVICE_MAIN).some((m) => m.kinds.includes(k))); // 重賞の表の候補(2026-12-31 も今までどおり。◎を軸にした買い目は重賞だけでは確かめていない)
+// 画面に出さない裏の4頭を使う買い目。おすすめには使わない(2027-01-01 ユーザー指定「予想着順の順位か、印しか買い目に使わない」。scripts/analysis の比べ用に作り方だけ残す)
+const HIDDEN_KINDS = ["umarenPicks", "st3", "stPicks"];
+const GRADED_KINDS = ADVICE_KINDS.filter((k) => k !== "wideBox" && !HIDDEN_KINDS.includes(k) && !Object.values(ADVICE_MAIN).some((m) => m.kinds.includes(k))); // 重賞の表の候補(2026-12-31 も今までどおり。◎を軸にした買い目は重賞だけでは確かめていない)
 export const ADVICE_SIGS = SIGS;
 export const ADVICE_CONFS = CONFS;
 // 相手の数(2026-12-25 ユーザー要望・試算で確認済み): ふつうは仮想2〜4位の3頭、中央の重賞の表は仮想2〜6位の5頭(ADVICE_GRADED_WIDE)。
@@ -183,21 +186,15 @@ export function isAdviceTable(t) {
 }
 
 // 1レースの軸・相手。pickIdx: 推奨馬の4頭の出走馬の並びでの位置(◎〇△★の順)、finishHorses: 仮想着順の horses(出走馬の並び)、
-// numbers: 出走馬の並びの馬番 → { axis, finish24, finish26, picks, index } | null(仮想1位が無い)。finish26: 仮想2〜6位(重賞の表の相手。2026-12-25)
-// totals(2026-12-31): 出走馬の並びの「軸指数+相手指数」。index はその高い順の馬番(地方の馬単の相手。省略時は空)
-export function adviceRaceOf(pickIdx, finishHorses, numbers, totals = null) {
+// numbers: 出走馬の並びの馬番 → { axis, finish24, finish26, picks, roles } | null(仮想1位が無い)。finish26: 仮想2〜6位(重賞の表の相手。2026-12-25)
+// opt.roles(2027-01-01): 画面の印 ◎〇▲☆ の出走馬の並びでの位置(recommend-marks.js の pickRoles の戻り値。該当なしは null)→ roles はその馬番(地方の馬単の相手。省略時は空)
+export function adviceRaceOf(pickIdx, finishHorses, numbers, { roles = null } = {}) {
   if (!Array.isArray(finishHorses) || !Array.isArray(numbers)) return null;
   const at = (rank) => { const i = finishHorses.findIndex((h) => Number(h?.rank) === rank); return i >= 0 ? Number(numbers[i]) : null; };
   const axis = at(1);
   if (!(axis > 0)) return null;
   const finish26 = [2, 3, 4, 5, 6].map(at).filter((n) => n > 0);
-  return { axis, finish24: [2, 3, 4].map(at).filter((n) => n > 0), finish26, picks: (pickIdx || []).map((i) => Number(numbers[i])), index: adviceIndexOrder(numbers, totals) }; // 番号の無い馬も詰めない(先頭がいつも◎。相手にするときは adviceBetCombos が除く)
-}
-
-// 「軸指数+相手指数」の高い順の馬番(同じ点は出走馬の並び順)。画面(その日の傾向で調整した指数)と夜間の計算で共用
-export function adviceIndexOrder(numbers, totals) {
-  if (!Array.isArray(totals) || !Array.isArray(numbers)) return [];
-  return numbers.map((n, i) => [Number(n), Number(totals[i])]).filter(([n, t]) => n > 0 && Number.isFinite(t)).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+  return { axis, finish24: [2, 3, 4].map(at).filter((n) => n > 0), finish26, picks: (pickIdx || []).map((i) => Number(numbers[i])), roles: (roles || []).map((i) => (i == null ? null : Number(numbers[i]))) }; // 番号の無い馬も詰めない(先頭がいつも◎。相手にするときは adviceBetCombos が除く)
 }
 
 // 1レースの買い目(B の全種類)の払戻。payouts: races.payouts(JSON を解いたもの)→ { kind: { pts, ret } }(ret は100円あたりの払戻の合計。
@@ -235,7 +232,7 @@ export function buildAdviceTable(rows) {
     c.n++;
     const m = {}; // 種類 → 予算1円あたりの払戻(2026-12-29。組み合わせと配分を選ぶため)
     for (const [kind, v] of Object.entries(returns || {})) {
-      if (!B[kind] || !(v?.pts > 0)) continue;
+      if (!B[kind] || HIDDEN_KINDS.includes(kind) || !(v?.pts > 0)) continue;
       const b = (c.b[kind] ||= { r: 0, pts: 0, ret: 0, hit: 0, top: [] });
       b.r++;
       b.pts += v.pts;
@@ -413,12 +410,12 @@ export function allocateAdviceBudget(budget, bets, sharesIn = null) {
 
 // 「買い目を登録」(2026-12-23 ユーザー要望): おすすめの買い目の種類(betAdviceOf の bets[].kind)から、かごに入れる組み合わせを作る。
 // 2026-12-31〜 tanPick(単勝 ◎)・stPick(3連単)・umatanPick(馬単)は仮想1位でなく picks の先頭(◎)を軸(1着)にする。
-// 相手は、stPick が仮想着順(axis・finish26)の上位から◎を除いた4頭、umatanPick が index(軸指数+相手指数の高い順)から◎を除いた3頭。
+// 相手は、stPick が仮想着順(axis・finish26)の上位から◎を除いた4頭、umatanPick が roles(画面の印)の〇▲☆(該当なしは除く)。
 // axis: 仮想1位の馬番、finish24: 仮想2〜4位の馬番、picks: 推奨馬の4頭(◎〇△★の順)の馬番。取消の馬は渡す前に除くこと。
 // 相手: 仮想2〜4位(と、種類によって推奨馬4頭・◎〇△)から軸を除いた馬。
 // wide(2026-12-25): 相手の仮想着順の数。3より大きければ finish26(仮想2〜6位)の先頭 wide 頭を使う(重賞の表。betAdviceOf の wide)
 // → { bet_type, method, combos: [[馬番…]] } | null(作れないとき)。順番の無い券種(馬連・3連複)は馬番の小さい順
-export function adviceBetCombos(kind, { axis, finish24 = [], finish26 = null, picks = [], index = [] }, wide = ADVICE_WIDE) {
+export function adviceBetCombos(kind, { axis, finish24 = [], finish26 = null, picks = [], roles = [] }, wide = ADVICE_WIDE) {
   if (kind === "wideBox") {
     const numbers = [...new Set([axis, ...finish24].map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((x, y) => x - y);
     if (numbers.length < 4) return null;
@@ -428,7 +425,7 @@ export function adviceBetCombos(kind, { axis, finish24 = [], finish26 = null, pi
     const top = Number(picks?.[0]);
     if (!Number.isInteger(top) || top <= 0) return null;
     if (kind === "tanPick") return { bet_type: "tan", method: "normal", combos: [[top]] };
-    const from = kind === "stPick" ? [axis, ...(finish26 || finish24)] : index || [];
+    const from = kind === "stPick" ? [axis, ...(finish26 || finish24)] : (roles || []).slice(1);
     const mate = [...new Set(from.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== top))].slice(0, kind === "stPick" ? 4 : 3);
     const combos = kind === "stPick" ? mate.flatMap((x) => mate.filter((y) => y !== x).map((y) => [top, x, y])) : mate.map((x) => [top, x]);
     if (!combos.length) return null;

@@ -234,6 +234,11 @@ export function computePickStats({ races, results, records = new Map(), horseInf
   return { v: PICK_STATS_VERSION, races: pending.length, recorded: pending.filter((p) => p.rec).length, pending, confidence_rows: confidenceRows, popularity_rows: popularityRows };
 }
 
+// 式の材料(popularityInputOf の並び)から画面の印 ◎〇▲☆ の位置を出す。夜間のおすすめの買い目の表(scripts/pace-nightly.mjs)と共用(2027-01-01 切り出し)
+export function rolesOfInputs(hon, inputs, numbers, pop, fin) {
+  return pickRoles(hon, inputs.map((x, i) => ({ horse_number: numbers[i], pace: x.f[PACE_AT], rank: fin?.[i]?.rank, pop: pop?.[i]?.rank, odds: pop?.[i]?.odds })));
+}
+
 // 役割ごとの的中と払戻を数える(2026-12-31)。役割には予想人気・仮想着順が要るので、同じ回の式(model。popularity_model と同じ形)ができてから呼ぶ。
 // stats: computePickStats の戻り値 → 保存する形 { v, races, recorded, cells, combo_cells }。model が無ければ◎だけ数える
 export function finishPickStats(stats, model, { onRace = null } = {}) {
@@ -244,7 +249,7 @@ export function finishPickStats(stats, model, { onRace = null } = {}) {
     if (!numbers) {
       const pop = model ? predictPopularity(model, cur.inputs, { local: isLocalRace(race) }) : null;
       const fin = model ? predictFinish(model, cur.inputs, race)?.horses : null;
-      const roles = pickRoles(cur.hon, cur.inputs.map((x, i) => ({ horse_number: cur.numbers[i], pace: x.f[PACE_AT], rank: fin?.[i]?.rank, pop: pop?.[i]?.rank, odds: pop?.[i]?.odds })));
+      const roles = rolesOfInputs(cur.hon, cur.inputs, cur.numbers, pop, fin);
       numbers = roles.map((i) => (i == null ? null : cur.numbers[i]));
     }
     if (onRace) onRace(race, src, numbers);

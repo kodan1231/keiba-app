@@ -629,7 +629,8 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
     try {
       const ba = await import("../public/bet-advice.js");
       const actualNow = await (await import("../functions/api/_lib/bet-advice-actual.js")).readAdviceActual(d1).catch(() => null); // 非推奨の組(設定の1行)
-      const { predictFinish } = await import("../functions/api/_lib/popularity.js");
+      const { predictFinish, predictPopularity } = await import("../functions/api/_lib/popularity.js");
+      const { rolesOfInputs } = await import("../functions/api/_lib/pick-stats.js");
       const { raceConfidenceOf } = await import("../functions/api/_lib/race-confidence.js");
       const finModel = popularity?.fin ? popularity : savedPopularity;
       const confModel = confidence || (await loadRaceConfidence(d1).catch(() => null));
@@ -647,7 +648,10 @@ async function runPickStats({ races, results, marker, history, savedPopularity, 
           const fin = predictFinish(finModel, row.horses.map((h) => h.input), race);
           const fh = fin?.horses;
           const rough = ba.roughnessOf(row.pick_idx, fh);
-          const r = rough && ba.adviceRaceOf(row.pick_idx, fh, row.horses.map((h) => h.hn), row.horses.map((h) => h.input.ax + h.input.pa));
+          const numbers = row.horses.map((h) => h.hn), inputs = row.horses.map((h) => h.input);
+          // 画面の印(◎〇▲☆)は地方の馬単の相手だけに使う(2027-01-01)
+          const roles = rough && row.local ? rolesOfInputs(row.pick_idx[0], inputs, numbers, predictPopularity(finModel, inputs, { local: true }), fh) : null;
+          const r = rough && ba.adviceRaceOf(row.pick_idx, fh, numbers, { roles });
           if (!r) continue;
           // 重賞は相手を仮想2〜6位にした払戻も数える(2026-12-25。重賞の表で使う)
           const graded = !row.local && jraGradedIds.has(Number(row.id));

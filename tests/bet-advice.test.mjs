@@ -9,7 +9,7 @@ test("betAdviceOf: 表が無ければ全18組とも中央は単勝+3連単・地
     assert.equal(a.sig, level);
     assert.equal(a.conf, c);
     assert.deepEqual(a.bets, [{ text: "単勝 ◎", ret: null, points: 1, kind: "tanPick" }, local
-      ? { text: "馬単 ◎→指数上位3頭", ret: null, points: 3, kind: "umatanPick" } : { text: "3連単 ◎1着→仮想上位4頭", ret: null, points: 12, kind: "stPick" }]);
+      ? { text: "馬単 ◎→〇▲☆", ret: null, points: 3, kind: "umatanPick" } : { text: "3連単 ◎1着→仮想上位4頭", ret: null, points: 12, kind: "stPick" }]);
     assert.equal(a.races, null);
     assert.equal(a.plan, null);
     assert.deepEqual(a.shares, [0.7, 0.3]);
@@ -99,7 +99,7 @@ test("buildAdviceTable: 中央は単勝+3連単・地方は単勝+馬単(◎が�
 test("adviceBetCombos: 14種類すべてが買い目の文どおりの軸・相手・券種になる(2026-12-23 確認)", async () => {
   const { adviceBetCombos, ADVICE_BET_TEXT, ADVICE_KINDS } = await import("../public/bet-advice.js");
   // 画面の例(大井8R): 仮想1位 3、仮想2〜4位 1,7,4、推奨馬 総合3・爆走1・安定7・展開5
-  const race = { axis: 3, finish24: [1, 7, 4], picks: [3, 1, 7, 5], finish26: [1, 7, 4, 8, 9], index: [3, 6, 1, 2, 7] };
+  const race = { axis: 3, finish24: [1, 7, 4], picks: [3, 1, 7, 5], finish26: [1, 7, 4, 8, 9], roles: [3, 1, 6, 2] };
   const expect = {
     tanPick: ["tan", null, 1], stPick: ["sanrentan", [1, 4, 7, 8], 12], umatanPick: ["umatan", [1, 2, 6], 3], tan: ["tan", null, 1], fuku: ["fuku", null, 1],
     umaren: ["umaren", [1, 4, 7], 3], umarenPicks: ["umaren", [1, 4, 5, 7], 4],
@@ -327,17 +327,19 @@ test("adviceActualOf・betAdviceOf: 実際の購入の回収率が90%以上は�
   assert.equal(ba.betAdviceOf({ local: false, rough: { level: "荒" }, confidence: { level: "" }, table: c, pushed: true }).push, true);
 });
 
-test("adviceBetCombos: 3連単 ◎1着→仮想上位4頭・馬単 ◎→指数上位3頭 は◎を軸にし、相手から◎を除く(2026-12-31)", async () => {
+test("adviceBetCombos: 3連単 ◎1着→仮想上位4頭・馬単 ◎→〇▲☆ は◎を軸にし、相手から◎を除く(2026-12-31)", async () => {
   const ba = await import("../public/bet-advice.js");
   const fh = [3, 1, 2, 4, 5, 6].map((rank) => ({ rank })); // ◎は1頭目(仮想3位)
-  const r = ba.adviceRaceOf([0, 1, 2, 3], fh, [11, 12, 13, 14, 15, 16], [90, 100, 70, 100, 80, 60]);
-  assert.deepEqual(r.index, [12, 14, 11, 15, 13, 16]); // 同じ点は並び順
+  const r = ba.adviceRaceOf([0, 1, 2, 3], fh, [11, 12, 13, 14, 15, 16], { roles: [0, 1, 4, 3] });
+  assert.deepEqual(r.roles, [11, 12, 15, 14]);
   const st = ba.adviceBetCombos("stPick", r);
   assert.deepEqual(st.structure, { axis: [11], partners: [12, 13, 14, 15], multi: false, axis_positions: { 1: 11 } }); // ◎が仮想4位以内でも相手は4頭
   assert.equal(new Set(st.combos.map((c) => c.join("-"))).size, 12);
   assert.ok(st.combos.every((c) => c[0] === 11 && c[1] !== c[2] && !c.slice(1).includes(11)));
-  assert.deepEqual(ba.adviceBetCombos("umatanPick", r).combos, [[11, 12], [11, 14], [11, 15]]);
-  // ◎が仮想1位なら相手は仮想2〜5位。◎の番号・指数が無ければ作らない
+  assert.deepEqual(ba.adviceBetCombos("umatanPick", r).combos, [[11, 12], [11, 15], [11, 14]]);
+  assert.deepEqual(ba.adviceBetCombos("umatanPick", { ...r, roles: [11, 12, null, 14] }).combos, [[11, 12], [11, 14]]); // 該当なしの印は詰める
+  assert.equal(ba.adviceBetCombos("umatanPick", { ...r, roles: [11, null, null, null] }), null);
+  // ◎が仮想1位なら相手は仮想2〜5位。◎の番号・印が無ければ作らない
   assert.deepEqual(ba.adviceBetCombos("stPick", { axis: 5, finish26: [1, 2, 3, 4, 6], picks: [5] }).structure.partners, [1, 2, 3, 4]);
   assert.equal(ba.adviceBetCombos("stPick", { axis: 5, finish26: [1, 2, 3], picks: [] }), null);
   assert.equal(ba.adviceBetCombos("umatanPick", { axis: 5, picks: [5] }), null);
@@ -362,4 +364,15 @@ test("重賞の表の候補に、◎を軸にした買い目は入れない(2026
   const ret = { tanPick: { pts: 1, ret: 900 }, stPick: { pts: 12, ret: 9000 }, umatanPick: { pts: 3, ret: 9000 }, fuku: { pts: 1, ret: 90 } };
   const t = ba.buildAdviceTable(Array.from({ length: 200 }, () => ({ local: false, graded: true, sig: "", conf: "", returns: ret, returns_wide: ret })));
   assert.deepEqual(t.graded["|"].bets.map((b) => b[0]), ["fuku"]);
+});
+
+test("buildAdviceTable: 画面に出さない裏の4頭を使う買い目は、よく当たっても選ばず表にも出さない(2027-01-01)", async () => {
+  const ba = await import("../public/bet-advice.js");
+  const rows = Array.from({ length: 200 }, (_, i) => {
+    const returns = { fuku: { pts: 1, ret: 80 }, umarenPicks: { pts: 6, ret: 3000 }, st3: { pts: 6, ret: 9000 }, stPicks: { pts: 12, ret: 9000 } };
+    return { local: false, graded: true, sig: "", conf: "高", date: `2026-${String(1 + (i % 12)).padStart(2, "0")}-01`, returns, returns_wide: returns };
+  });
+  const c = ba.buildAdviceTable(rows).graded["|高"];
+  assert.deepEqual(c.bets.map((b) => b[0]), ["fuku"]);
+  assert.deepEqual(Object.keys(c.all), ["fuku"]);
 });
