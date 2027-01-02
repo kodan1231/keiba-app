@@ -144,9 +144,12 @@ export async function onRequestPost(context) {
 
     let currentEntries = [];
     try { currentEntries = JSON.parse(existing.entries || "[]"); } catch { currentEntries = []; }
-    const { entries: mergedEntries } = mergeEntriesByHorseName(currentEntries, it.incomingEntries);
+    // 結果にいない馬で、馬番が結果の馬と重なるものは出走馬から外す(2027-01-02。別のレースの馬・馬名の誤字が残っていた)
+    const { entries: mergedEntries, removed } = mergeEntriesByHorseName(currentEntries, it.incomingEntries, [], {
+      resultNames: it.raceResultsInput.map((r) => r.horse_name),
+    });
 
-    toUpdate.push({ ...it, existing, existingFinish, existingPayouts, finishDiff, payoutDiff, mergedEntries });
+    toUpdate.push({ ...it, existing, existingFinish, existingPayouts, finishDiff, payoutDiff, mergedEntries, removed });
   }
 
   // 2) 新規レースをまとめてINSERTする。
@@ -257,6 +260,7 @@ export async function onRequestPost(context) {
         key: it.key,
         finishDiff: it.finishDiff,
         payoutDiff: it.payoutDiff,
+        ...(it.removed?.length ? { removed: it.removed } : {}),
       });
     });
   }

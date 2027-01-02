@@ -180,6 +180,10 @@ function computeWakuNumberFromHorseNumber(horseNumber, horseCount) {
 // opts.cancelledNames(2026-10-15追加。出走馬一覧PDFで「取消」と印字されていた馬の馬名。除外は含めない):
 //   既存の entries に同名で**馬番がある**項目があれば、出走取消の印 scratched: true を付ける
 //   (馬番確定後・レース前の取消。docs/design/entries-import.md「出走取消の印」)。印は外さない(手で外す)
+// opts.resultNames(2027-01-02追加。結果の取り込みだけが渡す。全着順にいる馬名の配列):
+//   既存の馬のうち、取込側の出走馬にも全着順にもいない馬で、**馬番が取込側の別の馬と重なる**ものを取り除く(removed に入る)。
+//   隣のレースの出走馬を間違って入れた・馬名の誤字のあとに結果を取り込むと、馬名が違うため古い馬が残り、同じ馬番が2頭になっていた
+//   (8/2 札幌12R・船橋12R、8/17 大井1R)。馬番が重ならない馬は、取消の馬かもしれないので残す
 export function mergeEntriesByHorseName(existingEntries, incomingEntries, scratchedNames = [], opts = {}) {
   const scratchedSet = new Set(
     (Array.isArray(scratchedNames) ? scratchedNames : []).map(normalizeHorseNameForMerge).filter(Boolean)
@@ -191,6 +195,8 @@ export function mergeEntriesByHorseName(existingEntries, incomingEntries, scratc
   // 一覧に無い馬番未確定の馬を消すか: 馬番の付いた完全な一覧(authoritative)か、JRA公式の出走馬一覧(fullField。馬番が無くてもよい)
   const dropMissing = authoritative || (!!opts.fullField && incomingNames.size > 0);
   const removed = [];
+  const resultNames = new Set((Array.isArray(opts.resultNames) ? opts.resultNames : []).map(normalizeHorseNameForMerge).filter(Boolean));
+  const incomingNumbers = new Set(incomingList.filter((e) => normalizeHorseNameForMerge(e?.horse_name)).map((e) => e.horse_number).filter(Number.isInteger));
   const cleanedExisting = (Array.isArray(existingEntries) ? existingEntries : [])
     .filter((e) => normalizeHorseNameForMerge(e?.horse_name))
     .filter((e) => {
@@ -199,7 +205,8 @@ export function mergeEntriesByHorseName(existingEntries, incomingEntries, scratc
       const garbage = /^(取消|除外)\s/.test(name);
       const scratchedUnnumbered = scratchedSet.has(name) && unnumbered;
       const droppedUnnumbered = dropMissing && unnumbered && !incomingNames.has(name);
-      if (garbage || scratchedUnnumbered || droppedUnnumbered) { removed.push(e.horse_name); return false; }
+      const replacedByResult = resultNames.size > 0 && incomingNumbers.has(e.horse_number) && !incomingNames.has(name) && !resultNames.has(name);
+      if (garbage || scratchedUnnumbered || droppedUnnumbered || replacedByResult) { removed.push(e.horse_name); return false; }
       return true;
     });
   const merged = cleanedExisting.map((e) => ({ ...e }));
