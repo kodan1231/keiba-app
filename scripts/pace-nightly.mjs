@@ -762,6 +762,7 @@ async function runConversion({ results, races, marker, started }) {
 let conversionFailed = null;
 let rankingFailed = null;
 let historyFailed = null;
+let racePaceFailed = null;
 let pickStatsFailed = null;
 let auditFailed = null;
 // FORCE_AUDIT=1 は 2026-12-16〜 上の「点検だけの回」で終わる(12/14〜12/16 はここで 2a の読み取りをして点検と一緒に他も数え直していた)
@@ -802,6 +803,13 @@ if (d1 && SECRET && !DRY_RUN && (process.env.SKIP_DISTANCE !== "true" || process
         history = computeCourseHistory(results, races);
         const saved = await api("/api/cron/course-history", { method: "POST", body: JSON.stringify({ marker, history }) });
         console.log(`展開・同コースの物差し: ${Object.keys(history.courses).length}コース(${(JSON.stringify(history).length / 1024).toFixed(0)}KB)を保存 ${saved.computed_at}`);
+      });
+      // 終わったレースのペースの境目(2027-01-02。失敗しても続ける。_lib/race-pace.js。馬情報検索タブの出走履歴の「ペース」)
+      racePaceFailed = await tryStep("レースのペースの境目", async () => {
+        const { computeRacePace } = await import("../functions/api/_lib/race-pace.js");
+        const pace = computeRacePace(results, races);
+        await api("/api/cron/race-pace", { method: "POST", body: JSON.stringify({ marker, pace }) });
+        console.log(`レースのペースの境目: ${Object.keys(pace.courses).length}コース(${(JSON.stringify(pace).length / 1024).toFixed(0)}KB)を保存`);
       });
       // データ点検(2026-12-12。失敗しても続ける): 読んだ races・race_results で不足を数え、開催ごとの一覧と一緒に保存する
       auditFailed = await tryStep("データ点検", async () => {
@@ -1090,4 +1098,4 @@ if (d1) console.log(`D1 の読み取り: ${d1.stats().rowsRead}行(${d1.stats().
 if (budgetStopped) console.log(`打ち切り: ${budgetStopped}`);
 console.log(`まとめ: 比率 ${doneKeys.size}/${items.length}件 完了${failures.size ? ` / 失敗 ${failures.size}件` : ""}${items.length - doneKeys.size - failures.size > 0 ? ` / 次の回へ ${items.length - doneKeys.size - failures.size}件` : ""}${distanceFailed ? " / 距離の換算の比 失敗" : ""}${conversionFailed ? " / 換算の比と偏り 失敗" : ""}${rankingFailed ? " / 出走回数・勝利回数のトップ10 失敗" : ""}${historyFailed ? " / 展開・同コースの物差し 失敗" : ""}${pickStatsFailed ? " / 推奨馬比較 失敗" : ""}${adjustFailed ? " / 評価点の既定値 失敗" : ""}${userRankingFailed ? " / ランキング 失敗" : ""}${auditFailed ? " / データ点検 失敗" : ""}`);
 for (const [k, msg] of failures) console.log(`  残り: ${k} … ${msg}`);
-if (failures.size || distanceFailed || conversionFailed || rankingFailed || historyFailed || pickStatsFailed || adjustFailed || userRankingFailed || auditFailed) process.exit(1);
+if (failures.size || distanceFailed || conversionFailed || rankingFailed || historyFailed || racePaceFailed || pickStatsFailed || adjustFailed || userRankingFailed || auditFailed) process.exit(1);

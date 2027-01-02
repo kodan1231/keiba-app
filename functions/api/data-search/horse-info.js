@@ -8,6 +8,8 @@ import {
   getHorseMasterRow,
   saveManualHorseInfo,
 } from "../_shared.js";
+import { runningStyleOf } from "../_lib/graded-race-search.js";
+import { loadRacePace, racePaceOf } from "../_lib/race-pace.js";
 
 // データ検索画面「馬情報検索」タブの詳細API。
 //   GET  ?name=<馬名>  … 過去全出走履歴(race_results)+ 馬情報マスタ(horses。登録済みの分だけ)を返す。
@@ -70,8 +72,9 @@ export async function onRequestGet(context) {
     .prepare(
       `SELECT rr.horse_number, rr.status, rr.finish_position, rr.win_popularity, rr.jockey,
               rr.weight_carried, rr.body_weight, rr.body_weight_change, rr.time_text, rr.margin,
-              rr.final_furlong_time, rr.sex_age, rr.race_id,
-              r.race_date, r.track, r.race_number, r.race_name, r.course_type, r.distance, r.track_condition
+              rr.final_furlong_time, rr.corner_positions, rr.sex_age, rr.race_id,
+              r.race_date, r.track, r.race_number, r.race_name, r.course_type, r.distance, r.track_condition,
+              r.field_size AS race_field_size
          FROM race_results rr
          JOIN races r ON r.id = rr.race_id
         WHERE rr.horse_key IN (${placeholders})
@@ -82,23 +85,29 @@ export async function onRequestGet(context) {
 
   const history = rows || [];
 
-  // field_size(出走頭数)は、対象レース(この馬の出走回数ぶん。現実的には数十件程度)
-  // だけを一括集計する。IN句は90件ずつチャンク分割する(GET /api/races/:id/horse-history
-  // と同じ考え方。1頭の出走回数は構造的に数百に達しうるため念のため分割する)。
+  // 対象レース(この馬の出走回数ぶん。現実的には数十件程度)の全頭の行をまとめて読み、出走頭数と
+  // 実際のペースの目安(2027-01-02。_lib/race-pace.js)を出す。以前は頭数を COUNT(*) で数えており、読む行数は同じ。
+  // IN句は90件ずつ分割する(1頭の出走回数は構造的に数百に達しうるため)。
   const raceIds = [...new Set(history.map((r) => r.race_id))];
-  const fieldSizeByRaceId = new Map();
+  const ranByRaceId = new Map();
   for (const idsChunk of chunk(raceIds, 90)) {
     if (!idsChunk.length) continue;
     const ph = idsChunk.map(() => "?").join(",");
     const { results } = await db
       .prepare(
-        `SELECT race_id, COUNT(*) AS field_size FROM race_results
-          WHERE race_id IN (${ph}) AND status IN ('finished','stopped') GROUP BY race_id`
+        `SELECT race_id, status, finish_position, time_text, final_furlong_time FROM race_results
+          WHERE race_id IN (${ph}) AND status IN ('finished','stopped')`
       )
       .bind(...idsChunk)
       .all();
-    for (const r of results || []) fieldSizeByRaceId.set(r.race_id, r.field_size);
+    for (const r of results || []) {
+      if (!ranByRaceId.has(r.race_id)) ranByRaceId.set(r.race_id, []);
+      ranByRaceId.get(r.race_id).push(r);
+    }
   }
+  const racePace = await loadRacePace(db).catch(() => null); // 読めなくても履歴は出す(ペースは「-」)
+  // 海外の成績は本人の1行しか無いので、手で入れた頭数(races.field_size)を使う
+  const fieldSizeOfRow = (r) => Math.max(ranByRaceId.get(r.race_id)?.length || 0, Number(r.race_field_size) || 0) || null;
 
   // 直近出走時点の性齢を「現在の性別・馬齢」として表示する(去勢等で性別が変わりうる
   // ため、常に最新のレースを正とする。docs/design/data-search.md参照)。
@@ -131,13 +140,16 @@ export async function onRequestGet(context) {
       track_condition: r.track_condition || null,
       status: r.status || "finished",
       finish_position: r.finish_position ?? null,
-      field_size: fieldSizeByRaceId.get(r.race_id) ?? null,
+      field_size: fieldSizeOfRow(r),
       jockey: r.jockey || null,
       weight_carried: r.weight_carried ?? null,
       body_weight: r.body_weight ?? null,
       body_weight_change: r.body_weight_change || null,
       time_text: r.time_text || null,
       margin: r.margin || null,
+      corner_positions: r.corner_positions || null,
+      running_style: runningStyleOf(r.corner_positions, fieldSizeOfRow(r)), // 脚質(重賞検索・予想登録画面と同じ判定)
+      race_pace: racePaceOf(racePace, r, ranByRaceId.get(r.race_id)), // 実際のペースの目安(ハイ・ミドル・スロー)。出せなければ null
       final_furlong_time: r.final_furlong_time ?? null,
       win_popularity: r.win_popularity ?? null,
     })),

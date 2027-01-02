@@ -347,7 +347,7 @@ function hiRenderHistoryTable(rows) {
   }
   const head =
     `<tr><th>日付</th><th>開催</th><th>レース名</th><th>コース</th><th>着順</th><th>頭数</th>` +
-    `<th>騎手</th><th>斤量</th><th>馬体重</th><th>タイム</th><th>人気</th></tr>`;
+    `<th>騎手</th><th>斤量</th><th>馬体重</th><th>タイム</th><th>通過</th><th>脚質</th><th title="先頭の馬の残り600mまでのタイムを、同じコースの直近2年のレースと比べた目安(2000mまで)">ペース</th><th>上がり3F</th><th>人気</th></tr>`;
   const body = rows
     .map((r) => {
       const bodyWeight =
@@ -364,6 +364,10 @@ function hiRenderHistoryTable(rows) {
         <td>${r.weight_carried ?? "-"}</td>
         <td>${escapeHtml(bodyWeight)}</td>
         <td>${escapeHtml(r.time_text || "-")}</td>
+        <td>${escapeHtml(r.corner_positions || "-")}</td>
+        <td>${escapeHtml(r.running_style || "-")}</td>
+        <td>${escapeHtml(r.race_pace || "-")}</td>
+        <td>${r.final_furlong_time != null ? Number(r.final_furlong_time).toFixed(1) : "-"}</td>
         <td>${r.win_popularity ?? "-"}</td>
       </tr>`;
     })
